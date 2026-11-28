@@ -228,8 +228,7 @@
     "sources": { "en": "Sources", "ko": "학습 자료" },
     "flashcards": { "en": "Flashcards", "ko": "복습 카드" },
     "reviewed": { "en": "Reviewed", "ko": "복습 완료" },
-    "progress": { "en": "Progress", "ko": "달성률" },
-    "weeklyReview": { "en": "Weekly Review", "ko": "이번 주 복습" }
+    "progress": { "en": "Progress", "ko": "달성률" }
   },
   "sourceGrid": {
     "noSources": { "en": "No sources added yet", "ko": "아직 추가한 자료가 없어요" },

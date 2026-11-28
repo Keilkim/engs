@@ -6,7 +6,8 @@ import { userCache } from '../services/sessionScope';
 import { useUndoableDelete } from './modals/useUndoableDelete';
 import useBaseForms from '../hooks/useBaseForms';
 import { useDialogFocus } from '../hooks/useDialogFocus';
-import { groupWordRows, sourceLabel, sourcesSummary } from '../pages/mypage/dictionaryGroups';
+import { groupWordRows, sourceLabel, sourcesSummary } from '../pages/words/dictionaryGroups';
+import { entryReview, matchesEntry, PRACTICE_LIMIT, REVIEW_FILTERS, reviewWhen, searchText } from '../pages/words/reviewStatus';
 import { parseAnalysis, readGrammarAnalysis } from '../services/grammarAnalysis';
 import { WORD_FORMS, wordForm } from '../utils/wordForms';
 import {
@@ -76,15 +77,19 @@ function TabCount({ value, digits = 2 }) {
 }
 const digitsOf = value => (Number.isInteger(value) && value >= 0 ? String(value).length : undefined);
 
-// One list row in its final geometry: the headword (for a word saved in several forms, the
-// forms line under it), its meaning and the date/source line; for a saved sentence, the
-// expression with its marked pieces, then the sentence and its translation. The delete
-// button's room is kept.
+const TABS = [['words', '단어'], ['grammar', '문법'], ['patterns', '문장 패턴']];
+const EMPTY = { words: '아직 저장한 단어가 없어요.', grammar: '아직 저장한 문법이 없어요.', patterns: '아직 저장한 문장 패턴이 없어요.' };
+
+// One list row in its final geometry: the check slot, the headword (for a word saved in several
+// forms, the forms line under it), its meaning, the date/source line and the review line; for a
+// saved sentence, the expression with its marked pieces, then the sentence and its translation.
+// The delete button's room is kept.
 function DictionaryRowSkeleton({ tab, index }) {
   const wide = ['34%', '52%', '28%', '44%', '38%'][index % 5];
   const definition = <div className="item-definition"><SkeletonBlock text width={index % 2 ? '64%' : '78%'} /></div>;
   return (
     <div className="dictionary-item dictionary-item-skeleton" aria-hidden="true">
+      {tab !== 'patterns' && <span className="item-check" />}
       <div className="item-content">
         {tab === 'grammar' ? (
           <div className="item-pattern">
@@ -109,6 +114,11 @@ function DictionaryRowSkeleton({ tab, index }) {
           <SkeletonBlock text className="meta-date" width="72px" />
           <SkeletonBlock text className="meta-source" width="96px" />
         </div>
+        {tab !== 'patterns' && (
+          <div className="item-review">
+            <SkeletonBlock text className="item-review-state" width="64px" />
+          </div>
+        )}
       </div>
       <span className="delete-btn" />
     </div>
@@ -122,9 +132,26 @@ const DeleteGlyph = () => (
   </svg>
 );
 
-// Selecting rows only means something where a caller can act on the selection (onSelectForChat).
-export default function MyDictionary({ onSelectForChat }) {
-  const selectable = Boolean(onSelectForChat);
+function formatDate(dateStr) {
+  if (!dateStr) return '';
+  return new Date(dateStr).toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' });
+}
+
+function patternInfo(item) {
+  const json = parseAnalysis(item.ai_analysis_json);
+  return {
+    pattern: text(json.pattern) || text(item.selected_text),
+    explanation: text(json.explanation),
+    example: text(json.example),
+  };
+}
+
+/**
+ * 내 단어장's list: saved words, grammar and sentence patterns, each with where its review
+ * card stands (from `review`, see pages/words/useReviewStatuses). Entries in review can be
+ * picked (up to PRACTICE_LIMIT) and practiced on their own: `onPractice(reviewCardIds)`.
+ */
+export default function MyDictionary({ review, onPractice }) {
   const toast = useToast();
   const removeUndoably = useUndoableDelete();
   const userId = useAuth().user?.id ?? null;
@@ -138,12 +165,15 @@ export default function MyDictionary({ onSelectForChat }) {
   // Rows hidden while their delete waits out the undo window: a reload must not show them again.
   const hiddenIds = useRef(new Set());
   const [tab, setTab] = useState('words'); // 'words' | 'grammar' | 'patterns'
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
   const [vocabulary, setVocabulary] = useState([]);
   const [grammarPatterns, setGrammarPatterns] = useState([]);
   const [sentencePatterns, setSentencePatterns] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [listLoading, setListLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [selectedIds, setSelectedIds] = useState(new Set());
+  // Picked review cards (ids, in the order picked), kept across tabs and filters.
+  const [picked, setPicked] = useState([]);
   // Word entries whose saved occurrences are listed out (by group key).
   const [openGroups, setOpenGroups] = useState(new Set());
   const [showAddModal, setShowAddModal] = useState(false);
@@ -179,7 +209,7 @@ export default function MyDictionary({ onSelectForChat }) {
   // `refresh` re-reads after an add: the list on screen stays until the new one is in.
   async function loadData({ refresh = false } = {}) {
     if (!refresh) {
-      setLoading(true);
+      setListLoading(true);
       setLoadError(false);
     }
     try {
@@ -198,18 +228,8 @@ export default function MyDictionary({ onSelectForChat }) {
       if (refresh) toast.show({ tone: 'error', message: '목록을 새로 불러오지 못했어요.', action: { label: '다시 시도', onClick: () => loadData({ refresh: true }) } });
       else setLoadError(true);
     } finally {
-      setLoading(false);
+      setListLoading(false);
     }
-  }
-
-  // A word entry stands for every saved occurrence of it, so selecting it selects them all.
-  function toggleSelect(ids) {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      const all = ids.every(id => next.has(id));
-      ids.forEach(id => (all ? next.delete(id) : next.add(id)));
-      return next;
-    });
   }
 
   function toggleGroup(key) {
@@ -226,7 +246,7 @@ export default function MyDictionary({ onSelectForChat }) {
   // away. Rows whose delete fails come back, with a retry that deletes only those.
   function handleDelete(ids, { message = '삭제했어요' } = {}) {
     const idSet = new Set(ids);
-    const taken = { vocab: [], grammar: [], patterns: [] };
+    const taken = { vocab: [], grammar: [], patterns: [], picks: [] };
     const unhide = rowIds => {
       rowIds.forEach(id => hiddenIds.current.delete(id));
       markAnnotationDeletesPending(rowIds, false);
@@ -238,6 +258,9 @@ export default function MyDictionary({ onSelectForChat }) {
       setVocabulary(prev => putBack(prev, only(taken.vocab)));
       setGrammarPatterns(prev => putBack(prev, only(taken.grammar)));
       setSentencePatterns(prev => putBack(prev, only(taken.patterns)));
+      // The picks these saves' cards had come back too, within the one-practice limit.
+      const picks = taken.picks.filter(pick => back.has(pick.itemId)).map(pick => pick.cardId);
+      if (picks.length) setPicked(prev => [...prev, ...picks.filter(id => !prev.includes(id))].slice(0, PRACTICE_LIMIT));
     };
     removeUndoably({
       key: `dictionary:${ids.join(',')}`,
@@ -252,13 +275,23 @@ export default function MyDictionary({ onSelectForChat }) {
         setVocabulary(prev => { taken.vocab = takenRows(prev, idSet); return prev.filter(row => !idSet.has(row.id)); });
         setGrammarPatterns(prev => { taken.grammar = takenRows(prev, idSet); return prev.filter(row => !idSet.has(row.id)); });
         setSentencePatterns(prev => { taken.patterns = takenRows(prev, idSet); return prev.filter(row => !idSet.has(row.id)); });
-        setSelectedIds(prev => new Set([...prev].filter(id => !idSet.has(id))));
+        // A deleted save's card leaves the picks with it: 따로 연습 must not open (and race
+        // the delete on) a card of a word that is gone from the list.
+        const cardItem = new Map(ids.flatMap(id => (review.byItem.get(String(id)) || []).map(card => [String(card.id), id])));
+        if (cardItem.size) {
+          setPicked(prev => {
+            taken.picks = prev.filter(cardId => cardItem.has(cardId)).map(cardId => ({ cardId, itemId: cardItem.get(cardId) }));
+            return prev.filter(cardId => !cardItem.has(cardId));
+          });
+        }
       },
       restore: () => restore(ids),
       commit: async () => {
         const results = await Promise.allSettled(ids.map(id => deleteAnnotation(id)));
         const failed = ids.filter((_, index) => results[index].status === 'rejected');
         unhide(ids.filter(id => !failed.includes(id)));
+        // A deleted save's card went with it or moved to a save of the word that stays.
+        if (failed.length < ids.length) review.refresh();
         if (!failed.length) return;
         restore(failed);
         toast.show({
@@ -286,6 +319,8 @@ export default function MyDictionary({ onSelectForChat }) {
       setShowAddModal(false);
       setNewWord('');
       setNewDefinition('');
+      // A new word gets a review card: both lists are read again.
+      review.refresh();
       await loadData({ refresh: true });
     } catch {
       // The form stays open with what was typed, so adding again is one tap away.
@@ -319,45 +354,6 @@ export default function MyDictionary({ onSelectForChat }) {
     }
   }
 
-  function getPatternInfo(item) {
-    try {
-      const json = JSON.parse(item.ai_analysis_json || '{}');
-      return {
-        pattern: json.pattern || item.selected_text || '',
-        parts: json.parts || [],
-        explanation: json.explanation || '',
-        example: json.example || '',
-      };
-    } catch {
-      return { pattern: '', parts: [], explanation: '', example: '' };
-    }
-  }
-
-  function handleChatWithSelected() {
-    if (selectedIds.size === 0) return;
-
-    // Map each tab to its own list (Patterns tab was incorrectly filtering the
-    // grammar list, sending an empty context to the AI tutor).
-    const source = tab === 'words'
-      ? vocabulary
-      : tab === 'grammar'
-      ? grammarPatterns
-      : sentencePatterns;
-    const items = source.filter(i => selectedIds.has(i.id));
-
-    onSelectForChat?.(items, tab);
-  }
-
-  function formatDate(dateStr) {
-    if (!dateStr) return '';
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('ko-KR', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
-  }
-
   // Parsed once per list, not on every render.
   const words = useMemo(() => vocabulary.map(item => {
     const analysis = parseAnalysis(item.ai_analysis_json);
@@ -376,12 +372,13 @@ export default function MyDictionary({ onSelectForChat }) {
   const wordGroups = useMemo(() => groupWordRows(wordRows), [wordRows]);
   const grammarRows = useMemo(() => grammarPatterns.map(item => ({ item, ...readGrammarAnalysis(item.ai_analysis_json, item.selected_text) })),
     [grammarPatterns]);
+  const patternRows = useMemo(() => sentencePatterns.map(item => ({ item, info: patternInfo(item) })), [sentencePatterns]);
 
   // Each tab's number is what its list shows: entries for words, saved rows for the others.
   // Base forms worked out after load only ever merge entries, so until every one is in, the
   // words tab keeps the number it showed (last visit's settled count) rather than stepping
   // up to the unmerged count and back down; an add or delete this visit counts live at once.
-  const listReady = !loading && !loadError;
+  const listReady = !listLoading && !loadError;
   const formsSettled = useMemo(() => legacy.every(entry => entry.id in baseForms), [legacy, baseForms]);
   const counts = listReady
     ? {
@@ -396,49 +393,113 @@ export default function MyDictionary({ onSelectForChat }) {
     if (listReady && formsSettled) userCache.write(userId, COUNTS_CACHE, { words: wordCount, grammar: grammarCount, patterns: patternCount });
   }, [listReady, formsSettled, userId, wordCount, grammarCount, patternCount]);
 
-  const currentItems = tab === 'words'
-    ? wordGroups.map(group => ({ group, item: group.latest, key: `word:${group.key}`, ids: group.rows.map(row => row.item.id) }))
-    : (tab === 'grammar' ? grammarRows : sentencePatterns.map(item => ({ item })))
-      .map(row => ({ ...row, key: String(row.item.id), ids: [row.item.id] }));
+  // Every row of the tab with its review state and the text a search reads.
+  const { byItem } = review;
+  const tabEntries = useMemo(() => {
+    const rows = tab === 'words'
+      ? wordGroups.map(group => ({
+        group, item: group.latest, key: `word:${group.key}`, ids: group.rows.map(row => row.item.id),
+        search: searchText(group.head, group.forms.map(form => form.surface), group.definition, group.sources,
+          group.rows.map(row => text(row.analysis?.sentence))),
+      }))
+      : tab === 'grammar'
+        ? grammarRows.map(row => ({
+          ...row, key: String(row.item.id), ids: [row.item.id],
+          search: searchText(row.sentence, row.translation, row.patterns.flatMap(pattern => [pattern.title, pattern.explanation]), sourceLabel(row.item)),
+        }))
+        : patternRows.map(row => ({
+          ...row, key: String(row.item.id), ids: [row.item.id],
+          search: searchText(row.info.pattern, row.info.explanation, row.info.example),
+        }));
+    return rows.map(row => ({ ...row, review: entryReview(row.ids, byItem) }));
+  }, [tab, wordGroups, grammarRows, patternRows, byItem]);
+
+  // The review filter and the check column only where this tab has review cards (sentence
+  // patterns have none), and while that is not known yet.
+  const tabReviewed = !review.ready || tabEntries.some(row => row.review);
+  const activeFilter = tabReviewed ? filter : 'all';
+  const visible = tabEntries.filter(row => matchesEntry(row, { filter: activeFilter, query }));
+
+  // A pick stays only while its card is in review (set aside or deleted since, it drops out).
+  const inReview = useMemo(() => new Set((review.cards || []).filter(card => card.status === 'active').map(card => String(card.id))), [review.cards]);
+  const chosen = picked.filter(id => inReview.has(id));
+  const full = chosen.length >= PRACTICE_LIMIT;
+  function togglePick(cardId) {
+    setPicked(previous => (previous.includes(cardId) ? previous.filter(id => id !== cardId)
+      : previous.filter(id => inReview.has(id)).length >= PRACTICE_LIMIT ? previous : [...previous, cardId]));
+  }
+
+  async function toggleReview(row) {
+    const { status, card, active } = row.review;
+    if (status === 'active') {
+      // Out of review, out of the picks too.
+      const ok = await review.setStatus(active, 'suspended');
+      if (ok) setPicked(previous => previous.filter(id => !active.some(entry => String(entry.id) === id)));
+    } else {
+      await review.setStatus([card], 'active');
+    }
+  }
+
+  const loading = listLoading || !review.ready;
+  const label = row => (row.group ? row.group.head : tab === 'patterns' ? row.info.pattern : text(row.sentence || row.item.selected_text));
+  const emptyMessage = query.trim()
+    ? `‘${query.trim()}’에 맞는 항목이 없어요.`
+    : activeFilter === 'active' ? '복습 중인 항목이 없어요.'
+      : activeFilter === 'suspended' ? '잠시 뺀 항목이 없어요.'
+        : EMPTY[tab];
 
   return (
-    <div className="my-dictionary">
+    <div className={`my-dictionary ${chosen.length ? 'has-selection' : ''}`}>
       <div className="dictionary-header">
-        <div className="dictionary-tabs">
-          <button
-            className={`tab-btn ${tab === 'words' ? 'active' : ''}`}
-            onClick={() => { setTab('words'); setSelectedIds(new Set()); }}
-          >
-            단어 <TabCount value={counts.words} digits={digitsOf(wordRowsHint)} />
-          </button>
-          <button
-            className={`tab-btn ${tab === 'grammar' ? 'active' : ''}`}
-            onClick={() => { setTab('grammar'); setSelectedIds(new Set()); }}
-          >
-            문법 <TabCount value={counts.grammar} />
-          </button>
-          <button
-            className={`tab-btn ${tab === 'patterns' ? 'active' : ''}`}
-            onClick={() => { setTab('patterns'); setSelectedIds(new Set()); }}
-          >
-            문장 패턴 <TabCount value={counts.patterns} />
-          </button>
+        <div className="dictionary-tabs" role="group" aria-label="종류">
+          {TABS.map(([value, name]) => (
+            <button
+              key={value}
+              type="button"
+              className={`tab-btn ${tab === value ? 'active' : ''}`}
+              aria-pressed={tab === value}
+              onClick={() => setTab(value)}
+            >
+              {name} <TabCount value={counts[value]} digits={value === 'words' ? digitsOf(wordRowsHint) : undefined} />
+            </button>
+          ))}
         </div>
-        {tab === 'words' && (
+        {tab !== 'grammar' && (
           <button
+            type="button"
             className="add-word-btn"
-            onClick={() => setShowAddModal(true)}
+            onClick={() => (tab === 'words' ? setShowAddModal(true) : setShowPatternModal(true))}
           >
             + 추가
           </button>
         )}
-        {tab === 'patterns' && (
-          <button
-            className="add-word-btn"
-            onClick={() => setShowPatternModal(true)}
-          >
-            + 추가
-          </button>
+      </div>
+
+      <div className="dictionary-tools">
+        <input
+          type="search"
+          className="dictionary-search"
+          aria-label="내 단어장에서 찾기"
+          placeholder="단어, 뜻, 자료 이름으로 찾기"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+        />
+        {tabReviewed && (
+          <div className="dictionary-filter" role="group" aria-label="복습 상태">
+            {REVIEW_FILTERS.map(([value, name]) => (
+              <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{name}</button>
+            ))}
+          </div>
+        )}
+        {review.failed && (
+          <p className="dictionary-review-error" role="status">
+            복습 상태를 불러오지 못했어요.
+            <button type="button" className="retry-btn" onClick={review.refresh}>다시 시도</button>
+          </p>
         )}
       </div>
 
@@ -453,35 +514,40 @@ export default function MyDictionary({ onSelectForChat }) {
             불러오지 못했어요.
             <button className="retry-btn" onClick={() => loadData()}>다시 시도</button>
           </div>
-        ) : currentItems.length === 0 ? (
-          <div className="dictionary-empty">
-            {tab === 'words'
-              ? '아직 저장한 단어가 없어요.'
-              : tab === 'grammar'
-              ? '아직 저장한 문법이 없어요.'
-              : '아직 저장한 문장 패턴이 없어요.'}
-          </div>
+        ) : visible.length === 0 ? (
+          <div className="dictionary-empty">{emptyMessage}</div>
         ) : (
-          currentItems.map(row => {
-            const { item, group, ids } = row;
-            const selected = selectable && ids.every(id => selectedIds.has(id));
+          visible.map(row => {
+            const { item, group } = row;
+            const state = row.review;
+            const cardId = state?.status === 'active' ? String(state.card.id) : null;
+            const selected = Boolean(cardId) && chosen.includes(cardId);
+            const pickable = Boolean(cardId) && (selected || !full);
+            const changing = Boolean(state) && state.cards.some(card => review.pending.has(String(card.id)));
             const expanded = Boolean(group) && group.rows.length > 1 && openGroups.has(group.key);
-            const occurrencesId = group ? `dictionary-occurrences-${ids[0]}` : undefined;
+            const occurrencesId = group ? `dictionary-occurrences-${row.ids[0]}` : undefined;
             return (
             <div
               key={row.key}
-              className={`dictionary-item ${selectable ? 'is-selectable' : ''} ${selected ? 'selected' : ''}`}
-              onClick={selectable ? () => toggleSelect(ids) : undefined}
+              className={`dictionary-item ${pickable ? 'is-selectable' : ''} ${selected ? 'selected' : ''}`}
+              onClick={pickable ? () => togglePick(cardId) : undefined}
             >
-              {selectable && (
-                <input
-                  type="checkbox"
-                  className="item-checkbox"
-                  checked={selected}
-                  aria-label={`${group ? group.head : text(item.selected_text)} 선택`}
-                  onChange={() => toggleSelect(ids)}
-                  onClick={e => e.stopPropagation()}
-                />
+              {/* The check sits on the headword's line, not the row's middle; an entry that is
+                  not in review keeps the slot, so every row's text starts at the same edge. */}
+              {tabReviewed && (
+                <span className="item-check">
+                  {cardId && (
+                    <input
+                      type="checkbox"
+                      className="item-checkbox"
+                      checked={selected}
+                      disabled={!pickable}
+                      aria-label={`${label(row)} 연습할 항목으로 고르기`}
+                      onChange={() => togglePick(cardId)}
+                      onClick={e => e.stopPropagation()}
+                    />
+                  )}
+                </span>
               )}
               <div className="item-content">
                 {group ? (
@@ -524,10 +590,10 @@ export default function MyDictionary({ onSelectForChat }) {
                   )
                 ) : (
                   <>
-                    <div className="item-word" lang="en">{getPatternInfo(item).pattern}</div>
-                    <div className="item-definition">{getPatternInfo(item).explanation}</div>
-                    {getPatternInfo(item).example && (
-                      <div className="item-example">예: “<span lang="en">{getPatternInfo(item).example}</span>”</div>
+                    <div className="item-word" lang="en">{row.info.pattern}</div>
+                    <div className="item-definition">{row.info.explanation}</div>
+                    {row.info.example && (
+                      <div className="item-example">예: “<span lang="en">{row.info.example}</span>”</div>
                     )}
                   </>
                 )}
@@ -537,6 +603,22 @@ export default function MyDictionary({ onSelectForChat }) {
                     {group ? sourcesSummary(group.sources) : sourceLabel(item)}
                   </span>
                 </div>
+                {state && (
+                  <div className="item-review">
+                    <span className={`item-review-state is-${state.status}`}>
+                      {state.status === 'active' ? reviewWhen(state.card.next_review_date) : '잠시 뺐어요'}
+                    </span>
+                    <button
+                      type="button"
+                      className="item-review-toggle"
+                      disabled={changing}
+                      aria-label={state.status === 'active' ? `${label(row)} 복습에서 잠시 빼기` : `${label(row)} 다시 복습하기`}
+                      onClick={e => { e.stopPropagation(); toggleReview(row); }}
+                    >
+                      {changing ? '바꾸는 중…' : state.status === 'active' ? '잠시 빼기' : '다시 복습'}
+                    </button>
+                  </div>
+                )}
                 {group && group.rows.length > 1 && (
                   <button
                     type="button"
@@ -583,11 +665,11 @@ export default function MyDictionary({ onSelectForChat }) {
               <button
                 type="button"
                 className="delete-btn"
-                aria-label={group && group.rows.length > 1 ? `‘${group.head}’ 모두 삭제` : '삭제'}
+                aria-label={group && group.rows.length > 1 ? `‘${group.head}’ 모두 삭제` : `${label(row)} 삭제`}
                 onClick={e => {
                   e.stopPropagation();
                   if (group) deleteGroup(group);
-                  else handleDelete(ids);
+                  else handleDelete(row.ids);
                 }}
               >
                 <DeleteGlyph />
@@ -598,13 +680,19 @@ export default function MyDictionary({ onSelectForChat }) {
         )}
       </div>
 
-      {selectedIds.size > 0 && onSelectForChat && (
-        <button
-          className="chat-with-selected-btn"
-          onClick={handleChatWithSelected}
-        >
-          AI에게 묻기 ({selectedIds.size})
-        </button>
+      {chosen.length > 0 && (
+        <div className="dictionary-selection-bar" role="region" aria-label="고른 항목">
+          <button type="button" className="selection-clear" aria-label="고른 항목 모두 해제" onClick={() => setPicked([])}>
+            <DeleteGlyph />
+          </button>
+          <p className="selection-summary" aria-live="polite">
+            <strong>{chosen.length}개 골랐어요</strong>
+            <span>{full ? `한 번에 ${PRACTICE_LIMIT}개까지예요` : '복습 일정은 그대로예요'}</span>
+          </p>
+          <button type="button" className="selection-practice" onClick={() => onPractice(chosen)}>
+            {chosen.length}개 따로 연습
+          </button>
+        </div>
       )}
 
       {showAddModal && (

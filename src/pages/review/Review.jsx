@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import AppHeader from '../../components/AppHeader';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Buddy from '../../components/Buddy';
 import BuddyLoader from '../../components/BuddyLoader';
 import usePracticeAudio from '../../hooks/usePracticeAudio';
@@ -9,7 +8,6 @@ import { hasOpenLayer } from '../../hooks/useDismissable';
 import { BATCH_SIZES, compareSpokenAnswer, markSpans, maskAnswer, NEW_LIMITS } from '../../services/reviewPractice';
 import { safeJsonParse } from '../../utils/errors';
 import useReviewPractice from './useReviewPractice';
-import ReviewLibrary from './ReviewLibrary';
 import ReviewFeedback from './ReviewFeedback';
 import TapToContinueHint from './TapToContinueHint';
 import { feedbackFor, practiceKeyAction, resultAnnouncement } from './practiceFeedback';
@@ -37,18 +35,14 @@ function Headword({ card }) {
 
 export default function Review() {
   const navigate = useNavigate();
-  // The review range is part of the address (?library=1, as the header links it),
-  // so the screen, Back and a reload always agree. Opening and closing it from
-  // here replace the entry instead of stacking one per switch.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const library = searchParams.get('library') === '1';
-  const setLibrary = open => setSearchParams(params => {
-    const next = new URLSearchParams(params);
-    if (open) next.set('library', '1');
-    else next.delete('library');
-    return next;
-  }, { replace: true });
-  const practice = useReviewPractice({ autoLoad: !library });
+  const location = useLocation();
+  // Cards picked in 내 단어장 arrive in the navigation state, read once: the practice keeps its own
+  // checkpoint from there, so the state is dropped and a reload resumes rather than starts over.
+  const [checkIds] = useState(() => location.state?.practiceIds ?? null);
+  const practice = useReviewPractice({ checkIds });
+  useEffect(() => {
+    if (location.state?.practiceIds) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null });
+  }, [location, navigate]);
   const online = useOnlineStatus();
   // The way of practicing chosen last time, for this account.
   const [mode, setMode] = useState(() => practice.preferredMode);
@@ -90,7 +84,7 @@ export default function Review() {
   // but only once a tap in this visit of the app asked for sound (that tap is also what unlocks speech on iOS):
   // reopening on a remembered '듣기' never speaks up on the subway. Entering listen mode plays inside its tap.
   const playOrReset = useEffectEvent(() => {
-    if (audio.soundAsked() && mode === 'listen' && practice.current && !practice.revealed && !practice.loading && !paused && !library) {
+    if (audio.soundAsked() && mode === 'listen' && practice.current && !practice.revealed && !practice.loading && !paused) {
       audio.play(card.speech);
       setListened(true);
     } else resetAudio();
@@ -201,7 +195,7 @@ export default function Review() {
   }
   function pause() { stopAudio(); setSceneOpen(false); setPaused(true); }
   function leave() { stopAudio(); navigate('/'); }
-  function openLibrary() { stopAudio(); setSceneOpen(false); setLibrary(true); }
+  function openWords() { stopAudio(); setSceneOpen(false); navigate('/words'); }
 
   const completed = Boolean(practice.session && !practice.currentId);
   const answers = Object.values(practice.session?.answers || {});
@@ -242,7 +236,7 @@ export default function Review() {
   const onKey = useEffectEvent(event => {
     // A dialog or sheet open over the practice (the confirm sheet, a menu) keeps its keys.
     if (event.defaultPrevented || hasOpenLayer()) return;
-    if (library || paused || practice.loading || practice.error || !practice.current) return;
+    if (paused || practice.loading || practice.error || !practice.current) return;
     const action = practiceKeyAction({ key: event.key, repeat: event.repeat, altKey: event.altKey, ctrlKey: event.ctrlKey,
       metaKey: event.metaKey, isComposing: event.isComposing, target: keyTarget(event.target) },
     { step, choiceCount: choice?.options.length || 0, settingsOpen: settings && !feedbackActive, busy: practice.busy });
@@ -308,21 +302,17 @@ export default function Review() {
       {sentence}</>;
 
   return <div className="practice-screen">
-    {/* The review range is a browsing screen and wears the app header. Practice keeps a
-        minimal focus header (home, title, 복습 범위) so nothing competes with the card. */}
-    {library ? <><AppHeader current="review" /><h1 className="app-page-title">복습 범위</h1></>
-      : <header className="practice-header">
-        <button onClick={leave} disabled={practice.busy} aria-label="홈으로 돌아가기">← 홈</button>
-        <span>오늘의 작은 복습</span>
-        <button onClick={openLibrary} disabled={practice.busy}>복습 범위</button>
-      </header>}
+    {/* Practice keeps a minimal focus header (home, title, 내 단어장) so nothing competes with the card. */}
+    <header className="practice-header">
+      <button onClick={leave} disabled={practice.busy} aria-label="홈으로 돌아가기">← 홈</button>
+      <span>오늘의 작은 복습</span>
+      <button onClick={openWords} disabled={practice.busy}>내 단어장</button>
+    </header>
     {/* Present before any answer, so the result put in it is announced (ReviewFeedback shows it). */}
     <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-      {!library && !paused ? resultAnnouncement(result, card?.definition || card?.word) : ''}</p>
+      {!paused ? resultAnnouncement(result, card?.definition || card?.word) : ''}</p>
 
-    {library ? <ReviewLibrary onClose={() => { setLibrary(false); practice.load(); }} onPractice={items => {
-      setLibrary(false); setPaused(false); practice.startCheck(items);
-    }} /> : practice.loading ? <main className="practice-center"><BuddyLoader label="저장한 단어를 데려오고 있어요" /></main>
+    {practice.loading ? <main className="practice-center"><BuddyLoader label="저장한 단어를 데려오고 있어요" /></main>
       : practice.error ? <main className="practice-center"><h1>잠깐, 연결을 확인해 주세요.</h1><p role="alert">{practice.error}</p>
         <button className="practice-primary" onClick={() => practice.load()}>다시 불러오기</button></main>
       : completed ? <main className="practice-center practice-finish">
@@ -339,7 +329,7 @@ export default function Review() {
         <button className="practice-primary" onClick={leave}>여기서 마치기</button>
         {practice.retryItems.length > 0 && <button className="practice-secondary" onClick={() => { setPaused(false); practice.startRetry(); }}>헷갈린 {practice.retryItems.length}개 다시 해보기</button>}
         {practice.overview.due > 0 && <button className="practice-text-button" onClick={() => practice.load(true, practice.options)}>다음 묶음 시작 · 예정 항목 {practice.overview.due}개 남음</button>}
-        <button className="practice-text-button" onClick={openLibrary}>내가 고른 단어 따로 연습</button>
+        <button className="practice-text-button" onClick={openWords}>내 단어장에서 골라 연습</button>
         {practice.session.kind !== 'daily' && <p className="practice-note">방금 다시 확인한 결과와 며칠 뒤의 기억은 달라요.</p>}
       </main>
       : !practice.current ? <main className="practice-center">
@@ -349,7 +339,7 @@ export default function Review() {
         {practice.overview.total === 0 && <button className="practice-primary" onClick={practice.startSample}>샘플 3개 체험</button>}
         {practice.overview.due > 0 && <button className="practice-primary" onClick={() => practice.load(true)}>기본 조건으로 시작</button>}
         <button className="practice-secondary" onClick={leave}>{practice.overview.total === 0 ? '내 자료로 시작하기' : '자료 이어 읽기'}</button>
-        <button className="practice-text-button" onClick={openLibrary}>전체 목록 보기</button>
+        <button className="practice-text-button" onClick={openWords}>내 단어장 보기</button>
       </main>
       : paused ? <main className="practice-center"><span className="practice-eyebrow">천천히 해도 돼요</span><h1>여기서 이어가면 돼요.</h1>
         <p>이미 확인한 결과는 남아 있어요. 이번 묶음은 {practice.session.ids.length - answers.length}개 남았어요.</p>
@@ -420,7 +410,7 @@ export default function Review() {
           {/* Rarely needed, so it waits here instead of sitting under every card. */}
           {practice.session.kind !== 'sample' && <div className="practice-settings-card">
             <button className="practice-secondary" onClick={() => { stopAudio(); setSettings(false); practice.suspend(); }} disabled={locked}>이 단어 잠시 빼기</button>
-            <p className="practice-note">이 단어는 복습에서 잠시 빠져요. ‘내 단어’에서 다시 넣을 수 있어요.</p>
+            <p className="practice-note">이 단어는 복습에서 잠시 빠져요. ‘내 단어장’에서 다시 넣을 수 있어요.</p>
           </div>}
           <h2 tabIndex={-1}>다음 묶음 정하기</h2>
           <label>한 번에<select value={practice.options.size} onChange={event => practice.setOptions({ ...practice.options, size: Number(event.target.value) })}>{BATCH_SIZES.map(size => <option key={size} value={size}>{size}개</option>)}</select></label>

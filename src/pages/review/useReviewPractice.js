@@ -15,16 +15,17 @@ const UNDO_MS = 5000;
 // `navigator.onLine === false` reliably means "no network" (true only means "maybe").
 const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
-// `autoLoad: false` when the screen opens on the library: nothing is fetched behind it until it closes.
-export default function useReviewPractice({ autoLoad = true } = {}) {
+// `checkIds`: review cards picked in 내 단어장 to practice on their own ('check'), in that order.
+// The first load starts them instead of today's batch; every later load is the daily one.
+export default function useReviewPractice({ checkIds = null } = {}) {
   const { user } = useAuth();
   const [items, setItems] = useState([]);
   const [dueItems, setDueItems] = useState([]);
   const [savedItems, setSavedItems] = useState([]);
   const [overview, setOverview] = useState({ due: 0, total: 0, lastReviewed: null });
   const [session, setSession] = useState(null);
-  const [loading, setLoading] = useState(autoLoad);
-  const wantsLoad = useRef(autoLoad);
+  const [loading, setLoading] = useState(true);
+  const chosenIds = useRef(checkIds?.length ? checkIds.map(String) : null);
   // YouTube scene timing by item id, fetched behind the first card (it only gates the scene button).
   const [scenes, setScenes] = useState({});
   const scenesAsked = useRef(new Set());
@@ -131,7 +132,6 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
   const load = useCallback(async (fresh = false, selectedOptions = null) => {
     const version = ++loadVersion.current;
     const stale = () => !alive.current || version !== loadVersion.current;
-    wantsLoad.current = true;
     setLoading(true);
     setError('');
     setNotice('');
@@ -139,6 +139,25 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
     try {
       await flushSaves();
       if (stale()) return;
+      // Cards picked in 내 단어장, with the schedule behind them (the finish screen offers the next
+      // due batch). Only those still in review are practiced; if none is, today's batch loads instead.
+      const chosen = chosenIds.current;
+      if (chosen) {
+        const [summary, due, picked] = await Promise.all([getReviewSummary(), getTodayReviewItems(), getReviewItemsByIds(chosen)]);
+        if (stale()) return;
+        chosenIds.current = null;
+        setOverview({ ...summary, due: due.length });
+        setDueItems(due);
+        setOptions(defaultReviewOptions(summary.lastReviewed, readPreferences()));
+        const order = new Map(chosen.map((id, index) => [id, index]));
+        const active = picked.filter(item => item.status === 'active' && order.has(String(item.id)))
+          .sort((a, b) => order.get(String(a.id)) - order.get(String(b.id)));
+        if (active.length) {
+          setItems(active);
+          checkpoint(createPractice(active, 'check'));
+          return;
+        }
+      }
       // A resumed batch's ids are known now, so its cards arrive with the due list instead of after it.
       const saved = !fresh && storage.read();
       const resuming = Boolean(saved && currentPracticeId(saved));
@@ -193,7 +212,7 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
     } finally { if (!stale()) setLoading(false); }
   }, [checkpoint, flushSaves, readPreferences, storage, userId]);
 
-  useEffect(() => { if (wantsLoad.current) load(); }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
     if (!lastSuspended) return undefined;
@@ -201,15 +220,14 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
     return () => clearTimeout(timer);
   }, [lastSuspended]);
 
-  // A practice started before anything loaded (from the library) still needs the schedule behind it:
-  // the completion screen offers the next due batch and the range picker lists the due sources.
-  // `force`: also after a load, when that load failed and left the batch on screen.
+  // After a reload failed and left the batch on screen, the schedule behind it (the finish screen's
+  // next due batch, the range picker's sources) is read again on its own.
   const scheduleVersion = useRef(0);
-  const refreshSchedule = useCallback(async (force = false) => {
+  const refreshSchedule = useCallback(async () => {
     const version = ++scheduleVersion.current;
     try {
       const [summary, due] = await Promise.all([getReviewSummary(), getTodayReviewItems()]);
-      if (!alive.current || version !== scheduleVersion.current || (!force && wantsLoad.current)) return false;
+      if (!alive.current || version !== scheduleVersion.current) return false;
       setOverview({ ...summary, due: due.length });
       setDueItems(due);
       return true;
@@ -223,8 +241,8 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
     if (!userId || offline()) return;
     flushSaves();
     if (loading) return;
-    if (error && wantsLoad.current) load();
-    else if (notice) refreshSchedule(true).then(ok => { if (ok && alive.current) setNotice(''); });
+    if (error) load();
+    else if (notice) refreshSchedule().then(ok => { if (ok && alive.current) setNotice(''); });
   });
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === 'visible') reconnect(); };
@@ -337,7 +355,6 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
     checkpoint(createPractice(selectedItems, kind));
     setSaveError('');
     setNotice('');
-    if (!wantsLoad.current) refreshSchedule();
   }
 
   async function suspend() {
@@ -401,6 +418,5 @@ export default function useReviewPractice({ autoLoad = true } = {}) {
     preferredMode, rememberMode: mode => remember({ mode }),
     startRetry: () => practice(retryItems, 'retry'),
     startSample: () => practice(SAMPLE_CARDS, 'sample'),
-    startCheck: selected => practice(selected, 'check'),
   };
 }

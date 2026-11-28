@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { TranslationProvider } from './i18n';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -15,9 +15,8 @@ const Register = lazy(() => import('./pages/register/Register'));
 const Home = lazy(() => import('./pages/home/Home'));
 const Viewer = lazy(() => import('./pages/viewer/Viewer'));
 const Review = lazy(() => import('./pages/review/Review'));
-
+const Words = lazy(() => import('./pages/words/Words'));
 const Mypage = lazy(() => import('./pages/mypage/Mypage'));
-const Settings = lazy(() => import('./pages/settings/Settings'));
 const Onboarding = lazy(() => import('./pages/onboarding/Onboarding'));
 const YouTubeViewer = lazy(() => import('./pages/youtube-viewer/YouTubeViewer'));
 const ForgotPassword = lazy(() => import('./pages/forgot-password/ForgotPassword'));
@@ -30,6 +29,12 @@ function NotFoundRedirect() {
   const { isAuthenticated, loading } = useAuth();
   if (loading) return <BuddyLoader fullScreen />;
   return <Navigate to={isAuthenticated ? '/' : '/login'} replace />;
+}
+
+// The review range (/review?library=1) became 내 단어장: old links and bookmarks land there.
+function ReviewRoute() {
+  const [params] = useSearchParams();
+  return params.get('library') === '1' ? <Navigate to="/words" replace /> : <Review />;
 }
 
 function App() {
@@ -73,11 +78,18 @@ function App() {
             path="/review"
             element={
               <ProtectedRoute>
-                <Review />
+                <ReviewRoute />
               </ProtectedRoute>
             }
           />
-
+          <Route
+            path="/words"
+            element={
+              <ProtectedRoute>
+                <Words />
+              </ProtectedRoute>
+            }
+          />
 
           <Route
             path="/mypage"
@@ -87,14 +99,8 @@ function App() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="/settings"
-            element={
-              <ProtectedRoute>
-                <Settings />
-              </ProtectedRoute>
-            }
-          />
+          {/* Settings now live in 마이. */}
+          <Route path="/settings" element={<Navigate to="/mypage" replace />} />
           <Route
             path="/onboarding"
             element={

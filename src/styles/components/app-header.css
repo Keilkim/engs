@@ -1,6 +1,6 @@
 /* ===========================================
- * App header: the same row on Home, 마이, 설정 and the review range.
- * Brand left, the three items, the MY avatar right. Only the item for the
+ * App header: the same row on 내 서재, 내 단어장 and 마이.
+ * Brand left, the two items, the MY avatar right. Only the item for the
  * current page carries a background, and every page uses the same token for it.
  * =========================================== */
 .app-header {

@@ -47,8 +47,8 @@ button:not(:disabled):active { transform: scale(.98); }
   border-bottom: 0;
 }
 .mypage-button, .profile-button, .source-card, .source-item,
-.settings-card, .stats-card, .stat-card, .menu-list, .profile-section,
-.dictionary-section, .modal-content, .content-area, .vocab-panel,
+.settings-card, .profile-section,
+.modal-content, .content-area, .vocab-panel,
 .input-group input, .input-group textarea, .input-group select,
 .column-control, .column-btn, .search-input {
   border: 0;
@@ -168,7 +168,10 @@ button:not(:disabled):active { transform: scale(.98); }
 @media (hover: hover) and (pointer: fine) {
   .home-content .section-header:hover { color: var(--color-text); }
 }
-.home-hero { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; position: relative; overflow: hidden; min-height: 396px; background: var(--dust-stage); border-radius: 28px; padding: 45px 50px; }
+/* The hero (today's review) and Continue sit straight on the page, not in tinted
+   boxes: no surface, no inner padding, the same left edge as the gallery. The
+   art keeps inside the hero's own edge (no padding is left to absorb it). */
+.home-hero { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; position: relative; min-height: 396px; padding: 0 var(--home-inset); overflow-x: clip; }
 .hero-copy { z-index: 2; position: relative; }
 .hero-copy h1 { font-family: var(--font-display); font-size: clamp(40px, 4.7vw, 66px); font-weight: 800; line-height: 1.04; letter-spacing: -.055em; margin: 17px 0; }
 .hero-copy h1 > span { color: var(--dust-ink); }
@@ -185,7 +188,7 @@ button:not(:disabled):active { transform: scale(.98); }
 .hero-buddy { width: 380px; max-width: 110%; position: absolute; left: 50%; translate: -50% 0; bottom: -47px; }
 .hero-hello { position: absolute; left: 50%; top: -3px; translate: -50% 0; z-index: 1; color: var(--color-text); font-family: var(--font-display); font-size: 45px; font-weight: 800; letter-spacing: -.06em; white-space: nowrap; transform: rotate(-8deg); }
 .hero-hello > span { display: inline-block; transform: rotate(13deg); }
-.hero-sticker { position: absolute; right: -16px; bottom: 15px; z-index: 1; display: flex; align-items: center; gap: 8px; background: var(--color-base-sub); padding: 10px 14px; color: var(--color-text); border-radius: 100px; font-size: 11px; font-weight: 600; transform: rotate(8deg); }
+.hero-sticker { position: absolute; right: 6px; bottom: 15px; z-index: 1; display: flex; align-items: center; gap: 8px; background: var(--color-base-sub); padding: 10px 14px; color: var(--color-text); border-radius: 100px; font-size: 11px; font-weight: 600; transform: rotate(8deg); }
 .hero-sticker > span { color: var(--dust-ink); font-size: 18px; }
 .hero-spark { right: 5px; top: 32px; font-size: 48px; transform: rotate(15deg); }
 @media (hover: hover) and (pointer: fine) {
@@ -211,15 +214,20 @@ button:not(:disabled):active { transform: scale(.98); }
   .review-start-button:hover { background: transparent; color: var(--dust-ink); }
 }
 .review-start-button > span:last-child { font-size: 19px; }
-.continue-section { border-radius: 22px; padding: 22px 24px; background: var(--dust-sage); }
+.continue-section { padding: 0 var(--home-inset); background: transparent; }
 /* Continue: the source's own picture and its title. The row's height is the
    thumbnail's (16:10 of a fixed width): the text column is size-contained, so it
    never adds height. The title sits at the top and the line under it at the
    bottom, so a one- or two-line title, the skeleton and the loaded card put both
    in the same place. */
-.continue-card { --continue-thumb: 132px; display: grid; grid-template-columns: var(--continue-thumb) minmax(0, 1fr); align-items: center; gap: 16px; width: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; text-align: left; }
+.continue-card { --continue-thumb: 132px; display: grid; grid-template-columns: var(--continue-thumb) minmax(0, 1fr); align-items: center; gap: 16px; width: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; text-align: left; transition: opacity 120ms var(--dust-ease), transform 120ms var(--dust-ease); }
+/* No box to light up: a press dims and settles the whole row (the shared button
+   scale), a mouse warms the title. */
+.continue-card:not(:disabled):active { opacity: .72; }
+.continue-card .continue-title { transition: color .2s; }
 @media (hover: hover) and (pointer: fine) {
   .continue-card:hover { background: transparent; box-shadow: none; transform: none; }
+  .continue-card:hover .continue-title { color: var(--dust-ink); }
 }
 .continue-thumb { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; background: var(--dust-peach); }
 .continue-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
@@ -230,7 +238,7 @@ button:not(:disabled):active { transform: scale(.98); }
 .continue-text { contain: size; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; overflow: hidden; }
 .continue-title { font-family: var(--font-display); color: var(--color-text); font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.02em; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; }
 .continue-cta { display: block; font-size: 12px; line-height: 1.6; color: var(--color-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.curiosity-card { background: var(--dust-sage); border-radius: 22px; padding: 30px 28px; display: flex; align-items: center; gap: 18px; }
+.curiosity-card { padding: 0 var(--home-inset); display: flex; align-items: center; gap: 18px; }
 .curiosity-card .overview-symbol { color: var(--color-success); width: 44px; height: 44px; font-size: 25px; }
 .curiosity-card h2 { font-family: var(--font-display); font-size: 22px; font-weight: 600; letter-spacing: -.035em; margin-bottom: 9px; }
 .curiosity-card p { font-size: 12px; line-height: 1.7; color: var(--color-text-sub); }
@@ -382,13 +390,19 @@ button:not(:disabled):active { transform: scale(.98); }
 .retry-button { border: 0; border-radius: 100px; }
 
 /* Secondary screens share the same surfaces and softer hierarchy. */
-.mypage-content, .settings-content { width: min(760px, 100%); margin: 0 auto; }
+.mypage-content { width: min(760px, 100%); margin: 0 auto; }
 .profile-section { border-radius: 24px; padding: 28px; background: var(--dust-stage); }
 .profile-avatar { border: 0; background: var(--dust-peach); color: var(--dust-ink); box-shadow: none; }
-.settings-card, .menu-list, .dictionary-section, .stats-section { border: 0; border-radius: 20px; box-shadow: none; }
-.settings-card .setting-row, .menu-list .menu-item, .settings-card .section-header { border-bottom: 0; }
-.settings-card .section-header { border-radius: 18px; }
-.stats-section .stat-card { background: transparent; border: 0; }
+.settings-card { border: 0; border-radius: 20px; box-shadow: none; }
+/* Grouped rows are square: the card's clip rounds its corners. A border on a rounded
+   row bends up at both ends, so with square rows every divider is one straight line
+   across the card. Rows carry no margin, so each line sits flush against both rows.
+   Each row after the first draws it; a row's expanded content belongs to that row and
+   draws none. Rows answer a press with their background, not
+   the shared scale, so the line never shrinks away from the edges. */
+.settings-card > * { margin: 0; border: 0; border-radius: 0; }
+.settings-card > :not(:first-child, .section-content) { border-top: 1px solid var(--color-accent); }
+.settings-card > button:not(:disabled):active { transform: none; }
 .onboarding-screen { background: var(--color-base); max-height: none; overflow: visible; }
 .onboarding-header { justify-content: space-between; align-items: center; gap: 24px; border: 0; background: transparent; width: min(760px, 100%); margin: 0 auto; }
 .onboarding-buddy { width: 180px; margin: 0 auto 15px; }
@@ -432,10 +446,10 @@ button:not(:disabled):active { transform: scale(.98); }
   .auth-story-copy { margin-top: 32px; }
   .auth-buddy { top: 0; }
   .login-screen, .register-screen { gap: 35px; padding-right: 30px; }
-  .home-hero { padding: 36px; min-height: 360px; }
+  .home-hero { min-height: 360px; }
   .hero-buddy { width: 335px; bottom: -48px; }
   .hero-hello { font-size: 36px; top: 8px; }
-  .hero-spark { font-size: 34px; right: -10px; }
+  .hero-spark { font-size: 34px; right: 0; }
   .overview-label { display: none; }
 }
 @media (max-width: 760px) {
@@ -454,14 +468,14 @@ button:not(:disabled):active { transform: scale(.98); }
   .auth-heading h1 { font-size: 33px; }
   .auth-footnote { margin-top: 25px; }
   .home-content { --home-gap: 24px; width: calc(100% - 40px); padding-top: 12px; }
-  .home-hero { padding: 30px; grid-template-columns: 1fr 1fr; min-height: 330px; border-radius: 23px; }
+  .home-hero { grid-template-columns: 1fr 1fr; min-height: 330px; }
   .hero-copy h1 { font-size: 42px; }
   .hero-copy p { font-size: 12px; }
   .hero-buddy { width: 255px; max-width: none; bottom: -16px; }
   .hero-hello { font-size: 31px; top: 25px; }
-  .hero-spark { font-size: 26px; top: 63px; right: -5px; }
-  .hero-sticker { right: -15px; bottom: 5px; font-size: var(--font-caption2); padding: 8px 10px; }
-  .review-card, .continue-section { padding: 20px; border-radius: 19px; }
+  .hero-spark { font-size: 26px; top: 63px; right: 0; }
+  .hero-sticker { right: 6px; bottom: 5px; font-size: var(--font-caption2); padding: 8px 10px; }
+  .review-card { padding: 20px; border-radius: 19px; }
   .continue-card { --continue-thumb: 112px; gap: 14px; }
   .continue-title { font-size: 16px; }
   .learning-overview { gap: 14px; }
@@ -469,7 +483,7 @@ button:not(:disabled):active { transform: scale(.98); }
   .review-card-header h2 { font-size: 12px; }
   .review-count strong { font-size: 30px; }
   .review-count { font-size: 15px; }
-  .curiosity-card { padding: 23px 20px; gap: 12px; border-radius: 19px; }
+  .curiosity-card { gap: 12px; }
   .curiosity-card .overview-symbol { display: none; }
   .curiosity-card h2 { font-size: 20px; }
   .curiosity-card p { font-size: 11px; }
@@ -483,7 +497,7 @@ button:not(:disabled):active { transform: scale(.98); }
   /* The hero holds the day's review and the add action, not decoration: it sizes to
      its content (about 450px at 375px wide) so Continue and the library start on
      the first screen. The buddy art stays for wider screens. */
-  .home-hero { grid-template-columns: 1fr; min-height: 0; padding: 22px 20px; }
+  .home-hero { grid-template-columns: 1fr; min-height: 0; }
   .hero-art { display: none; }
   .hero-copy h1 { font-size: 34px; margin: 10px 0; }
   .hero-copy p { font-size: 12px; }
@@ -495,7 +509,6 @@ button:not(:disabled):active { transform: scale(.98); }
   .hero-copy .practice-add-source { margin-top: 8px; }
   .learning-overview { grid-template-columns: 1fr; gap: 14px; }
   .review-card { padding: 22px 24px; }
-  .curiosity-card { padding: 22px 24px; }
   .curiosity-card .overview-symbol { display: grid; }
   .library-heading { align-items: flex-end; margin-bottom: 19px; }
   .library-heading h2 { font-size: 24px; gap: 9px; }
@@ -519,7 +532,6 @@ button:not(:disabled):active { transform: scale(.98); }
   .auth-buddy { width: 155px; }
   .auth-story-copy h2 { font-size: 32px; }
   .home-content { width: calc(100% - 28px); }
-  .home-hero { padding: 20px 16px; }
   .hero-copy h1 { font-size: 32px; }
   .library-heading h2 { font-size: 21px; }
   .onboarding-header { padding-inline: 14px; gap: 10px; }

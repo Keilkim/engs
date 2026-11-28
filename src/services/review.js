@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import { localDateString } from '../utils/dateUtils';
 import { captureSessionScope, assertSessionScope } from './sessionScope.js';
 import { chooseBatch, currentPracticeId, isReturning, missingBaseForm, nextReviewState } from './reviewPractice.js';
-import { noteReviewRecorded, reviewItemsWriteMark } from './homeCache.js';
+import { noteReviewItemsChanged, noteReviewRecorded, reviewItemsWriteMark } from './homeCache.js';
 
 // What a card shows. selection_rect stays out: on PDF/image saves it holds every word's OCR box,
 // and only the YouTube scene button reads it (getReviewScenes, after the card is up).
@@ -11,6 +11,8 @@ const CARD_SELECT = `*, annotation:annotations(id, source_id, selected_text, ai_
 // Enough to pick a batch (chooseBatch) and list its sources, for the whole due backlog.
 const SCHEDULE_SELECT = `id, status, next_review_date, last_reviewed, repetitions,
   annotation:annotations(id, source_id, selected_text, source:sources(id, title, type))`;
+// What 내 단어장 shows beside each saved item: whose card it is, and where it stands.
+const STATUS_SELECT = 'id, annotation_id, status, next_review_date';
 // Look-alike meanings for "which one?" need only the text.
 const POOL_SELECT = 'id, status, annotation:annotations(selected_text, ai_analysis_json, memo_content)';
 const PAGE = 500;
@@ -42,7 +44,8 @@ async function readCards({ due = false, ids, select = CARD_SELECT, limit = Infin
 
 // Due rows carry scheduling fields only; fetch the chosen cards' content with getReviewItemsByIds.
 export const getTodayReviewItems = () => readCards({ due: true, select: SCHEDULE_SELECT });
-export const getReviewLibrary = () => readCards();
+// Every card's state (no content): 내 단어장 joins it to the saved items it lists.
+export const getReviewStatuses = () => readCards({ select: STATUS_SELECT });
 export const getReviewItemsByIds = ids => ids.length ? readCards({ ids }) : Promise.resolve([]);
 // The newest saved cards, as distractor meanings; a sample is enough for a two-option choice.
 export const getReviewChoicePool = () => readCards({ select: POOL_SELECT, limit: POOL_SIZE, newest: true });
@@ -183,6 +186,8 @@ export async function setReviewStatus(id, status) {
   const { data } = await scopedResult(supabase.from('review_items').update({ status })
     .eq('id', id).eq('user_id', scope.userId).select('id, status').single(), scope);
   dropReviewPrefetch();
+  // Home's due count no longer holds: it reads again next time instead of painting it.
+  noteReviewItemsChanged(scope.userId);
   return data;
 }
 

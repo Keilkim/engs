@@ -1,0 +1,381 @@
+/* ===========================================
+ * 내 단어장 (/words): one column of saved items with their review state.
+ * Base row styles live in App.css (.dictionary-item …) and mypage.css (.my-dictionary …);
+ * this file sizes them for this screen: one scroller, 44px targets, checks on the first line.
+ * =========================================== */
+.words-screen {
+  --words-line: 1.4;
+  min-height: 100vh;
+  background-color: var(--color-base);
+}
+
+.words-content {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-xl) + env(safe-area-inset-bottom, 0px));
+}
+
+.words-screen .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+/* The learning record, said once and quietly above the list. */
+.learning-stats {
+  min-height: 1.5em;
+  margin: 0 0 var(--spacing-md);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.learning-stats-dot {
+  color: var(--color-text-light);
+}
+
+.words-screen .my-dictionary {
+  gap: 12px;
+}
+
+/* Tabs and 추가: 44px tall, one row on a phone. */
+.words-screen .my-dictionary .dictionary-header {
+  align-items: flex-start;
+}
+
+.words-screen .my-dictionary .dictionary-tabs .tab-btn,
+.words-screen .my-dictionary .add-word-btn {
+  min-height: 44px;
+  padding-inline: 14px;
+  border-radius: 999px;
+}
+
+.words-screen .my-dictionary .add-word-btn {
+  flex-shrink: 0;
+}
+
+.words-screen .my-dictionary .dictionary-tabs .tab-btn:focus-visible,
+.words-screen .my-dictionary .add-word-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Search, then the review filter as one segmented control. */
+.dictionary-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.dictionary-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  /* 16px keeps iOS from zooming the page on focus. */
+  font-size: max(16px, var(--font-base));
+  color: var(--color-text);
+  background: var(--color-base-sub);
+  border: 1px solid var(--color-accent);
+  border-radius: 12px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.dictionary-search::placeholder {
+  color: var(--color-text-light);
+}
+
+.dictionary-search:focus-visible {
+  outline: none;
+  border-color: var(--color-highlight);
+  box-shadow: var(--focus-ring);
+}
+
+.dictionary-filter {
+  display: flex;
+  padding: 2px;
+  background: var(--color-base-sub);
+  border-radius: 12px;
+}
+
+.dictionary-filter button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--color-text-sub);
+  font-size: 13px;
+  font-weight: var(--font-weight-medium, 500);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.dictionary-filter button[aria-pressed="true"] {
+  background: var(--color-base);
+  color: var(--color-text);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-text) 12%, transparent);
+}
+
+.dictionary-filter button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.dictionary-review-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--spacing-sm);
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text-sub);
+}
+
+.words-screen .retry-btn {
+  min-height: 44px;
+  padding: 0 var(--spacing-sm);
+  background: none;
+  border: 0;
+  color: var(--color-highlight);
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold, 600);
+  cursor: pointer;
+}
+
+/* One scroller per screen: the list grows with the page. */
+.words-screen .my-dictionary .dictionary-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.words-screen .my-dictionary .dictionary-item {
+  gap: 10px;
+  padding: 12px 12px 12px 14px;
+}
+
+/* Every row's first line has the same height, so the check and the delete button sit on it. */
+.words-screen .my-dictionary .dictionary-item .item-word {
+  line-height: var(--words-line);
+}
+
+.words-screen .item-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: calc(var(--font-base) * var(--words-line));
+}
+
+.words-screen .my-dictionary .dictionary-item .item-checkbox {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.words-screen .my-dictionary .dictionary-item .item-checkbox:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.words-screen .my-dictionary .dictionary-item .delete-btn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex-shrink: 0;
+  /* The hit area grows into the row's padding; the glyph stays centred on the first line. */
+  margin: calc((var(--font-base) * var(--words-line) - 44px) / 2) -10px 0 0;
+}
+
+/* Where the entry stands in review, and the one change it offers. */
+.words-screen .item-review {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 28px;
+  margin-top: 6px;
+}
+
+.item-review-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--color-text-sub);
+  white-space: nowrap;
+}
+
+.item-review-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dust-orange, #F47716);
+}
+
+.item-review-state.is-suspended::before {
+  background: var(--color-text-light);
+}
+
+.item-review-state.skeleton::before {
+  content: none;
+}
+
+.item-review-toggle {
+  /* A text button whose 44px target spills over the row's spacing, not into its height. */
+  min-height: 44px;
+  margin: -8px -8px -8px auto;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-sub);
+  font-size: 12px;
+  font-weight: var(--font-weight-semibold, 600);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.item-review-toggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.item-review-toggle:not(:disabled):active {
+  background-color: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+
+.item-review-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .item-review-toggle:not(:disabled):hover {
+    color: var(--color-text);
+  }
+}
+
+/* The picked rows' bar, on the bottom edge while anything is picked. The list keeps room for it. */
+.words-screen .my-dictionary.has-selection {
+  padding-bottom: 80px;
+}
+
+.dictionary-selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(var(--spacing-md), calc(env(safe-area-inset-bottom, 0px) + var(--spacing-sm)));
+  z-index: var(--z-sticky, 200);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: min(688px, calc(100% - 2 * var(--spacing-md)));
+  padding: 6px 6px 6px 4px;
+  background: color-mix(in srgb, var(--color-base-sub) 94%, transparent);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--color-accent);
+  border-radius: 18px;
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 18%, transparent);
+  transform: translateX(-50%);
+  animation: words-bar-in 220ms var(--dust-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
+@keyframes words-bar-in {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.selection-clear {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 12px;
+  color: var(--color-text-sub);
+  cursor: pointer;
+}
+
+.selection-clear:active {
+  background-color: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+
+.selection-summary {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.selection-summary strong {
+  font-size: 14px;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-summary span {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--color-text-sub);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-practice {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 18px;
+  background: var(--color-highlight);
+  border: 0;
+  border-radius: 999px;
+  color: var(--color-on-highlight);
+  font-size: 15px;
+  font-weight: var(--font-weight-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 100ms ease-out;
+}
+
+.selection-practice:active {
+  transform: scale(0.97);
+}
+
+.selection-clear:focus-visible,
+.selection-practice:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 360px) {
+  .words-screen .my-dictionary .dictionary-tabs .tab-btn,
+  .words-screen .my-dictionary .add-word-btn { padding-inline: 10px; }
+  .selection-practice { padding: 0 14px; font-size: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictionary-selection-bar { animation: none; }
+  .dictionary-filter button,
+  .selection-practice { transition: none; }
+}

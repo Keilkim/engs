@@ -3,7 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import Brand from './Brand';
 import '../styles/components/app-header.css';
 
-// The one header of the browsing screens (Home, 마이, 설정, the review range). Every
+// The one header of the browsing screens (내 서재, 내 단어장, 마이). Every
 // screen renders the same items in the same order; only `current` changes, and only
 // that item is marked (aria-current + the one light-orange background). The focused
 // review practice keeps its own minimal header so nothing pulls the eye off the card.
@@ -13,8 +13,7 @@ import '../styles/components/app-header.css';
 // routes' lazy()).
 const ITEMS = [
   { id: 'library', to: '/', label: '내 서재', load: () => import('../pages/home/Home') },
-  { id: 'review', to: '/review?library=1', label: '복습 범위', load: () => import('../pages/review/Review') },
-  { id: 'settings', to: '/settings', label: '설정', load: () => import('../pages/settings/Settings') },
+  { id: 'words', to: '/words', label: '내 단어장', load: () => import('../pages/words/Words') },
 ];
 const loadMypage = () => import('../pages/mypage/Mypage');
 
@@ -29,7 +28,7 @@ function linkState(isCurrent, load) {
   return { onPointerEnter: prefetch, onPointerDown: prefetch, onFocus: prefetch };
 }
 
-/** @param {{ current: 'library' | 'review' | 'settings' | 'mypage' }} props */
+/** @param {{ current: 'library' | 'words' | 'mypage' }} props */
 export default function AppHeader({ current }) {
   const { user } = useAuth();
   const initial = (user?.user_metadata?.nickname || 'My').slice(0, 2);

@@ -5,7 +5,7 @@
 .practice-screen button:focus-visible, .practice-home button:focus-visible, .practice-screen input:focus-visible, .practice-screen select:focus-visible { outline: 3px solid var(--dust-orange); outline-offset: 4px; }
 .practice-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 72px; padding: 12px max(20px, calc((100vw - 1000px)/2)); border-bottom: 1px solid var(--color-accent); }
 .practice-header > span { font-size: 14px; font-weight: 600; }
-.practice-header button, .practice-footer button, .practice-section-heading button { border: 0; background: transparent; color: var(--color-text-sub); min-height: 44px; padding: 8px 12px; }
+.practice-header button, .practice-footer button { border: 0; background: transparent; color: var(--color-text-sub); min-height: 44px; padding: 8px 12px; }
 .practice-main { max-width: 600px; margin: auto; padding: 28px 24px 48px; }
 .practice-topline { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--color-text-sub); font-size: 13px; }
 .practice-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--dust-ink); }
@@ -136,26 +136,6 @@
 .practice-speech input { min-width: 0; flex: 1; padding: 12px; border: 1px solid var(--color-accent); border-radius: 10px; background: var(--color-base-sub); color: var(--color-text); }
 .practice-speech form button { padding: 12px; border: 1px solid var(--color-accent); border-radius: 10px; background: var(--color-base-sub); color: var(--color-text); min-height: 44px; }
 .practice-spoken { padding: 16px; margin-top: 14px; font-size: 14px; line-height: 1.7; background: var(--color-base-sub); border-radius: 12px; }
-.practice-library { max-width: 800px; margin: auto; padding: 32px 24px; }
-.practice-section-heading { display: flex; align-items: center; justify-content: space-between; }
-.practice-section-heading h2 { font-size: 24px; }
-.practice-library > p { font-size: 14px; line-height: 1.7; color: var(--color-text-sub); margin: 12px 0 20px; }
-.practice-search { display: block; font-size: 13px; margin-bottom: 20px; }
-.practice-search input { display: block; width: 100%; padding: 14px; font-size: 16px; margin-top: 8px; border: 1px solid var(--color-accent); border-radius: 12px; background: var(--color-base-sub); color: var(--color-text); }
-.practice-library-list { list-style: none; padding: 0; }
-.practice-library-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-accent); padding: 16px 0; }
-.practice-library-list label { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; cursor: pointer; }
-.practice-library-list input { width: 20px; height: 20px; flex-shrink: 0; }
-.practice-library-list label > span { min-width: 0; }
-.practice-library-list strong { font-size: 17px; overflow-wrap: anywhere; }
-.practice-library-list small { display: block; color: var(--color-text-sub); font-size: 12px; line-height: 1.6; margin-top: 6px; overflow-wrap: anywhere; }
-/* A sentence saved without expressions is its own title: kept to two lines so the row stays a row. */
-.practice-library-list strong { display: block; }
-.practice-library-list strong.is-sentence { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; font-weight: 500; line-height: 1.5; }
-.practice-library-list .practice-base-form { display: flex; justify-content: flex-start; margin-top: 2px; font-size: 14px; }
-.practice-library-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--color-text-sub); }
-.practice-library-list button { flex-shrink: 0; border: 1px solid var(--color-accent); border-radius: 10px; background: var(--color-base-sub); color: var(--color-text-sub); min-height: 44px; padding: 8px 12px; font-size: 12px; }
-.practice-library > .practice-primary { position: sticky; bottom: max(16px, calc(env(safe-area-inset-bottom) + 8px)); margin: 16px auto; }
 .practice-home { margin-top: 24px; }
 .hero-copy .practice-home-title { font-size: 17px; line-height: 1.6; font-weight: 600; color: var(--color-text); margin: 0 0 8px; }
 .hero-copy .practice-home-hint { font-size: 14px; line-height: 1.7; color: var(--color-text-sub); margin: 0 0 18px; }
@@ -168,7 +148,6 @@
   .practice-main { padding: 20px 16px 28px; }
   .practice-card { min-height: 240px; padding: 24px 20px; }
   .practice-mode-bar button { padding: 10px 18px; }
-  .practice-library { padding: 24px 16px; }
   .practice-definition { font-size: 18px; }
   .practice-feedback { gap: 4px; padding-right: 14px; min-height: 88px; bottom: calc(100% + 14px); }
   .practice-feedback-buddy { width: 76px; height: 76px; }
