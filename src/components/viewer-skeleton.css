@@ -25,15 +25,6 @@
   color: var(--color-text-sub);
 }
 
-/* A preview (Home's card image) under the loader, cropped like the card. */
-.viewer-skeleton-preview {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
 /* ---- Document viewer ---- */
 .viewer-skeleton .viewer-title .skeleton-text-line {
   max-width: 150px;
@@ -55,20 +46,41 @@
   visibility: hidden;
 }
 
-/* A page-shaped box no taller than the page image may be (.screenshot-image). */
+/* The page's shape while it loads: a narrow column of page previews on the left and
+   body lines on the right, no picture (a stale card image would read as the content). */
 .viewer-skeleton-page {
   position: relative;
-  width: min(100%, calc((100vh - 120px) * 3 / 4));
-  width: min(100%, calc((100dvh - 120px) * 3 / 4));
-  aspect-ratio: 3 / 4;
-  margin: var(--spacing-xs) auto 0;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  background: var(--color-base-sub);
+  display: grid;
+  grid-template-columns: clamp(56px, 18%, 96px) minmax(0, 1fr);
+  gap: var(--spacing-md);
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  margin: var(--spacing-md) auto 0;
+  padding: 0 var(--spacing-md);
 }
 
-.viewer-skeleton-page .viewer-skeleton-preview {
-  object-position: top;
+.viewer-skeleton-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.viewer-skeleton-thumb {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-sm);
+}
+
+.viewer-skeleton-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.viewer-skeleton-body .viewer-skeleton-heading {
+  height: 20px;
+  margin-bottom: 8px;
 }
 
 /* Embedded video post: the notice, the "open in" button and the vertical frame. */

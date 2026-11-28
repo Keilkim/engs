@@ -1,10 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import BuddyLoader from './BuddyLoader';
-import { SkeletonBlock, SkeletonImage } from './Skeleton';
+import { SkeletonBlock } from './Skeleton';
 import { TranslatableText } from './translatable';
 import { getSessionScopeSnapshot, subscribeSessionScope } from '../services/sessionScope';
-import { loadHomeCache, peekHomeCache, previewOf, subscribeHomeCache } from '../services/homeCache';
+import { loadHomeCache, peekHomeCache, subscribeHomeCache } from '../services/homeCache';
 import { classifyMediaUrl } from '../lib/mediaUrl';
 import '../styles/components/viewer-notices.css';
 // The video viewer's own layout styles: the route can show this skeleton before the
@@ -12,9 +12,9 @@ import '../styles/components/viewer-notices.css';
 import '../styles/pages/youtube-viewer.css';
 import './viewer-skeleton.css';
 
-const NO_HINT = Object.freeze({ title: '', preview: null, embed: null, hasFile: false });
+const NO_HINT = Object.freeze({ title: '', embed: null, hasFile: false });
 
-// What Home's list already knows about this source (its title, card preview and link),
+// What Home's list already knows about this source (its title and link),
 // read from the Home cache so the opening screen shows them before the row arrives. A
 // cold start (a shared link, a reload) reads the cache's disk copy and fills in when it lands.
 function useSourceHint(id) {
@@ -28,7 +28,6 @@ function useSourceHint(id) {
   const media = row.type === 'url' || row.type === 'screenshot' ? classifyMediaUrl(row.file_path) : null;
   return {
     title: typeof row.title === 'string' ? row.title : '',
-    preview: previewOf(row, entry.thumbs) || null,
     // A video post from a host without captions opens in its embedded player (Viewer).
     embed: media && media.provider !== 'youtube' ? media : null,
     hasFile: Boolean(row.file_path),
@@ -79,8 +78,10 @@ function Loader({ label }) {
  * the real header, with a back button that works at once, and the page in neutral blocks
  * with the loading character in the middle.
  */
+const BODY_WIDTHS = ['100%', '94%', '98%', '62%', '100%', '91%', '96%', '84%', '48%', '97%', '88%', '70%'];
+
 export default function ViewerSkeleton({ id, onBack }) {
-  const { title, preview, embed, hasFile } = useSourceHint(id);
+  const { title, embed, hasFile } = useSourceHint(id);
   // Only the content is busy: the header, with the back button that already works, stays
   // readable to a screen reader.
   return (
@@ -109,10 +110,17 @@ export default function ViewerSkeleton({ id, onBack }) {
             </div>
           </section>
         ) : (
-          <div className="viewer-skeleton-page">
-            {preview
-              ? <SkeletonImage src={preview} className="viewer-skeleton-preview" loading="eager" fallback={<SkeletonBlock className="skeleton-fill" />} />
-              : <SkeletonBlock className="skeleton-fill" />}
+          <div className="viewer-skeleton-page" aria-hidden="true">
+            {/* The page's shape, not a picture of it: a preview column and body lines. */}
+            <div className="viewer-skeleton-rail">
+              <SkeletonBlock className="viewer-skeleton-thumb" />
+              <SkeletonBlock className="viewer-skeleton-thumb" />
+              <SkeletonBlock className="viewer-skeleton-thumb" />
+            </div>
+            <div className="viewer-skeleton-body">
+              <SkeletonBlock text width="72%" className="viewer-skeleton-heading" />
+              {BODY_WIDTHS.map((width, index) => <SkeletonBlock key={index} text width={width} />)}
+            </div>
             <Loader label="읽던 자료를 펼치고 있어요" />
           </div>
         )}
@@ -125,11 +133,10 @@ const CAPTION_WIDTHS = ['82%', '64%', '90%', '58%', '76%', '68%', '86%', '52%'];
 
 /**
  * The video viewer while its source loads, in the layout it will open in: the header with a
- * working back button, the 16:9 player (the video's still, when Home has it) with the loading
- * character, the transport row and caption lines.
+ * working back button, the 16:9 player as a neutral block with the loading character, the transport row and caption lines.
  */
 export function VideoViewerSkeleton({ id, layout = 'bottom', onBack }) {
-  const { title, preview } = useSourceHint(id);
+  const { title } = useSourceHint(id);
   return (
     <div className="youtube-viewer youtube-viewer-skeleton">
       <header className="youtube-viewer-header">
@@ -139,7 +146,7 @@ export function VideoViewerSkeleton({ id, layout = 'bottom', onBack }) {
       <div className={`youtube-content layout-${layout}`} aria-busy="true">
         <div className="youtube-player-container">
           <div className="youtube-player youtube-skeleton-player">
-            {preview && <SkeletonImage src={preview} className="viewer-skeleton-preview" loading="eager" />}
+            <SkeletonBlock className="skeleton-fill" />
             <Loader label="영상과 표현을 준비하고 있어요" />
           </div>
         </div>
