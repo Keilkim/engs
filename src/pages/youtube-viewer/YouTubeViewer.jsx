@@ -1,7 +1,7 @@
 import { useState, useEffect, useEffectEvent, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import YouTube from 'react-youtube';
-import BuddyLoader from '../../components/BuddyLoader';
+import { VideoViewerSkeleton } from '../../components/ViewerSkeleton';
 import { useToast, useConfirm } from '../../components/feedback';
 import { getSource, deleteSource, touchSource } from '../../services/source';
 import { getAnnotations, deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
@@ -741,13 +741,9 @@ function VideoSourceViewer({ id }) {
     playerVars: { autoplay: 0, modestbranding: 1, rel: 0, playsinline: 1 },
   };
 
-  if (loading) {
-    return (
-      <div className="youtube-viewer-loading">
-        <BuddyLoader label="영상과 표현을 준비하고 있어요" />
-      </div>
-    );
-  }
+  // The viewer's own layout while the video row loads (title and still from Home when it has
+  // them), with a back button that already works.
+  if (loading) return <VideoViewerSkeleton id={id} layout={effectiveLayout} onBack={() => navigate('/')} />;
 
   if (error || !source) {
     return (

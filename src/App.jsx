@@ -5,6 +5,7 @@ import { TranslationProvider } from './i18n';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import BuddyLoader from './components/BuddyLoader';
+import { ViewerRouteFallback } from './components/ViewerSkeleton';
 import { FeedbackProvider } from './components/feedback';
 import ThemeSwitcher from './components/dev/ThemeSwitcher'; // dev-only theme preview + auth bypass
 
@@ -60,7 +61,11 @@ function App() {
             path="/viewer/:id"
             element={
               <ProtectedRoute>
-                <Viewer />
+                {/* Opening a source shows its skeleton (with a back button) from the first
+                    frame, even while the viewer's code is still on its way. */}
+                <Suspense fallback={<ViewerRouteFallback />}>
+                  <Viewer />
+                </Suspense>
               </ProtectedRoute>
             }
           />
@@ -103,7 +108,9 @@ function App() {
             path="/youtube/:id"
             element={
               <ProtectedRoute>
-                <YouTubeViewer />
+                <Suspense fallback={<ViewerRouteFallback video />}>
+                  <YouTubeViewer />
+                </Suspense>
               </ProtectedRoute>
             }
           />

@@ -424,43 +424,7 @@
   }
 }
 
-/* ===========================================
- * My Page / Settings headers: 44pt back and settings buttons
- * =========================================== */
-.mypage-header .back-button,
-.settings-header .back-button,
-.mypage-header .settings-button {
-  min-width: 44px;
-  min-height: 44px;
-  margin: -6px -8px;
-  padding: 0 8px;
-  justify-content: center;
-  background: none;
-  border: none;
-  border-radius: var(--radius-md);
-  color: var(--color-text-sub);
-  font-size: var(--font-base);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.mypage-header .back-button:focus-visible,
-.settings-header .back-button:focus-visible,
-.mypage-header .settings-button:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* Keeps the title centred opposite the back button. */
-.settings-header .settings-header-spacer {
-  width: 44px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .mypage-header .settings-button:hover {
-    color: var(--color-text);
-  }
-}
+/* My Page and Settings use the shared app header (styles/components/app-header.css). */
 
 /* ===========================================
  * Settings

@@ -5,6 +5,9 @@
 import { findLegacyThumbnailIds, readLegacyPreview, replaceLegacyThumbnail } from '../../services/source';
 import { makeThumbnailBlob } from '../../components/modals/sourceHelpers';
 import { peekHomeCache, updateHomeCache } from '../../services/homeCache';
+import { waitForIdle } from './idle';
+
+export { waitForIdle };
 
 export const BACKFILL_PER_VISIT = 4;
 // After a visit finds nothing left, look again only after this long.
@@ -12,23 +15,6 @@ export const BACKFILL_RECHECK_MS = 86400000;
 // A row that failed (e.g. an undecodable image) is retried after this long.
 export const BACKFILL_SKIP_MS = 7 * 86400000;
 const MAX_LOOKUP = 100;
-
-export function waitForIdle(signal, timeout = 2000) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) { reject(signal.reason); return; }
-    const hasIdle = typeof requestIdleCallback === 'function';
-    const handle = hasIdle ? requestIdleCallback(done, { timeout }) : setTimeout(done, 200);
-    function done() {
-      signal?.removeEventListener('abort', abort);
-      resolve();
-    }
-    function abort() {
-      if (hasIdle) cancelIdleCallback(handle); else clearTimeout(handle);
-      reject(signal.reason);
-    }
-    signal?.addEventListener('abort', abort, { once: true });
-  });
-}
 
 function activeSkips(backfill, now) {
   return Object.entries(backfill?.skip || {})

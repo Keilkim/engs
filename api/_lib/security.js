@@ -23,6 +23,9 @@ export const QUOTAS = {
   whisper_sec: envInt('QUOTA_WHISPER_SEC_DAILY', 3 * 3600),
   screenshot: envInt('QUOTA_SCREENSHOT_DAILY', 50),
   pdf_proxy: envInt('QUOTA_PDF_PROXY_DAILY', 100),
+  // Texts embedded for library search: one per search, one per chunk indexed
+  // (a source is at most 60 chunks), so a full library back-fill fits in a day.
+  embed: envInt('QUOTA_EMBED_DAILY', 5000),
 };
 
 /** Sets CORS headers for allowlisted origins. Returns true if it answered a preflight. */
@@ -106,7 +109,7 @@ export async function consumeQuota(res, user, kind, amount, limit) {
     });
     if (!r.ok) throw new Error(`consume_api_quota ${r.status}`);
     if ((await r.json()) === true) return true;
-    res.status(429).json({ error: '오늘 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.' });
+    res.status(429).json({ error: '오늘 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.', code: 'quota_exceeded' });
     return false;
   } catch (err) {
     console.error('[quota]', err.message);

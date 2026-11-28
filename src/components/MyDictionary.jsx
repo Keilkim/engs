@@ -1,6 +1,8 @@
 import { lazy, Suspense, useState, useEffect, useId, useMemo, useRef } from 'react';
-import BuddyLoader from './BuddyLoader';
+import { SkeletonBlock } from './Skeleton';
 import { useToast } from './feedback';
+import { useAuth } from '../contexts/AuthContext';
+import { userCache } from '../services/sessionScope';
 import { useUndoableDelete } from './modals/useUndoableDelete';
 import useBaseForms from '../hooks/useBaseForms';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -11,6 +13,7 @@ import {
   getVocabularyWithSource,
   getGrammarPatterns,
   getSentencePatterns,
+  getDictionaryCounts,
   deleteAnnotation,
   markAnnotationDeletesPending,
   addManualVocabulary,
@@ -55,6 +58,64 @@ function DictionaryDialog({ title, onClose, onSubmit, children }) {
   );
 }
 
+// The tab numbers the lists showed last time, per account (cleared with the account's other
+// caches on sign-out), so they paint before any request answers.
+const COUNTS_CACHE = 'dictionary-counts:v1';
+const countOf = value => (Number.isInteger(value) && value >= 0 ? value : null);
+function readCachedCounts(userId) {
+  const stored = userCache.read(userId, COUNTS_CACHE, null);
+  return { words: countOf(stored?.words), grammar: countOf(stored?.grammar), patterns: countOf(stored?.patterns) };
+}
+
+// "(12)" once the number is known. Until then the same characters, unseen, under a block:
+// digits are tabular, so a guess of how many there will be (`digits`) is the final width.
+function TabCount({ value, digits = 2 }) {
+  return value === null
+    ? <span className="tab-count tab-count-skeleton" aria-hidden="true">({'0'.repeat(digits)})</span>
+    : <span className="tab-count">({value})</span>;
+}
+const digitsOf = value => (Number.isInteger(value) && value >= 0 ? String(value).length : undefined);
+
+// One list row in its final geometry: the headword (for a word saved in several forms, the
+// forms line under it), its meaning and the date/source line; for a saved sentence, the
+// expression with its marked pieces, then the sentence and its translation. The delete
+// button's room is kept.
+function DictionaryRowSkeleton({ tab, index }) {
+  const wide = ['34%', '52%', '28%', '44%', '38%'][index % 5];
+  const definition = <div className="item-definition"><SkeletonBlock text width={index % 2 ? '64%' : '78%'} /></div>;
+  return (
+    <div className="dictionary-item dictionary-item-skeleton" aria-hidden="true">
+      <div className="item-content">
+        {tab === 'grammar' ? (
+          <div className="item-pattern">
+            <div className="item-word"><SkeletonBlock text width="58%" /></div>
+            <div className="pattern-pieces"><SkeletonBlock text width="46%" /></div>
+            {definition}
+          </div>
+        ) : (
+          <>
+            <div className="item-word"><SkeletonBlock text width={tab === 'words' ? wide : '58%'} /></div>
+            {tab === 'words' && index % 3 === 1 && <div className="item-forms"><SkeletonBlock text width="40%" /></div>}
+            {definition}
+          </>
+        )}
+        {tab === 'grammar' && (
+          <div className="item-context">
+            <p className="item-sentence"><SkeletonBlock text width="88%" /></p>
+            <p className="item-translation"><SkeletonBlock text width="70%" /></p>
+          </div>
+        )}
+        <div className="item-meta">
+          <SkeletonBlock text className="meta-date" width="72px" />
+          <SkeletonBlock text className="meta-source" width="96px" />
+        </div>
+      </div>
+      <span className="delete-btn" />
+    </div>
+  );
+}
+const SKELETON_ROWS = 5;
+
 const DeleteGlyph = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
     <path d="M6 6l12 12M18 6L6 18" />
@@ -66,6 +127,14 @@ export default function MyDictionary({ onSelectForChat }) {
   const selectable = Boolean(onSelectForChat);
   const toast = useToast();
   const removeUndoably = useUndoableDelete();
+  const userId = useAuth().user?.id ?? null;
+  // Tab numbers before the lists arrive: the last ones shown, then the server's counts.
+  const [earlyCounts, setEarlyCounts] = useState(() => readCachedCounts(userId));
+  // Saved word rows on the server, before they are grouped: only a width hint for the words
+  // tab's placeholder (entries are never more than rows).
+  const [wordRowsHint, setWordRowsHint] = useState(null);
+  // Set once this visit adds or deletes a word: from then on the words tab counts the list live.
+  const [wordsEdited, setWordsEdited] = useState(false);
   // Rows hidden while their delete waits out the undo window: a reload must not show them again.
   const hiddenIds = useRef(new Set());
   const [tab, setTab] = useState('words'); // 'words' | 'grammar' | 'patterns'
@@ -89,11 +158,30 @@ export default function MyDictionary({ onSelectForChat }) {
 
   useEffect(() => {
     loadData();
+    // Alongside the lists, not after them: the counts answer in a fraction of the time.
+    let live = true;
+    getDictionaryCounts().then(fresh => {
+      if (!live) return;
+      setWordRowsHint(fresh.wordRows);
+      // An exact server count replaces the cached one; an estimate (the entry count from the
+      // stored base forms, or a row count) only fills a tab that has no number yet, so a tab
+      // never shows a number its list then corrects.
+      const pick = (cached, value, exact) => (value === null ? cached : exact || cached === null || value === 0 ? value : cached);
+      setEarlyCounts(prev => ({
+        words: pick(prev.words, fresh.words, false),
+        grammar: pick(prev.grammar, fresh.grammar, fresh.exact),
+        patterns: pick(prev.patterns, fresh.patterns, fresh.exact),
+      }));
+    }).catch(() => { /* the lists' own load reports failures */ });
+    return () => { live = false; };
   }, []);
 
-  async function loadData() {
-    setLoading(true);
-    setLoadError(false);
+  // `refresh` re-reads after an add: the list on screen stays until the new one is in.
+  async function loadData({ refresh = false } = {}) {
+    if (!refresh) {
+      setLoading(true);
+      setLoadError(false);
+    }
     try {
       const [vocabData, grammarData, patternData] = await Promise.all([
         getVocabularyWithSource(),
@@ -106,8 +194,9 @@ export default function MyDictionary({ onSelectForChat }) {
       setSentencePatterns(shown(patternData));
     } catch {
       // Distinguish "load failed" from "empty" so users don't think their
-      // saved words were deleted.
-      setLoadError(true);
+      // saved words were deleted. A failed refresh keeps the list that is there.
+      if (refresh) toast.show({ tone: 'error', message: '목록을 새로 불러오지 못했어요.', action: { label: '다시 시도', onClick: () => loadData({ refresh: true }) } });
+      else setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -159,6 +248,7 @@ export default function MyDictionary({ onSelectForChat }) {
         // Saving the same word meanwhile must not count these rows as its entry, and a review
         // card they own moves to a save of the word that stays (deleteAnnotation).
         markAnnotationDeletesPending(ids, true);
+        setWordsEdited(true);
         setVocabulary(prev => { taken.vocab = takenRows(prev, idSet); return prev.filter(row => !idSet.has(row.id)); });
         setGrammarPatterns(prev => { taken.grammar = takenRows(prev, idSet); return prev.filter(row => !idSet.has(row.id)); });
         setSentencePatterns(prev => { taken.patterns = takenRows(prev, idSet); return prev.filter(row => !idSet.has(row.id)); });
@@ -192,10 +282,11 @@ export default function MyDictionary({ onSelectForChat }) {
     setAdding(true);
     try {
       await addManualVocabulary(newWord.trim(), newDefinition.trim());
+      setWordsEdited(true);
       setShowAddModal(false);
       setNewWord('');
       setNewDefinition('');
-      await loadData();
+      await loadData({ refresh: true });
     } catch {
       // The form stays open with what was typed, so adding again is one tap away.
       toast.show({ tone: 'error', message: '단어를 추가하지 못했어요. 다시 시도해 주세요.' });
@@ -220,7 +311,7 @@ export default function MyDictionary({ onSelectForChat }) {
       setNewPattern('');
       setNewPatternExplanation('');
       setNewPatternExample('');
-      await loadData();
+      await loadData({ refresh: true });
     } catch {
       toast.show({ tone: 'error', message: '패턴을 추가하지 못했어요. 다시 시도해 주세요.' });
     } finally {
@@ -286,6 +377,25 @@ export default function MyDictionary({ onSelectForChat }) {
   const grammarRows = useMemo(() => grammarPatterns.map(item => ({ item, ...readGrammarAnalysis(item.ai_analysis_json, item.selected_text) })),
     [grammarPatterns]);
 
+  // Each tab's number is what its list shows: entries for words, saved rows for the others.
+  // Base forms worked out after load only ever merge entries, so until every one is in, the
+  // words tab keeps the number it showed (last visit's settled count) rather than stepping
+  // up to the unmerged count and back down; an add or delete this visit counts live at once.
+  const listReady = !loading && !loadError;
+  const formsSettled = useMemo(() => legacy.every(entry => entry.id in baseForms), [legacy, baseForms]);
+  const counts = listReady
+    ? {
+      words: formsSettled || wordsEdited || earlyCounts.words === null ? wordGroups.length : earlyCounts.words,
+      grammar: grammarPatterns.length,
+      patterns: sentencePatterns.length,
+    }
+    : earlyCounts;
+  const { words: wordCount, grammar: grammarCount, patterns: patternCount } = counts;
+  // Only settled numbers are kept for next time, never one halfway through the merging.
+  useEffect(() => {
+    if (listReady && formsSettled) userCache.write(userId, COUNTS_CACHE, { words: wordCount, grammar: grammarCount, patterns: patternCount });
+  }, [listReady, formsSettled, userId, wordCount, grammarCount, patternCount]);
+
   const currentItems = tab === 'words'
     ? wordGroups.map(group => ({ group, item: group.latest, key: `word:${group.key}`, ids: group.rows.map(row => row.item.id) }))
     : (tab === 'grammar' ? grammarRows : sentencePatterns.map(item => ({ item })))
@@ -299,19 +409,19 @@ export default function MyDictionary({ onSelectForChat }) {
             className={`tab-btn ${tab === 'words' ? 'active' : ''}`}
             onClick={() => { setTab('words'); setSelectedIds(new Set()); }}
           >
-            단어 ({wordGroups.length})
+            단어 <TabCount value={counts.words} digits={digitsOf(wordRowsHint)} />
           </button>
           <button
             className={`tab-btn ${tab === 'grammar' ? 'active' : ''}`}
             onClick={() => { setTab('grammar'); setSelectedIds(new Set()); }}
           >
-            문법 ({grammarPatterns.length})
+            문법 <TabCount value={counts.grammar} />
           </button>
           <button
             className={`tab-btn ${tab === 'patterns' ? 'active' : ''}`}
             onClick={() => { setTab('patterns'); setSelectedIds(new Set()); }}
           >
-            문장 패턴 ({sentencePatterns.length})
+            문장 패턴 <TabCount value={counts.patterns} />
           </button>
         </div>
         {tab === 'words' && (
@@ -332,13 +442,16 @@ export default function MyDictionary({ onSelectForChat }) {
         )}
       </div>
 
-      <div className="dictionary-list">
+      <div className="dictionary-list" aria-busy={loading || undefined}>
         {loading ? (
-          <BuddyLoader label="내 단어들을 모으고 있어요" />
+          <>
+            <span className="sr-only" role="status">내 단어장을 불러오고 있어요</span>
+            {Array.from({ length: SKELETON_ROWS }, (_, index) => <DictionaryRowSkeleton key={index} tab={tab} index={index} />)}
+          </>
         ) : loadError ? (
           <div className="dictionary-empty">
             불러오지 못했어요.
-            <button className="retry-btn" onClick={loadData}>다시 시도</button>
+            <button className="retry-btn" onClick={() => loadData()}>다시 시도</button>
           </div>
         ) : currentItems.length === 0 ? (
           <div className="dictionary-empty">

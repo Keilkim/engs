@@ -30,14 +30,15 @@ export function warmReviewStart(userId) {
     preferences: readPreferences(userId) })?.catch(() => {});
 }
 
-// The card's final layout in neutral blocks: title, hint, start button, range link.
-function ReviewCardSkeleton() {
+// The card's final layout in neutral blocks: a title, a hint, the start button.
+// A batch left unfinished on this device is read synchronously, so the skeleton
+// already knows the card will be one line (how many are left) and a button.
+function ReviewCardSkeleton({ pending }) {
   return (
     <section className="practice-home practice-home-skeleton" aria-label="오늘의 복습" aria-busy="true">
-      <p className="practice-home-title"><SkeletonBlock text width="78%" /></p>
-      <p className="practice-home-hint"><SkeletonBlock text width="92%" /></p>
+      <p className="practice-home-title"><SkeletonBlock text width={pending ? '58%' : '78%'} /></p>
+      {!pending && <p className="practice-home-hint"><SkeletonBlock text width="92%" /></p>}
       <div className="practice-primary skeleton" aria-hidden="true" />
-      <div className="practice-text-button-skeleton" aria-hidden="true"><SkeletonBlock text /></div>
     </section>
   );
 }
@@ -51,19 +52,20 @@ export default function ReviewCard({ count = 0, loading, overview = {} }) {
   // The same size the review screen will pick (remembered choice, smaller after a long break).
   const size = Math.min(count, defaultReviewOptions(overview.lastReviewed, readPreferences(user?.id)).size);
   const firstVisit = overview.total === 0;
-  if (loading) return <ReviewCardSkeleton />;
+  if (loading) return <ReviewCardSkeleton pending={pending > 0} />;
   // The sample is the first visit's introduction; once it (or the guide) is done, the card just waits for saved words.
   const sample = firstVisit && !pending && !hasSeenIntro(user);
   const waiting = firstVisit && !pending && !sample;
+  // An unfinished batch needs one line, how many are left; the button resumes it.
+  const title = pending ? `이번 묶음은 ${pending}개 남았어요.` : waiting ? '저장한 단어는 여기서 다시 만나요.' : firstVisit ? '단어 3개로 먼저 만나봐요.' : count ? returning ? `오랜만이어도, ${size}개부터 가볍게.` : '내가 저장한 말, 오늘 조금 더 내 것으로.' : '오늘의 복습을 마쳤어요.';
+  const hint = pending ? null : waiting ? '읽던 자료에서 단어를 눌러 저장해 보세요.' : firstVisit ? '샘플을 체험하거나 내 자료에서 단어를 저장해 보세요.' : count ? `${size}개부터 시작해요. 소리 없이도, 한 손으로도 괜찮아요.` : '읽던 자료에서 새로운 표현을 만나보세요.';
   return <section className="practice-home" aria-label="오늘의 복습">
-    <p className="practice-home-title">{pending ? '하던 곳에서 이어가면 돼요.' : waiting ? '저장한 단어는 여기서 다시 만나요.' : firstVisit ? '단어 3개로 먼저 만나봐요.' : count ? returning ? `오랜만이어도, ${size}개부터 가볍게.` : '내가 저장한 말, 오늘 조금 더 내 것으로.' : '오늘의 복습을 마쳤어요.'}</p>
-    <p className="practice-home-hint">{pending ? `이번 묶음은 ${pending}개 남았어요.` : waiting ? '읽던 자료에서 단어를 눌러 저장해 보세요.' : firstVisit ? '샘플을 체험하거나 내 자료에서 단어를 저장해 보세요.' : count ? `${size}개부터 시작해요. 소리 없이도, 한 손으로도 괜찮아요.` : '읽던 자료에서 새로운 표현을 만나보세요.'}</p>
+    <p className="practice-home-title">{title}</p>
+    {hint && <p className="practice-home-hint">{hint}</p>}
     {(pending > 0 || count > 0 || sample) && <button className="practice-primary"
       onPointerDown={sample ? undefined : () => warmReviewStart(user?.id)}
       onClick={() => navigate(sample ? '/review?sample=1' : '/review')}>
       {pending ? `${pending}개 이어하기` : firstVisit ? '샘플 복습 시작' : `${size}개 복습 시작`} <span>조용히 →</span>
     </button>}
-    {count > 0 && <small className="practice-home-total">모두 {count}개 · 한 번에 다 하지 않아도 돼요.</small>}
-    <button className="practice-text-button" onClick={() => navigate('/review?library=1')}>내 단어 · 복습 범위 보기</button>
   </section>;
 }

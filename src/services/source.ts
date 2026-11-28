@@ -7,6 +7,7 @@ import { createCaptionCache } from './captionCache';
 import { classifyMediaUrl } from '../lib/mediaUrl.js';
 import { captureSessionScope, assertSessionScope, subscribeSessionScope } from './sessionScope';
 import { noteSourceChange, noteSourceCreated, noteSourceDeleted } from './homeCache';
+import { SEARCH_TEXT_COLUMNS } from '../utils/searchIndex.js';
 
 const STORAGE_BUCKET = 'sources';
 type SessionScope = Awaited<ReturnType<typeof captureSessionScope>>;
@@ -482,6 +483,12 @@ export async function updateSource(id: string, updates: Partial<Source>, signal?
   invalidateSourceCaptions(id);
   dropListing();
   noteSourceChange(scope.userId, id, updates);
+  // New text to search by (recognised pages, a transcript, a recovered capture):
+  // the search index catches up in the background. Unchanged text costs nothing
+  // there (same content hash), and a failure only waits for Home's back-fill.
+  if (SEARCH_TEXT_COLUMNS.some(column => column in updates)) {
+    import('./search').then(search => search.refreshSourceIndex(id)).catch(() => {});
+  }
   const replaced = previousThumbnail !== updates.thumbnail ? storagePathFromPublicUrl(previousThumbnail) : null;
   // Only a file in this account's thumbnail folder: a row's uploaded image itself is never removed here.
   if (replaced && replaced.startsWith(`${scope.userId}/thumbnails/`)) {

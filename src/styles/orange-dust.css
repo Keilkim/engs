@@ -42,8 +42,7 @@ button:not(:disabled):active { transform: scale(.98); }
 .art-spark { position: absolute; font-family: var(--font-display); color: var(--color-text); }
 
 /* Shared UI retains a visible focus ring, without outlines around surfaces. */
-.header, .home-header, .viewer-header, .review-header, .chat-header,
-.mypage-header, .settings-header {
+.header, .viewer-header, .review-header, .chat-header {
   background: color-mix(in srgb, var(--color-base) 92%, transparent);
   border-bottom: 0;
 }
@@ -51,7 +50,7 @@ button:not(:disabled):active { transform: scale(.98); }
 .settings-card, .stats-card, .stat-card, .menu-list, .profile-section,
 .dictionary-section, .modal-content, .content-area, .vocab-panel,
 .input-group input, .input-group textarea, .input-group select,
-.filter-tab, .column-control, .column-btn, .search-input {
+.column-control, .column-btn, .search-input {
   border: 0;
   box-shadow: none;
 }
@@ -157,15 +156,18 @@ button:not(:disabled):active { transform: scale(.98); }
 
 /* Library: editorial spacing, an inviting hero, and real learning content. */
 .home-screen { padding-bottom: calc(36px + var(--safe-area-inset-bottom)); }
-.home-header { width: 100%; padding: 17px max(28px, calc((100vw - 1120px) / 2)); min-height: 86px; gap: 28px; }
-.header-nav { display: flex; align-items: center; gap: 9px; margin-left: auto; }
-.header-nav-link { min-height: 42px; padding: 10px 19px; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--color-text-sub); border-radius: 100px; transition: background .2s; }
-.header-nav-link.active { background: var(--color-base-dark); color: var(--color-text); }
-.nav-review-count { width: 20px; height: 20px; display: grid; place-items: center; font-size: var(--font-caption2); background: var(--dust-peach); color: var(--dust-ink); border-radius: 50%; }
-.home-header .mypage-button { width: 44px; height: 44px; min-width: 44px; padding: 0; background: var(--dust-peach); color: var(--dust-ink); }
-.profile-initial { font-size: 12px; font-weight: 700; }
-/* One gap token, so a collapsed section (HomeReveal) can give its slot back exactly. */
-.home-content { --home-gap: 32px; width: min(1120px, calc(100% - 56px)); margin: 0 auto; padding: 22px 0 0; gap: var(--home-gap); }
+/* One gap token, so a collapsed section (HomeReveal) can give its slot back exactly.
+   One inset token for every section's headings, toolbar and rows, so their left
+   edges line up with the library grid by construction. The Settings screen's
+   collapsible .section-header (App.css) pads itself as a button; Home's section
+   headings are plain titles: their sides take the shared inset, and they keep
+   that rule's 16px above and below. */
+.home-content { --home-gap: 32px; --home-inset: 0px; width: min(1120px, calc(100% - 56px)); margin: 0 auto; padding: 22px 0 0; gap: var(--home-gap); }
+.home-content .section-header { width: auto; padding-inline: var(--home-inset); padding-block: var(--spacing-md); border-top: 0; color: var(--color-text); cursor: auto; }
+.home-content .library-toolbar, .home-content .source-grid, .home-content .shelf-row { padding-inline: var(--home-inset); }
+@media (hover: hover) and (pointer: fine) {
+  .home-content .section-header:hover { color: var(--color-text); }
+}
 .home-hero { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; position: relative; overflow: hidden; min-height: 396px; background: var(--dust-stage); border-radius: 28px; padding: 45px 50px; }
 .hero-copy { z-index: 2; position: relative; }
 .hero-copy h1 { font-family: var(--font-display); font-size: clamp(40px, 4.7vw, 66px); font-weight: 800; line-height: 1.04; letter-spacing: -.055em; margin: 17px 0; }
@@ -173,6 +175,9 @@ button:not(:disabled):active { transform: scale(.98); }
 .hero-copy p { font-size: 14px; color: var(--color-text-sub); line-height: 1.7; }
 .dust-primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 11px; min-height: 48px; padding: 12px 20px; border: 0; border-radius: 100px; background: var(--dust-orange); color: #302E2B; font-size: 12px; font-weight: 700; transition: transform .2s var(--dust-ease), background .2s; }
 .hero-copy .dust-primary-button { margin-top: 24px; }
+/* Whichever line ends the review card's copy (the hint, or the title alone while a batch
+   is pending) keeps the hint's gap above the start button. */
+.hero-copy .practice-home > p:last-of-type { margin-bottom: 18px; }
 .dust-primary-button > span:first-child { font-size: 19px; font-weight: 400; }
 .dust-primary-button .button-arrow { margin-left: 12px; font-size: 19px; font-weight: 400; }
 .hero-small-note { display: block; color: var(--color-text-sub); font-size: var(--font-caption); margin-top: 14px; }
@@ -194,7 +199,7 @@ button:not(:disabled):active { transform: scale(.98); }
 }
 .review-card-header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .overview-symbol { width: 32px; height: 32px; flex-shrink: 0; display: inline-grid; place-items: center; background: var(--color-base-sub); color: var(--dust-ink); border-radius: 50%; font-size: 19px; }
-.review-card-header h2, .continue-section .section-header h2 { font-size: 13px; font-weight: 600; }
+.review-card-header h2 { font-size: 13px; font-weight: 600; }
 .overview-label { margin-left: auto; font-size: var(--font-caption2); font-weight: 600; letter-spacing: .06em; color: var(--color-text-sub); }
 .review-card-body { padding: 0; }
 .review-count { font-family: var(--font-display); font-size: 18px; margin: 0; color: var(--color-text); }
@@ -206,17 +211,25 @@ button:not(:disabled):active { transform: scale(.98); }
   .review-start-button:hover { background: transparent; color: var(--dust-ink); }
 }
 .review-start-button > span:last-child { font-size: 19px; }
-.continue-section { border-radius: 22px; padding: 25px 28px; background: var(--dust-sage); }
-.continue-section .section-header { justify-content: flex-start; gap: 10px; margin-bottom: 14px; }
-.continue-section .overview-symbol { color: var(--color-success); }
-.continue-card { padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; align-items: flex-start; gap: 7px; text-align: left; }
+.continue-section { border-radius: 22px; padding: 22px 24px; background: var(--dust-sage); }
+/* Continue: the source's own picture and its title. The row's height is the
+   thumbnail's (16:10 of a fixed width): the text column is size-contained, so it
+   never adds height. The title sits at the top and the line under it at the
+   bottom, so a one- or two-line title, the skeleton and the loaded card put both
+   in the same place. */
+.continue-card { --continue-thumb: 132px; display: grid; grid-template-columns: var(--continue-thumb) minmax(0, 1fr); align-items: center; gap: 16px; width: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; text-align: left; }
 @media (hover: hover) and (pointer: fine) {
   .continue-card:hover { background: transparent; box-shadow: none; transform: none; }
 }
-.continue-type { font-size: var(--font-caption2); color: var(--color-text-sub); letter-spacing: .06em; }
-.continue-title { font-family: var(--font-display); color: var(--color-text); font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
-.continue-cta { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 4px; font-size: 11px; color: var(--color-text-sub); }
-.continue-cta > span:last-child { font-size: 19px; color: var(--color-text); }
+.continue-thumb { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; background: var(--dust-peach); }
+.continue-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.continue-thumb .source-icon-placeholder { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-display); font-size: 30px; font-weight: 800; background: var(--dust-peach); color: var(--dust-ink); }
+.continue-thumb[data-type="pdf"] .source-icon-placeholder { background: var(--color-base-sub); color: var(--color-success); }
+.continue-thumb[data-type="url"] .source-icon-placeholder { background: var(--dust-stage); color: var(--color-text-sub); }
+.continue-card-skeleton .continue-thumb { background: var(--skeleton-base); }
+.continue-text { contain: size; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; overflow: hidden; }
+.continue-title { font-family: var(--font-display); color: var(--color-text); font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.02em; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; }
+.continue-cta { display: block; font-size: 12px; line-height: 1.6; color: var(--color-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .curiosity-card { background: var(--dust-sage); border-radius: 22px; padding: 30px 28px; display: flex; align-items: center; gap: 18px; }
 .curiosity-card .overview-symbol { color: var(--color-success); width: 44px; height: 44px; font-size: 25px; }
 .curiosity-card h2 { font-family: var(--font-display); font-size: 22px; font-weight: 600; letter-spacing: -.035em; margin-bottom: 9px; }
@@ -227,12 +240,12 @@ button:not(:disabled):active { transform: scale(.98); }
 .library-heading .source-count { font-family: var(--font-family); color: var(--color-text-sub); font-size: 11px; background: var(--color-base-dark); min-width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; }
 .dust-text-button { display: inline-flex; align-items: center; gap: 12px; color: var(--color-text); font-size: 12px; font-weight: 650; min-height: 44px; }
 .dust-text-button > span:last-child { font-size: 21px; color: var(--dust-ink); }
-.library-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 23px; }
-.filter-tabs { display: flex; align-items: center; gap: 4px; background: transparent; padding: 0; margin: 0; border: 0; }
-.filter-tab { border-radius: 100px; padding: 10px 18px; min-height: 44px; background: transparent; font-size: 12px; font-weight: 500; color: var(--color-text-sub); display: inline-flex; gap: 6px; align-items: center; }
-.filter-tab.active { background: var(--color-text); color: var(--color-base); }
-.library-tools { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.search-bar { background: var(--color-base-dark); border: 0; border-radius: 100px; padding: 0 14px; gap: 6px; width: 230px; height: 44px; }
+.library-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 23px; }
+/* Favorites only: an icon toggle beside the search. Off is a muted outline star;
+   on fills it in the accent, so the state reads by shape as well as by color. */
+.favorites-toggle { flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--color-base-dark); color: var(--color-text-light); font-size: 20px; line-height: 1; transition: color .2s, background-color .2s; }
+.favorites-toggle.is-on { background: var(--dust-peach); color: var(--dust-ink); }
+.search-bar { flex: 1; min-width: 0; background: var(--color-base-dark); border: 0; border-radius: 100px; padding: 0 15px; gap: 6px; height: 44px; }
 .search-bar:focus-within { box-shadow: var(--focus-ring); }
 .search-glyph { font-size: 24px; line-height: 1; color: var(--color-text-sub); }
 .search-input { padding: 10px 0; background: transparent; border-radius: 0; min-width: 0; width: 100%; font-size: 16px; }
@@ -240,10 +253,49 @@ button:not(:disabled):active { transform: scale(.98); }
 .search-input:focus { box-shadow: none; }
 .search-input::-webkit-search-cancel-button { display: none; }
 .search-clear-btn { flex-shrink: 0; width: 44px; height: 44px; margin-right: -12px; background: transparent; font-size: 19px; }
-.column-control { display: inline-flex; align-items: center; gap: 3px; margin: 0; padding: 0; background: var(--color-base-dark); border-radius: 100px; }
+.column-control { flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; margin: 0; padding: 0; background: var(--color-base-dark); border-radius: 100px; }
 .column-btn { display: grid; place-items: center; width: 34px; height: 44px; min-width: 0; border-radius: 100px; background: transparent; font-size: 15px; }
 .column-count { color: var(--color-text-sub); font-size: 11px; min-width: 12px; text-align: center; }
 .column-btn:disabled { opacity: .3; }
+/* Search: while a query is typed the gallery gives way to a list. Title matches on the
+   device come first as a hint row; the server's matches follow, four at a time, as
+   rows in one fixed geometry (the skeleton rows share it, so nothing moves on arrival). */
+.search-results { --result-thumb: 112px; display: flex; flex-direction: column; gap: 14px; padding-inline: var(--home-inset); }
+.search-hints { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.search-hints-label { flex-shrink: 0; font-size: var(--font-caption); font-weight: 600; color: var(--color-text-sub); }
+.search-hint-row { display: flex; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.search-hint-row::-webkit-scrollbar { display: none; }
+.search-hint { display: inline-block; max-width: 220px; height: 44px; padding: 0 16px; border: 0; border-radius: 100px; background: var(--color-base-dark); color: var(--color-text); font-size: 13px; font-weight: 600; line-height: 44px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-result-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.search-result { min-width: 0; }
+.search-result-open, .search-result-skeleton { display: grid; grid-template-columns: var(--result-thumb) minmax(0, 1fr); align-items: center; gap: 14px; margin: 0 -8px; width: calc(100% + 16px); padding: 8px; border: 0; border-radius: 18px; background: transparent; color: inherit; text-align: left; transition: background-color .2s; }
+.search-result-thumb { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; background: var(--dust-peach); }
+.search-result-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.search-result-thumb .source-icon-placeholder { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-display); font-size: 26px; font-weight: 800; background: var(--dust-peach); color: var(--dust-ink); }
+.search-result-thumb[data-type="pdf"] .source-icon-placeholder { background: var(--dust-sage); color: var(--color-success); }
+.search-result-thumb[data-type="url"] .source-icon-placeholder { background: var(--dust-stage); color: var(--color-text-sub); }
+.search-result-skeleton .search-result-thumb { background: var(--skeleton-base); }
+.search-result-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.search-result-title, .search-result-snippet { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-result-skeleton .search-result-title, .search-result-skeleton .search-result-snippet { width: 100%; }
+.search-result-title { font-size: 15px; font-weight: 650; line-height: 1.4; color: var(--color-text); }
+.search-result-snippet { font-size: 13px; line-height: 1.5; color: var(--color-text-sub); }
+.search-result-match { display: inline-block; padding: 1px 8px; border-radius: 100px; background: var(--color-base-dark); color: var(--color-text-sub); font-size: var(--font-caption2); font-weight: 600; line-height: 1.6; }
+.search-result-match.is-exact { background: var(--dust-peach); color: var(--dust-ink); }
+.search-result-skeleton .search-result-match { background: transparent; padding: 1px 0; }
+.search-hit { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb, var(--dust-orange) 26%, transparent); color: inherit; font-weight: inherit; }
+.search-more { align-self: center; min-height: 44px; padding: 10px 24px; border: 0; border-radius: 100px; background: var(--color-base-dark); color: var(--color-text); font-size: 13px; font-weight: 650; }
+.search-status { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 0 6px; }
+.search-status-title { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.45; color: var(--color-text); }
+.search-status-hint { margin: 0; font-size: 13px; line-height: 1.6; color: var(--color-text-sub); }
+.search-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A title the AI chose can go back to the learner's own (a card action, 44px to the touch). */
+.source-title-revert { position: relative; z-index: 3; display: grid; place-items: center; width: 28px; height: 28px; margin: 0 8px 0 auto; padding: 0; border: 0; border-radius: 50%; background: var(--color-base-dark); color: var(--color-text-sub); font-size: 15px; line-height: 1; }
+.source-title-revert::before { content: ''; position: absolute; inset: -8px; }
+@media (hover: hover) and (pointer: fine) {
+  .search-result-open:hover, .search-hint:hover, .search-more:hover { background: var(--color-bg-hover); }
+  .source-title-revert:hover { color: var(--dust-ink); }
+}
 .source-grid { grid-template-columns: repeat(var(--grid-columns, 3), minmax(0, 1fr)); gap: 22px; }
 .source-card { position: relative; aspect-ratio: auto; background: transparent; border: 0; border-radius: 20px; overflow: visible; transition: transform .25s var(--dust-ease); min-width: 0; }
 .source-thumbnail { aspect-ratio: 16 / 10; height: auto; border-radius: 18px; background: var(--dust-peach); transition: transform 200ms var(--dust-ease); }
@@ -270,10 +322,9 @@ button:not(:disabled):active { transform: scale(.98); }
   .source-pin-btn:not(.active):hover, .source-delete-btn:hover { background: var(--color-base-sub); color: var(--dust-ink); }
   .google-button:hover { background: var(--color-accent); }
   .kakao-button:hover { background: #F4E688; }
-  .header-nav-link:hover { background: var(--color-bg-hover); }
   .dust-primary-button:hover { background: #FF8D36; transform: translateY(-2px); }
   .dust-text-button:hover { color: var(--dust-ink); }
-  .filter-tab:not(.active):hover { background: var(--color-base-dark); }
+  .favorites-toggle:not(.is-on):hover { color: var(--color-text-sub); }
   .source-card:hover { background: transparent; box-shadow: none; transform: translateY(-4px); }
   .shelf-card:hover { transform: translateY(-3px); }
 }
@@ -402,11 +453,6 @@ button:not(:disabled):active { transform: scale(.98); }
   .auth-heading { margin-bottom: 25px; }
   .auth-heading h1 { font-size: 33px; }
   .auth-footnote { margin-top: 25px; }
-  .home-header { padding: 10px 20px; min-height: 76px; gap: 12px; flex-wrap: wrap; }
-  .home-header .brand-buddy { width: 35px; height: 35px; }
-  .home-header .brand-wordmark { width: 134px; height: 45px; }
-  .header-nav { gap: 2px; }
-  .header-nav-link { font-size: 11px; padding: 8px 12px; }
   .home-content { --home-gap: 24px; width: calc(100% - 40px); padding-top: 12px; }
   .home-hero { padding: 30px; grid-template-columns: 1fr 1fr; min-height: 330px; border-radius: 23px; }
   .hero-copy h1 { font-size: 42px; }
@@ -416,9 +462,11 @@ button:not(:disabled):active { transform: scale(.98); }
   .hero-spark { font-size: 26px; top: 63px; right: -5px; }
   .hero-sticker { right: -15px; bottom: 5px; font-size: var(--font-caption2); padding: 8px 10px; }
   .review-card, .continue-section { padding: 20px; border-radius: 19px; }
+  .continue-card { --continue-thumb: 112px; gap: 14px; }
+  .continue-title { font-size: 16px; }
   .learning-overview { gap: 14px; }
   .review-card-header { gap: 8px; }
-  .review-card-header h2, .continue-section .section-header h2 { font-size: 12px; }
+  .review-card-header h2 { font-size: 12px; }
   .review-count strong { font-size: 30px; }
   .review-count { font-size: 15px; }
   .curiosity-card { padding: 23px 20px; gap: 12px; border-radius: 19px; }
@@ -426,22 +474,12 @@ button:not(:disabled):active { transform: scale(.98); }
   .curiosity-card h2 { font-size: 20px; }
   .curiosity-card p { font-size: 11px; }
   .library-heading h2 { font-size: 25px; }
-  .library-tools { gap: 8px; }
-  .search-bar { width: 190px; }
   .column-control { display: none; }
   .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
   .source-card-title { font-size: 13px; }
   .shelf-card { flex-basis: 210px; }
 }
 @media (max-width: 520px) {
-  /* One row of chrome on a phone: buddy mark, the two links, the avatar. The
-     wordmark is the only thing that would not fit, and the buddy already says
-     whose app this is. */
-  .home-header { flex-wrap: nowrap; gap: 8px; min-height: 60px; padding-block: 8px; }
-  .home-header .brand-wordmark { display: none; }
-  .home-header .header-buttons { margin-left: 0; flex-shrink: 0; }
-  .header-nav { min-width: 0; }
-  .header-nav-link { min-height: 44px; padding: 7px 12px; white-space: nowrap; }
   /* The hero holds the day's review and the add action, not decoration: it sizes to
      its content (about 450px at 375px wide) so Continue and the library start on
      the first screen. The buddy art stays for wider screens. */
@@ -453,7 +491,7 @@ button:not(:disabled):active { transform: scale(.98); }
   .hero-copy .practice-home { margin-top: 14px; }
   .hero-copy .practice-home-title { font-size: 16px; line-height: 1.5; margin-bottom: 6px; }
   .hero-copy .practice-home-hint { font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
-  .hero-copy .practice-home-total { margin-top: 10px; }
+  .hero-copy .practice-home > p:last-of-type { margin-bottom: 14px; }
   .hero-copy .practice-add-source { margin-top: 8px; }
   .learning-overview { grid-template-columns: 1fr; gap: 14px; }
   .review-card { padding: 22px 24px; }
@@ -462,15 +500,14 @@ button:not(:disabled):active { transform: scale(.98); }
   .library-heading { align-items: flex-end; margin-bottom: 19px; }
   .library-heading h2 { font-size: 24px; gap: 9px; }
   .library-heading .dust-text-button { display: none; }
-  .library-toolbar { flex-wrap: wrap; gap: 15px; }
-  .library-tools { width: 100%; }
-  .search-bar { width: 100%; padding: 0 15px; }
   .source-grid-empty { padding: 23px 20px; }
   .source-grid-empty h3 { font-size: 20px; max-width: 240px; }
   .source-grid-empty .empty-hint { font-size: 11px; }
   .home-screen .bottom-nav { display: flex; }
   .home-screen { padding-bottom: calc(90px + var(--safe-area-inset-bottom)); }
   .source-pin-btn, .source-delete-btn { width: 30px; height: 30px; }
+  .search-results { --result-thumb: 96px; }
+  .search-result-open, .search-result-skeleton { gap: 12px; }
   .source-pin-btn { left: 9px; top: 9px; }
   .source-delete-btn { right: 9px; top: 9px; }
   .onboarding-header .brand-buddy { display: none; }
@@ -482,7 +519,6 @@ button:not(:disabled):active { transform: scale(.98); }
   .auth-buddy { width: 155px; }
   .auth-story-copy h2 { font-size: 32px; }
   .home-content { width: calc(100% - 28px); }
-  .home-header { padding-inline: 14px; }
   .home-hero { padding: 20px 16px; }
   .hero-copy h1 { font-size: 32px; }
   .library-heading h2 { font-size: 21px; }

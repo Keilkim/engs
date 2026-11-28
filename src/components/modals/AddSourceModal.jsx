@@ -11,6 +11,7 @@ import { userFacingMessage } from '../../i18n/userMessage';
 import { apiFetch } from '../../services/apiFetch';
 import { readBlobAsDataURL } from '../../utils/abort';
 import { createImportTask } from './importTask';
+import { indexSource } from '../../services/search';
 import { captureSessionScope, assertSessionScope } from '../../services/sessionScope';
 import { classifyMediaUrl, extractUrl } from '../../lib/mediaUrl';
 import { largePdfWarning, pdfProxyMessage, withPdfText } from './importRules';
@@ -199,11 +200,22 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
         // Our own lines are shown as written; a raw database/Storage/network error never is.
         if (failure) setError(userFacingMessage(failure, { fallback: '자료를 추가하지 못했어요. 잠시 후 다시 시도해 주세요.' }));
         else if (succeeded && closeOnSuccess) {
+          if (task.saved?.id != null) indexNewSource(task.saved.id, !task.isYoutube && !titleTouched);
           onSuccess(task.saved);
           handleClose();
         } else if (task.closeWhenDone) handleClose();
       }
     }
+  }
+
+  // Make the new source findable by its words and meaning, in the background: the
+  // modal has closed by then and a failure only means the Home backfill picks it up
+  // later. Unless the learner named it, the server may give it a clearer title
+  // (never a video's), and keeps the original so the card can offer it back.
+  function indexNewSource(id, autoTitle) {
+    indexSource(id, { autoTitle }).catch(err => {
+      if (err?.name !== 'AbortError') console.warn('[search index] new source not indexed yet', err);
+    });
   }
 
   function cancelImport(closeWhenDone = false) {
@@ -340,6 +352,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
 
   async function saveYoutube(task, report) {
     report({ step: 'saveYoutube' });
+    task.isYoutube = true;
     await task.save(() => createYouTubeSource({
       title: title || youtubePreview.title,
       youtubeData: {

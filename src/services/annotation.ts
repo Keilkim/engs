@@ -419,6 +419,73 @@ export async function getGrammarPatterns({ limit = Infinity }: { limit?: number 
   });
 }
 
+export interface DictionaryCounts {
+  /**
+   * Word entries ("went" and "goes" are one, "go") by the base forms the rows store, or null
+   * when only a row count is known. An estimate: legacy rows group by base forms the device
+   * infers later, so the list's own count is the final one.
+   */
+  words: number | null;
+  /** Saved word rows, before grouping. */
+  wordRows: number;
+  grammar: number;
+  patterns: number;
+  /**
+   * Whether grammar and patterns are counted by the lists' own rule (the analysis's top-level
+   * type). The fallback counts by the lists' server filter, which a nested
+   * `"type":"grammar"` (a word's examples) also matches, so it can be a little high.
+   */
+  exact: boolean;
+}
+
+/**
+ * How many rows each dictionary list holds, without any row travelling, so the tab numbers
+ * show long before the lists (which carry every analysis) arrive. One call to the
+ * dictionary_counts function (supabase/migrations/20261129_dictionary_counts.sql), which
+ * reads each row's analysis as JSON the way the lists do. Until that function is on the
+ * database, head-only count queries with each list's server filter stand in.
+ */
+// Set when the database answers that dictionary_counts does not exist (PostgREST PGRST202),
+// so later visits this session go straight to the stand-in counts.
+let countsFunctionMissing = false;
+
+export async function getDictionaryCounts(): Promise<DictionaryCounts> {
+  const scope = await captureSessionScope();
+  const { data, error: rpcError } = countsFunctionMissing
+    ? { data: null, error: null }
+    : await supabase.rpc('dictionary_counts');
+  if (rpcError?.code === 'PGRST202') countsFunctionMissing = true;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!rpcError && row) {
+    assertSessionScope(scope);
+    const number = (value: unknown) => Number(value) || 0;
+    return {
+      words: number(row.words),
+      wordRows: number(row.word_rows),
+      grammar: number(row.grammar),
+      patterns: number(row.patterns),
+      exact: true,
+    };
+  }
+  const count = async (filter: (query: any) => any): Promise<number> => {
+    const { count: rows, error } = await filter(supabase
+      .from('annotations')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', scope.userId)
+      .eq('type', 'highlight'));
+    if (error) throw error;
+    return rows ?? 0;
+  };
+  const [wordRows, grammar, patterns] = await Promise.all([
+    count(query => query.ilike('ai_analysis_json', '%"isVocabulary":true%')),
+    count(query => query.ilike('ai_analysis_json', '%"type":"grammar"%')),
+    count(query => query.is('source_id', null).ilike('ai_analysis_json', '%"type":"sentence_pattern"%')),
+  ]);
+  assertSessionScope(scope);
+  // No rows means no entries; any other row count says little about how many entries they make.
+  return { words: wordRows === 0 ? 0 : null, wordRows, grammar, patterns, exact: false };
+}
+
 export async function addManualVocabulary(word: string, definition: string) {
   return createVocabularyItem(word, definition, null);
 }

@@ -5,7 +5,7 @@ import { deleteAnnotation, markAnnotationDeletesPending } from '../../services/a
 import WordQuickMenu from '../../components/modals/WordQuickMenu';
 import { useUndoableDelete, withoutRow, withRow } from '../../components/modals/useUndoableDelete';
 import ChatPanel from '../../components/ChatPanel';
-import BuddyLoader from '../../components/BuddyLoader';
+import ViewerSkeleton from '../../components/ViewerSkeleton';
 import { TranslatableText } from '../../components/translatable';
 import { useToast, useConfirm } from '../../components/feedback';
 import { useChat } from '../../hooks';
@@ -800,15 +800,9 @@ const zoomOrigin = { x: 0, y: 0 };
 
 
 
-  if (loading) {
-    return (
-      <div className="viewer-screen">
-        <div className="viewer-loading">
-          <BuddyLoader label="읽던 자료를 펼치고 있어요" />
-        </div>
-      </div>
-    );
-  }
+  // The screen's own shape while the source loads (title and preview from Home when it has
+  // them), with a back button that already works.
+  if (loading) return <ViewerSkeleton id={id} onBack={() => navigate('/')} />;
 
   if (error || !source) {
     return (

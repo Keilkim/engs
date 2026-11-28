@@ -5,6 +5,7 @@ import { signOut } from '../../services/auth';
 import StatsDashboard from '../../containers/stats-dashboard/StatsDashboard';
 import MyDictionary from '../../components/MyDictionary';
 import { useToast } from '../../components/feedback';
+import AppHeader from '../../components/AppHeader';
 
 export default function Mypage() {
   const navigate = useNavigate();
@@ -12,7 +13,8 @@ export default function Mypage() {
   const toast = useToast();
   const [loggingOut, setLoggingOut] = useState(false);
   const [statsExpanded, setStatsExpanded] = useState(false);
-  const [dictionaryExpanded, setDictionaryExpanded] = useState(false);
+  // My Dictionary is open every time 마이 opens; closing it lasts only for this visit.
+  const [dictionaryExpanded, setDictionaryExpanded] = useState(true);
 
   const nickname = user?.user_metadata?.nickname || '사용자';
   const email = user?.email || '';
@@ -38,20 +40,10 @@ export default function Mypage() {
 
   return (
     <div className="mypage-screen">
-      <header className="mypage-header">
-        <button className="back-button" onClick={() => navigate('/')}>
-          뒤로
-        </button>
-        <h1>마이페이지</h1>
-        <button
-          className="settings-button"
-          onClick={() => navigate('/settings')}
-        >
-          설정
-        </button>
-      </header>
+      <AppHeader current="mypage" />
 
       <main className="mypage-content">
+        <h1 className="app-page-title">마이페이지</h1>
         <section className="profile-section">
           <div className="profile-avatar">
             <span className="avatar-icon">{nickname.charAt(0).toUpperCase()}</span>
@@ -81,7 +73,7 @@ export default function Mypage() {
           <button
             className="dictionary-toggle"
             aria-expanded={dictionaryExpanded}
-            onClick={() => setDictionaryExpanded(!dictionaryExpanded)}
+            onClick={() => setDictionaryExpanded(open => !open)}
           >
             <h2>내 단어장</h2>
             <span className="toggle-icon" aria-hidden="true">{dictionaryExpanded ? '−' : '+'}</span>

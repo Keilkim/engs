@@ -72,6 +72,27 @@ export function pressToWarm(source) {
   };
 }
 
+/**
+ * A source's card image, as the caller resolved it on `source.preview` (the list
+ * carries text only): a URL, null for none (a kind placeholder), or undefined while
+ * it is still being read (a skeleton). Fills its positioned, sized container, so
+ * the library grid and Home's Continue card draw the same picture the same way.
+ */
+export function SourcePreview({ source }) {
+  if (source.preview === undefined) return <SkeletonBlock className="skeleton-fill" />;
+  return (
+    <SkeletonImage
+      src={source.preview}
+      alt=""
+      fallback={(
+        <span className="source-icon-placeholder" aria-hidden="true">
+          {isWatchable(source) ? '▶' : source.type?.toUpperCase().charAt(0) || 'S'}
+        </span>
+      )}
+    />
+  );
+}
+
 // The library card in its final geometry, in neutral blocks.
 export function SourceCardSkeleton() {
   return (
@@ -89,7 +110,15 @@ export function SourceCardSkeleton() {
   );
 }
 
-export default function SourceGrid({ sources, loading, columnCount = 2, onSourceDeleted, onSourceUpdated, selectMode = false, selectedIds = [], onSelectToggle, onAdd, onClearSearch, emptyKind = 'library', positions = {} }) {
+// The grid's empty message for each reason it can be empty (useLibrarySearch emptyKind).
+const EMPTY_COPY = {
+  library: { title: '작은 호기심 하나면 충분해요.', hint: '좋아하는 영상, PDF, 글을 가져오면 거기서부터 함께해요.' },
+  favorites: { title: '아직 즐겨찾기한 자료가 없어요.', hint: '자료 카드의 별을 누르면 여기에 모여요.' },
+  search: { title: '찾는 자료가 없어요.', hint: '다른 제목으로 찾아보세요.' },
+  'search-favorites': { title: '즐겨찾기 밖에 있어요.', hint: '즐겨찾기를 끄면 서재 전체에서 찾아 보여드려요.' },
+};
+
+export default function SourceGrid({ sources, loading, columnCount = 2, onSourceDeleted, onSourceUpdated, selectMode = false, selectedIds = [], onSelectToggle, onAdd, onClearSearch, onShowAll, emptyKind = 'library', positions = {}, originalTitles = null, onRevertTitle }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
@@ -119,9 +148,10 @@ export default function SourceGrid({ sources, loading, columnCount = 2, onSource
     return (
       <div className="source-grid-empty">
         <Buddy className="empty-buddy" animated={false} />
-        <h3>{emptyKind === 'search' ? '찾는 자료가 없어요.' : emptyKind === 'favorites' ? '아직 즐겨찾기한 자료가 없어요.' : '작은 호기심 하나면 충분해요.'}</h3>
-        <p className="empty-hint">{emptyKind === 'search' ? '다른 제목으로 찾아보세요.' : emptyKind === 'favorites' ? '자료 카드의 별을 누르면 여기에 모여요.' : '좋아하는 영상, PDF, 글을 가져오면 거기서부터 함께해요.'}</p>
+        <h3>{EMPTY_COPY[emptyKind]?.title ?? EMPTY_COPY.library.title}</h3>
+        <p className="empty-hint">{EMPTY_COPY[emptyKind]?.hint ?? EMPTY_COPY.library.hint}</p>
         {emptyKind === 'library' && onAdd && <button className="dust-text-button" onClick={onAdd}>첫 자료 추가하기 <span aria-hidden="true">↗</span></button>}
+        {emptyKind === 'search-favorites' && onShowAll && <button type="button" className="dust-text-button" onClick={onShowAll}>즐겨찾기 끄기</button>}
         {emptyKind === 'search' && onClearSearch && <button type="button" className="dust-text-button" onClick={onClearSearch}>검색어 지우기</button>}
       </div>
     );
@@ -165,15 +195,26 @@ export default function SourceGrid({ sources, loading, columnCount = 2, onSource
     void handleDelete(source);
   }
 
+  // A title the AI chose (search indexing) keeps the learner's original; this card
+  // action offers it back. The index keeps its record, so it can be offered again.
+  async function handleRevertClick(e, source, original) {
+    e.stopPropagation();
+    if (!(await confirm({
+      title: '원래 제목으로 돌릴까요?',
+      message: `“${original}”(으)로 바뀌어요.`,
+      confirmLabel: '원래 제목으로',
+    }))) return;
+    onRevertTitle?.(source, original);
+  }
+
   return (
     <div className="source-grid" style={{ '--grid-columns': columnCount, '--btn-scale': buttonScale }}>
       {sources.map((source) => {
-        // The list carries text only; `preview` is the card image the caller resolved:
-        // a URL, null for none, or undefined while it is still being read.
-        const preview = source.preview;
         const watchable = isWatchable(source);
         const isSelected = selectedIds.includes(source.id);
         const position = positions[String(source.id)];
+        const original = !selectMode && onRevertTitle ? originalTitles?.get(String(source.id)) : null;
+        const revertTo = original && original !== source.title ? original : null;
 
         return (
           <article
@@ -182,17 +223,7 @@ export default function SourceGrid({ sources, loading, columnCount = 2, onSource
             data-type={source.type}
           >
             <div className="source-thumbnail">
-              {preview === undefined ? <SkeletonBlock className="skeleton-fill" /> : (
-                <SkeletonImage
-                  src={preview}
-                  alt=""
-                  fallback={(
-                    <span className="source-icon-placeholder">
-                      {watchable ? <span aria-hidden="true">▶</span> : source.type?.toUpperCase().charAt(0) || 'S'}
-                    </span>
-                  )}
-                />
-              )}
+              <SourcePreview source={source} />
 
               {/* 선택 모드 체크박스 (가운데) */}
               {selectMode && (
@@ -232,7 +263,21 @@ export default function SourceGrid({ sources, loading, columnCount = 2, onSource
             <div className="source-card-caption">
               <span className="source-card-type" lang="en" aria-hidden="true">{watchable ? 'WATCH & LEARN' : source.type === 'pdf' ? 'A GOOD READ' : 'EXPLORE & LEARN'}</span>
               <h3 className="source-card-title" title={source.title}>{source.title || '제목 없음'}</h3>
-              <span className="source-card-bottom"><span>{sourceKindLabel(source)}</span><span aria-hidden="true">↗</span></span>
+              <span className="source-card-bottom">
+                <span>{sourceKindLabel(source)}</span>
+                {revertTo && (
+                  <button
+                    type="button"
+                    className="source-title-revert"
+                    onClick={(e) => handleRevertClick(e, source, revertTo)}
+                    title="원래 제목으로"
+                    aria-label={`${source.title || '자료'} 원래 제목으로`}
+                  >
+                    <span aria-hidden="true">↺</span>
+                  </button>
+                )}
+                <span aria-hidden="true">↗</span>
+              </span>
             </div>
             <button className="source-open-button" onClick={() => handleSourceClick(source)}
               {...(selectMode ? {} : pressToWarm(source))} aria-label={`${source.title || '자료'} ${selectMode ? '선택' : '열기'}${progressLabel(position)}`} aria-pressed={selectMode ? isSelected : undefined} />

@@ -22,6 +22,7 @@ import {
   MODE_ENABLED,
 } from '../../services/theme';
 import { userFacingMessage } from '../../i18n/userMessage';
+import AppHeader from '../../components/AppHeader';
 
 export default function Settings() {
   const navigate = useNavigate();
@@ -253,15 +254,10 @@ export default function Settings() {
 
   return (
     <div className="settings-screen">
-      <header className="settings-header">
-        <button className="back-button" onClick={() => navigate(-1)}>
-          뒤로
-        </button>
-        <h1>설정</h1>
-        <span className="settings-header-spacer" aria-hidden="true" />
-      </header>
+      <AppHeader current="settings" />
 
       <main className="settings-content">
+        <h1 className="app-page-title">설정</h1>
         {/* Theme — mode × accent */}
         <section className="settings-section">
           <div className="section-title">테마</div>

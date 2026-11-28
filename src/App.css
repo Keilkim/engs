@@ -3019,6 +3019,22 @@
   color: var(--color-on-highlight);
 }
 
+/* A count still on its way: the characters it will take ("(00)"), unseen, on a block.
+   Digits are tabular, so the tab keeps its width when the number lands. */
+.dictionary-tabs .tab-btn {
+  font-variant-numeric: tabular-nums;
+}
+
+.dictionary-tabs .tab-count-skeleton {
+  border-radius: 6px;
+  background: var(--skeleton-base);
+  color: transparent;
+}
+
+.dictionary-tabs .tab-btn.active .tab-count-skeleton {
+  background: color-mix(in srgb, var(--color-on-highlight) 28%, transparent);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .dictionary-tabs .tab-btn:hover:not(.active) {
     border-color: var(--color-text-light);
@@ -3049,6 +3065,20 @@
   gap: var(--spacing-sm);
   max-height: min(70vh, 560px);
   overflow-y: auto;
+}
+
+/* Rows on their way: the real row's boxes with neutral blocks for its words. The delete
+   button's room is kept (hidden), so the text lines wrap where the real ones will. */
+.dictionary-item-skeleton {
+  pointer-events: none;
+}
+
+.dictionary-item-skeleton .delete-btn {
+  visibility: hidden;
+}
+
+.dictionary-item-skeleton .item-meta .skeleton-text-line {
+  height: 0.85em;
 }
 
 .dictionary-loading,

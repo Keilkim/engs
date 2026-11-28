@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import AppHeader from '../../components/AppHeader';
 import Buddy from '../../components/Buddy';
 import BuddyLoader from '../../components/BuddyLoader';
 import usePracticeAudio from '../../hooks/usePracticeAudio';
@@ -36,7 +37,17 @@ function Headword({ card }) {
 
 export default function Review() {
   const navigate = useNavigate();
-  const [library, setLibrary] = useState(() => new URLSearchParams(window.location.search).get('library') === '1');
+  // The review range is part of the address (?library=1, as the header links it),
+  // so the screen, Back and a reload always agree. Opening and closing it from
+  // here replace the entry instead of stacking one per switch.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const library = searchParams.get('library') === '1';
+  const setLibrary = open => setSearchParams(params => {
+    const next = new URLSearchParams(params);
+    if (open) next.set('library', '1');
+    else next.delete('library');
+    return next;
+  }, { replace: true });
   const practice = useReviewPractice({ autoLoad: !library });
   const online = useOnlineStatus();
   // The way of practicing chosen last time, for this account.
@@ -297,11 +308,14 @@ export default function Review() {
       {sentence}</>;
 
   return <div className="practice-screen">
-    <header className="practice-header">
-      <button onClick={leave} disabled={practice.busy} aria-label="홈으로 돌아가기">← 홈</button>
-      <span>오늘의 작은 복습</span>
-      <button onClick={openLibrary} disabled={practice.busy}>내 단어</button>
-    </header>
+    {/* The review range is a browsing screen and wears the app header. Practice keeps a
+        minimal focus header (home, title, 복습 범위) so nothing competes with the card. */}
+    {library ? <><AppHeader current="review" /><h1 className="app-page-title">복습 범위</h1></>
+      : <header className="practice-header">
+        <button onClick={leave} disabled={practice.busy} aria-label="홈으로 돌아가기">← 홈</button>
+        <span>오늘의 작은 복습</span>
+        <button onClick={openLibrary} disabled={practice.busy}>복습 범위</button>
+      </header>}
     {/* Present before any answer, so the result put in it is announced (ReviewFeedback shows it). */}
     <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
       {!library && !paused ? resultAnnouncement(result, card?.definition || card?.word) : ''}</p>

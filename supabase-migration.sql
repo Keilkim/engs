@@ -114,7 +114,8 @@ CREATE POLICY "Users can update own chat_logs" ON chat_logs
 CREATE TABLE IF NOT EXISTS api_usage (
   user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
   day DATE NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('gemini', 'whisper_sec', 'screenshot', 'pdf_proxy')),
+  -- 'embed': library search (migrations/20261129_source_search.sql re-creates this check on existing tables).
+  kind TEXT NOT NULL CONSTRAINT api_usage_kind_check CHECK (kind IN ('gemini', 'whisper_sec', 'screenshot', 'pdf_proxy', 'embed')),
   used BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, day, kind)
 );

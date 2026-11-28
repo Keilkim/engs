@@ -1,0 +1,137 @@
+/*
+ * Opening a source (ViewerSkeleton.jsx): the viewer's own header and boxes with neutral
+ * blocks for what is still on its way, and the small loading character in the middle of
+ * the page or player. Colors come from the skeleton and theme tokens (light and dark);
+ * the sweep and the character's motion stop under prefers-reduced-motion (skeleton.css,
+ * buddy-loader.css).
+ */
+
+/* The character sits on a soft pill so it reads over a page preview or a video still. */
+.viewer-skeleton-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--spacing-md);
+  pointer-events: none;
+}
+
+.viewer-skeleton-loader .buddy-loader {
+  max-width: 100%;
+  padding: 4px 18px 4px 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-base) 88%, transparent);
+  color: var(--color-text-sub);
+}
+
+/* A preview (Home's card image) under the loader, cropped like the card. */
+.viewer-skeleton-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---- Document viewer ---- */
+.viewer-skeleton .viewer-title .skeleton-text-line {
+  max-width: 150px;
+}
+
+/* A header control drawn as a block: the real control's box (its class, words and
+   border width), with the words and border unseen and a skeleton over it. */
+.viewer-skeleton .viewer-actions .viewer-skeleton-ghost {
+  position: relative;
+  overflow: hidden;
+  background: transparent;
+  border-color: transparent;
+  color: transparent;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.viewer-skeleton .viewer-skeleton-ghost svg {
+  visibility: hidden;
+}
+
+/* A page-shaped box no taller than the page image may be (.screenshot-image). */
+.viewer-skeleton-page {
+  position: relative;
+  width: min(100%, calc((100vh - 120px) * 3 / 4));
+  width: min(100%, calc((100dvh - 120px) * 3 / 4));
+  aspect-ratio: 3 / 4;
+  margin: var(--spacing-xs) auto 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--color-base-sub);
+}
+
+.viewer-skeleton-page .viewer-skeleton-preview {
+  object-position: top;
+}
+
+/* Embedded video post: the notice, the "open in" button and the vertical frame. */
+.viewer-skeleton-open {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 420px;
+  height: 44px;
+  border-radius: var(--radius-md);
+}
+
+/* ---- Video viewer ---- */
+.youtube-skeleton-player {
+  position: relative;
+  overflow: hidden;
+  background: #000;
+}
+
+.youtube-viewer-skeleton .resize-handle {
+  pointer-events: none;
+}
+
+.youtube-viewer-skeleton .youtube-side {
+  pointer-events: none;
+}
+
+.youtube-skeleton-control {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+}
+
+.youtube-skeleton-round {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.youtube-skeleton-time.skeleton-text-line {
+  width: 84px;
+  margin-left: 6px;
+}
+
+.youtube-skeleton-speeds {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  padding: 0 6px;
+}
+
+.youtube-skeleton-speeds .skeleton-text-line {
+  width: 30px;
+}
+
+.youtube-skeleton-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.youtube-viewer-skeleton .caption-line {
+  cursor: default;
+}

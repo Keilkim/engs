@@ -1,0 +1,149 @@
+/* ===========================================
+ * App header: the same row on Home, 마이, 설정 and the review range.
+ * Brand left, the three items, the MY avatar right. Only the item for the
+ * current page carries a background, and every page uses the same token for it.
+ * =========================================== */
+.app-header {
+  /* The one "you are here" fill: a light orange that follows the light/dark base. */
+  --app-header-current: color-mix(in srgb, var(--dust-orange, #F47716) 16%, var(--color-base));
+
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky, 200);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 76px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) max(28px, calc((100vw - 1120px) / 2)) 12px;
+  background: color-mix(in srgb, var(--color-base) 92%, transparent);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border: 0;
+}
+
+.app-header-brand {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 14px;
+}
+
+/* The nav never shrinks below its links: a row too narrow for them must be met
+   by a breakpoint below, never by links slipping under the avatar. */
+.app-header-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.app-header-link,
+.app-header-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  color: var(--color-text-sub);
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color .2s, color .2s;
+}
+
+.app-header-link {
+  flex-shrink: 0;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.app-header-avatar {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  /* A ring, not a fill, so it reads as an avatar without looking selected. */
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-light);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.app-header-link[aria-current="page"],
+.app-header-avatar[aria-current="page"] {
+  background: var(--app-header-current);
+  color: var(--color-text);
+}
+
+.app-header-avatar[aria-current="page"] {
+  box-shadow: none;
+}
+
+.app-header-brand:focus-visible,
+.app-header-link:focus-visible,
+.app-header-avatar:focus-visible {
+  outline: 3px solid var(--color-highlight);
+  outline-offset: 2px;
+}
+
+/* Press feedback for touch, gone as soon as the finger lifts. */
+.app-header-link:not([aria-current="page"]):active,
+.app-header-avatar:not([aria-current="page"]):active {
+  background: var(--color-bg-hover);
+}
+
+/* Touch keeps :hover after a tap; only a real pointer gets the hover tint. */
+@media (hover: hover) and (pointer: fine) {
+  .app-header-link:not([aria-current="page"]):hover,
+  .app-header-avatar:not([aria-current="page"]):hover {
+    background: var(--color-bg-hover);
+    color: var(--color-text);
+  }
+}
+
+@media (max-width: 760px) {
+  /* Tablet and large-phone landscape: a smaller wordmark and tighter items keep the
+     row whole down to the phone layout (the full 180px wordmark needs ~560px). */
+  .app-header { padding-inline: max(20px, calc((100vw - 1120px) / 2)); }
+  .app-header .brand-wordmark { width: 134px; height: 45px; }
+  .app-header-link { padding: 0 12px; }
+}
+
+@media (max-width: 520px) {
+  /* One row on a phone: the buddy says whose app this is, so the wordmark goes. */
+  .app-header {
+    gap: 6px;
+    min-height: 60px;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+  }
+  .app-header .brand-wordmark { display: none; }
+  .app-header .brand-buddy { width: 36px; height: 36px; }
+  .app-header-brand { justify-content: center; }
+  .app-header-nav { gap: 2px; }
+  .app-header-link { padding: 0 12px; }
+}
+
+@media (max-width: 360px) {
+  .app-header { padding-inline: 12px; }
+  .app-header-link { padding: 0 8px; font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-header-link,
+  .app-header-avatar,
+  .app-header .brand-buddy { transition: none; }
+}
+
+/* A page under this header names itself for screen readers; the marked item names it on screen. */
+.app-page-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

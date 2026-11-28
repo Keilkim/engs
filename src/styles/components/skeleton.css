@@ -63,11 +63,6 @@
 
 /* ---- Review card ---- */
 .practice-home-skeleton .practice-primary.skeleton { background: var(--skeleton-base); max-width: 400px; }
-.practice-home-skeleton .practice-text-button-skeleton { display: flex; align-items: center; min-height: 44px; padding: 10px 4px; }
-.practice-home-skeleton .practice-text-button-skeleton .skeleton-text-line { width: 150px; height: 13px; }
-
-/* ---- Continue card ---- */
-.continue-card-skeleton { display: flex; flex-direction: column; gap: 7px; }
 
 /* ---- Shelves ---- */
 .shelf-card-skeleton { pointer-events: none; }

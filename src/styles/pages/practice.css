@@ -161,7 +161,6 @@
 .hero-copy .practice-home-hint { font-size: 14px; line-height: 1.7; color: var(--color-text-sub); margin: 0 0 18px; }
 .practice-home .practice-primary { width: 100%; max-width: 400px; justify-content: space-between; }
 .practice-home .practice-primary span { font-size: 12px; font-weight: 400; }
-.practice-home-total { display: block; font-size: 11px; color: var(--color-text-sub); margin-top: 12px; line-height: 1.6; }
 .practice-add-source { background: transparent; color: var(--color-text-sub); border: 1px solid var(--color-accent); min-height: 44px; border-radius: 999px; padding: 10px 18px; margin-top: 12px; font-size: 13px; }
 .practice-screen .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 @media (max-width: 480px) {

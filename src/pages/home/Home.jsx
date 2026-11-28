@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import SourceGrid, { pressToWarm, sourceKindLabel } from '../../containers/source-grid/SourceGrid';
+import SourceGrid, { pressToWarm, SourcePreview } from '../../containers/source-grid/SourceGrid';
 import ReviewCard, { warmReviewStart } from '../../components/cards/ReviewCard';
 import { SkeletonBlock, SkeletonImage } from '../../components/Skeleton';
+import { useTranslation } from '../../i18n';
 import AddSourceModal from '../../components/modals/AddSourceModal';
 import { TranslatableText } from '../../components/translatable';
 import useDecodeShelf from '../../hooks/useDecodeShelf';
@@ -11,10 +12,14 @@ import { shelfRelativeTime } from '../../services/shelf';
 import useDiscoveryShelf from '../../hooks/useDiscoveryShelf';
 import DiscoverShelf, { ShelfSkeletonRow } from '../../components/discover/DiscoverShelf';
 import useHomeLibrary from './useHomeLibrary';
+import useLibrarySearch, { searchLibrary } from './useLibrarySearch';
+import useContentSearch from './useContentSearch';
+import SearchResults from './SearchResults';
+import { peekSearchMeta, subscribeSearchMeta } from '../../services/search';
 import useReadingProgress from '../../hooks/useReadingProgress';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import HomeReveal from './HomeReveal';
-import Brand from '../../components/Brand';
+import AppHeader from '../../components/AppHeader';
 import Buddy from '../../components/Buddy';
 import { useToast } from '../../components/feedback';
 
@@ -41,6 +46,7 @@ export default function Home() {
   const positions = useReadingProgress(user?.id);
   const { sources, loading, loadError, review, reviewLoading, reviewError, patchSource, revalidate } = library;
   const reviewCount = review?.due || 0;
+  const { t } = useTranslation();
   const toast = useToast();
   const [showAddModal, setShowAddModal] = useState(false);
   // 추천 줄에서 카드를 누르면 이 URL로 추가 모달을 프리필한다(동의 흐름 보존).
@@ -55,7 +61,7 @@ export default function Home() {
 
   // 검색 및 필터 상태
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'pinned'
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [columnCount, setColumnCount] = useState(() => {
     const saved = localStorage.getItem('grid_column_count');
     const value = Number.parseInt(saved, 10);
@@ -72,25 +78,19 @@ export default function Home() {
     });
   }
 
-  // 필터링된 소스 계산
-  const filteredSources = useMemo(() => {
-    let result = sources;
-
-    // 상태 필터
-    if (statusFilter === 'pinned') {
-      result = result.filter(s => s.pinned);
-    }
-
-    // 제목 검색 필터
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      result = result.filter(source =>
-        source.title?.toLowerCase().includes(query)
-      );
-    }
-
-    return result;
-  }, [sources, searchQuery, statusFilter]);
+  // The gallery is the library under the favorites toggle. A query swaps it for the
+  // search list: title matches on the device at once, then the server's ranked
+  // matches by words and meaning (pinnedOnly follows the star).
+  const gallery = useLibrarySearch('', sources, { favoritesOnly });
+  const searching = searchQuery.trim().length > 0;
+  const titleMatches = useMemo(
+    () => (searching ? searchLibrary(sources, searchQuery, { favoritesOnly }) : []),
+    [searching, sources, searchQuery, favoritesOnly],
+  );
+  const contentSearch = useContentSearch(searchQuery, { pinnedOnly: favoritesOnly });
+  // Which titles the AI replaced (search indexing), so a card can offer the original back.
+  const getSearchMeta = useCallback(() => peekSearchMeta(user?.id), [user?.id]);
+  const searchMeta = useSyncExternalStore(subscribeSearchMeta, getSearchMeta, getSearchMeta);
 
   // 소스 상태 업데이트 핸들러 (낙관적 업데이트 + 실패 시 스냅샷 복원; 캐시도 함께).
   // 되돌아갔다면 조용히 한 줄로 알리고, 같은 변경을 다시 보낼 수 있게 한다.
@@ -122,6 +122,11 @@ export default function Home() {
       navigate(`/viewer/${source.id}`);
     }
   }
+
+  // The AI title goes, the learner's own comes back; the index keeps the record.
+  const handleRevertTitle = useCallback((source, original) => {
+    handleSourceUpdated(source.id, { title: original });
+  }, [handleSourceUpdated]);
 
   // Deleting a source also removes its saved words' review items.
   const handleSourceDeleted = useCallback(() => { revalidate(); }, [revalidate]);
@@ -179,6 +184,19 @@ export default function Home() {
     return () => { cancel(); controller.abort(); };
   }, [listSettled, userId]);
 
+  // Then index a couple of sources saved before search existed (titles it changes
+  // patch the cached list). Read once per settled list, never on the paint path.
+  useEffect(() => {
+    if (!listSettled || !userId) return undefined;
+    const controller = new AbortController();
+    const cancel = onIdle(() => {
+      import('./searchBackfill')
+        .then(module => module.runSearchBackfill(userId, controller.signal))
+        .catch(() => {});
+    }, 6000);
+    return () => { cancel(); controller.abort(); };
+  }, [listSettled, userId]);
+
   function handleAddSuccess() {
     // 발견 피드에서 시작한 추가면 그 후보에 긍정 선호도를 학습하고 카드를 뺀다.
     if (pendingDiscoverIdRef.current) {
@@ -191,22 +209,7 @@ export default function Home() {
 
   return (
     <div className="home-screen">
-      <header className="home-header">
-        <Brand />
-        <nav className="header-nav" aria-label="주요 메뉴">
-          <Link to="/" className="header-nav-link active" aria-current="page"><TranslatableText textKey="home.myLibrary">My Library</TranslatableText></Link>
-          <Link to="/review" className="header-nav-link" onPointerEnter={prefetchReview} onTouchStart={prefetchReview} onFocus={prefetchReview}><TranslatableText textKey="nav.review">Review</TranslatableText>{!reviewLoading && reviewCount > 0 && <span className="nav-review-count">{reviewCount}</span>}</Link>
-        </nav>
-        <div className="header-buttons">
-          <button
-            className="mypage-button"
-            onClick={() => navigate('/mypage')}
-            aria-label="마이페이지"
-          >
-            <span className="profile-initial">{(user?.user_metadata?.nickname || 'My').slice(0, 2)}</span>
-          </button>
-        </div>
-      </header>
+      <AppHeader current="library" />
 
       <main className="home-content">
         <section className="home-hero" aria-labelledby="home-title">
@@ -246,32 +249,30 @@ export default function Home() {
         <>
         <div className="learning-overview">
 
+        {/* Search and filters narrow only the grid below. Everything above the toolbar stays
+            put, so the field being typed in (keyboard open) and the tapped toggle never move. */}
         {loading && (
           <section className="continue-section" aria-hidden="true">
-            <div className="section-header">
-              <span className="overview-symbol">↗</span>
-              <h2><SkeletonBlock text width="120px" /></h2>
-            </div>
             <div className="continue-card continue-card-skeleton">
-              <span className="continue-type"><SkeletonBlock text width="48px" /></span>
-              <span className="continue-title"><SkeletonBlock text width="85%" /></span>
-              <span className="continue-cta"><SkeletonBlock text width="60%" /></span>
+              <span className="continue-thumb"><SkeletonBlock className="skeleton-fill" /></span>
+              <span className="continue-text">
+                <span className="continue-title"><SkeletonBlock text width="92%" /><br /><SkeletonBlock text width="54%" /></span>
+                <span className="continue-cta"><SkeletonBlock text width="62%" /></span>
+              </span>
             </div>
           </section>
         )}
-        {/* Search and filters narrow only the grid below. Everything above the toolbar stays
-            put, so the field being typed in (keyboard open) and the tapped tab never move. */}
         {!loading && recentSource && (
-          <section className="continue-section">
-            <div className="section-header">
-              <span className="overview-symbol" aria-hidden="true">↗</span>
-              <h2><TranslatableText textKey="home.continueLearning">Continue Learning</TranslatableText></h2>
-            </div>
+          <section className="continue-section" aria-label={t('home.continueLearning') || '이어서 보기'}>
             <button className="continue-card" {...pressToWarm(recentSource)} onClick={() => openSource(recentSource)}>
-              <span className="continue-type">{sourceKindLabel(recentSource)}</span>
-              <span className="continue-title">{recentSource.title || '제목 없음'}</span>
-              <ReadingProgressBar position={positions[String(recentSource.id)]} className="on-continue" announce />
-              <span className="continue-cta"><TranslatableText textKey="home.pickUp">Pick up where you left off</TranslatableText><span aria-hidden="true">→</span></span>
+              <span className="continue-thumb" data-type={recentSource.type}>
+                <SourcePreview source={recentSource} />
+                <ReadingProgressBar position={positions[String(recentSource.id)]} className="on-thumbnail" announce />
+              </span>
+              <span className="continue-text">
+                <span className="continue-title">{recentSource.title || '제목 없음'}</span>
+                <TranslatableText className="continue-cta" textKey="home.pickUp">Pick up where you left off</TranslatableText>
+              </span>
             </button>
           </section>
         )}
@@ -331,36 +332,38 @@ export default function Home() {
 
         <section className="source-section">
           <div className="section-header library-heading">
-            <div><span className="eyebrow" lang="en">COLLECT. EXPLORE. MAKE IT YOURS.</span><h2><TranslatableText textKey="home.learningSources">Your little library</TranslatableText><span className="source-count">{filteredSources.length}</span></h2></div>
+            <div><span className="eyebrow" lang="en">COLLECT. EXPLORE. MAKE IT YOURS.</span><h2><TranslatableText textKey="home.learningSources">Your little library</TranslatableText><span className="source-count">{gallery.results.length}</span></h2></div>
             <button className="dust-text-button" onClick={() => setShowAddModal(true)}><TranslatableText textKey="home.addSource">Add a source</TranslatableText> <span aria-hidden="true">↗</span></button>
           </div>
+          {/* One row: the favorites toggle, the search field, and (wide screens) the column count. */}
           <div className="library-toolbar">
-          {/* 필터 탭 */}
-          <div className="filter-tabs" role="group" aria-label="자료 거르기">
             <button
-              className={`filter-tab ${statusFilter === 'all' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('all')}
-              aria-pressed={statusFilter === 'all'}
+              type="button"
+              className={`favorites-toggle${favoritesOnly ? ' is-on' : ''}`}
+              onClick={() => setFavoritesOnly(on => !on)}
+              aria-pressed={favoritesOnly}
+              aria-label="즐겨찾기만 보기"
             >
-              전체
+              <span aria-hidden="true">{favoritesOnly ? '✦' : '✧'}</span>
             </button>
-            <button
-              className={`filter-tab ${statusFilter === 'pinned' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('pinned')}
-              aria-pressed={statusFilter === 'pinned'}
-            >
-              <span aria-hidden="true">✦</span> 즐겨찾기
-            </button>
-
-          </div>
-          <div className="library-tools">
             <div className="search-bar">
               <span className="search-glyph" aria-hidden="true">⌕</span>
-              <input type="search" className="search-input" aria-label="서재에서 찾기" placeholder="제목으로 찾기" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
-              {searchQuery && <button className="search-clear-btn" aria-label="검색어 지우기" onClick={() => setSearchQuery('')}>×</button>}
+              <input
+                type="search"
+                className="search-input"
+                aria-label="서재에서 단어나 내용으로 찾기"
+                placeholder="단어나 내용으로 찾기"
+                enterKeyHint="search"
+                autoComplete="off"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) contentSearch.flush(); }}
+              />
+              {searchQuery && <button type="button" className="search-clear-btn" aria-label="검색어 지우기" onClick={() => setSearchQuery('')}>×</button>}
             </div>
             <div className="column-control">
               <button
+                type="button"
                 className="column-btn"
                 onClick={() => handleColumnChange(-1)}
                 disabled={columnCount <= 2}
@@ -370,6 +373,7 @@ export default function Home() {
               </button>
               <span className="column-count">{columnCount}</span>
               <button
+                type="button"
                 className="column-btn"
                 onClick={() => handleColumnChange(1)}
                 disabled={columnCount >= 6}
@@ -379,18 +383,32 @@ export default function Home() {
               </button>
             </div>
           </div>
-          </div>
+          {searching && !loading ? (
+            <SearchResults
+              search={contentSearch}
+              sources={sources}
+              titleMatches={titleMatches}
+              favoritesOnly={favoritesOnly}
+              onOpen={openSource}
+              onClear={() => setSearchQuery('')}
+              onShowAll={() => setFavoritesOnly(false)}
+            />
+          ) : (
           <SourceGrid
-            sources={filteredSources}
+            sources={gallery.results}
             loading={loading}
             columnCount={columnCount}
             onSourceDeleted={handleSourceDeleted}
             onSourceUpdated={handleSourceUpdated}
             onAdd={() => setShowAddModal(true)}
             onClearSearch={() => setSearchQuery('')}
+            onShowAll={() => setFavoritesOnly(false)}
             positions={positions}
-            emptyKind={searchQuery.trim() ? 'search' : statusFilter === 'pinned' ? 'favorites' : 'library'}
+            emptyKind={gallery.emptyKind}
+            originalTitles={searchMeta?.originals}
+            onRevertTitle={handleRevertTitle}
           />
+          )}
         </section>
         </>
         )}
