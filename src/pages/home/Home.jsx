@@ -22,6 +22,7 @@ import HomeReveal from './HomeReveal';
 import AppHeader from '../../components/AppHeader';
 import Buddy from '../../components/Buddy';
 import { useToast } from '../../components/feedback';
+import SparkleIcon from '../../components/SparkleIcon';
 
 // Fetch the review screen's code ahead of the tap (the module cache shares it with the route's lazy()).
 const prefetchReview = () => { import('../review/Review').catch(() => {}); };
@@ -211,7 +212,8 @@ export default function Home() {
     <div className="home-screen">
       <AppHeader current="library" />
 
-      <main className="home-content">
+      {/* The gallery's column count, shared with Continue so its picture is one gallery column. */}
+      <main className="home-content" style={{ '--grid-columns': columnCount }}>
         <section className="home-hero" aria-labelledby="home-title">
           <div className="hero-copy">
             <span className="eyebrow" lang="en"><span className="orange-dot" aria-hidden="true" />YOUR WORDS, A LITTLE MORE YOURS</span>
@@ -220,8 +222,8 @@ export default function Home() {
             {reviewError ? <section className="practice-home" aria-label="오늘의 복습">
               <p className="practice-home-hint">오늘의 복습을 불러오지 못했어요. 연결을 확인해 주세요.</p>
               <button className="practice-text-button" onClick={library.retryReview}>다시 불러오기</button>
-            </section> : <ReviewCard count={reviewCount} overview={review || {}} loading={reviewLoading} />}
-            <button className="practice-add-source" onClick={() => setShowAddModal(true)}>+ 내 자료 추가하기</button>
+            </section> : <ReviewCard count={reviewCount} overview={review || {}} loading={reviewLoading}
+              progress={library.progress} progressLoading={library.progressLoading} />}
           </div>
           <div className="hero-art" aria-hidden="true">
             <span className="hero-hello" aria-hidden="true">hello, you<span>!</span></span>
@@ -344,7 +346,7 @@ export default function Home() {
               aria-pressed={favoritesOnly}
               aria-label="즐겨찾기만 보기"
             >
-              <span aria-hidden="true">{favoritesOnly ? '✦' : '✧'}</span>
+              <SparkleIcon filled={favoritesOnly} className="favorites-glyph" />
             </button>
             <div className="search-bar">
               <span className="search-glyph" aria-hidden="true">⌕</span>

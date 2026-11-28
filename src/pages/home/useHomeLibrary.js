@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { getSources, getSourceThumbnails, updateSource } from '../../services/source';
 import { getReviewOverview } from '../../services/review';
+import { getPracticeDays } from '../../services/stats';
+import { mergeProgressDays, progressRange } from '../../utils/practiceProgress';
 import {
   holdSourcePatch, homeLibraryWriteMark, loadHomeCache, peekHomeCache, previewOf, reconcileHomeSources, subscribeHomeCache,
   thumbnailIdsToFetch, updateHomeCache, withHeldPatches,
@@ -68,9 +70,11 @@ export default function useHomeLibrary(userId) {
   const entry = useSyncExternalStore(subscribeHomeCache, getSnapshot, getSnapshot);
   const [listFailed, setListFailed] = useState(false);
   const [reviewFailed, setReviewFailed] = useState(false);
+  const [progressFailed, setProgressFailed] = useState(false);
   const [listSettled, setListSettled] = useState(false);
   const listVersion = useRef(0);
   const reviewVersion = useRef(0);
+  const progressVersion = useRef(0);
 
   // Each resolves to 'ok' | 'failed' | 'stale' (a newer run or unmount took over);
   // callers apply the outcome, so no state is set inside these runs.
@@ -117,6 +121,24 @@ export default function useHomeLibrary(userId) {
     }
   }, [userId]);
 
+  // The gauges' days (this month, and this week's days before it). Merged by the
+  // larger count, so a card graded a moment ago is not taken back by this read.
+  const revalidateProgress = useCallback(async () => {
+    const run = ++progressVersion.current;
+    const range = progressRange();
+    try {
+      const fresh = await getPracticeDays(userId, range.from, range.to);
+      await loadHomeCache(userId);
+      if (run !== progressVersion.current) return 'stale';
+      updateHomeCache(userId, current => ({
+        ...current, progress: { from: range.from, days: mergeProgressDays(current.progress?.days, fresh, range.from) },
+      }));
+      return 'ok';
+    } catch {
+      return run === progressVersion.current ? 'failed' : 'stale';
+    }
+  }, [userId]);
+
   // With a cached copy on screen, a failed refresh stays quiet (it is retried next visit).
   const refreshList = useCallback(() => revalidateList().then(result => {
     if (result === 'stale') return;
@@ -128,14 +150,20 @@ export default function useHomeLibrary(userId) {
     if (result !== 'stale') setReviewFailed(result === 'failed');
   }), [revalidateReview]);
 
+  const refreshProgress = useCallback(() => revalidateProgress().then(result => {
+    if (result !== 'stale') setProgressFailed(result === 'failed');
+  }), [revalidateProgress]);
+
   useEffect(() => {
     refreshList();
     refreshReview();
+    refreshProgress();
     return () => {
       listVersion.current += 1;
       reviewVersion.current += 1;
+      progressVersion.current += 1;
     };
-  }, [refreshList, refreshReview]);
+  }, [refreshList, refreshReview, refreshProgress]);
 
   const retryList = useCallback(() => {
     setListFailed(false);
@@ -188,6 +216,10 @@ export default function useHomeLibrary(userId) {
     review: entry?.review || null,
     reviewLoading: !entry?.review && !reviewFailed,
     reviewError: reviewFailed && !entry?.review,
+    // Reviewed cards per local date; null when unknown. A failed read with nothing
+    // cached hides the gauges instead of drawing zeros.
+    progress: entry?.progress?.days || null,
+    progressLoading: !entry?.progress && !progressFailed,
     retryList,
     retryReview,
     revalidate,

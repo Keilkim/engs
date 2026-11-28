@@ -29,6 +29,19 @@ export async function recordReviewStats(expectedUserId, correct) {
   }
 }
 
+// Reviewed cards per local date in [from, to] ('YYYY-MM-DD'), for Home's gauges: one
+// light read of two columns, scoped to the account that asked (an account change
+// in the meantime must not paint one learner's days on another's Home).
+export async function getPracticeDays(expectedUserId, from, to) {
+  const scope = await captureSessionScope();
+  if (scope.userId !== expectedUserId) throw new DOMException('Account changed', 'AbortError');
+  const { data, error } = await supabase.from('user_stats').select('date, cards_reviewed')
+    .eq('user_id', scope.userId).gte('date', from).lte('date', to).abortSignal(scope.signal);
+  assertSessionScope(scope);
+  if (error) throw error;
+  return Object.fromEntries((data || []).map(row => [row.date, row.cards_reviewed || 0]));
+}
+
 // 사용자 통계 조회 — the user comes from the cached session (captureSessionScope),
 // not a /auth/v1/user round trip that would queue behind the auth lock.
 export async function getUserStats() {

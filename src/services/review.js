@@ -208,7 +208,7 @@ export async function updateReviewResult(id, isCorrect) {
   const { data } = await scopedResult(query.select().maybeSingle(), scope);
   dropReviewPrefetch();
   if (data) {
-    noteReviewRecorded(scope.userId, data.last_reviewed || undefined);
+    noteReviewRecorded(scope.userId, data.last_reviewed || undefined, today);
     return { item: data, alreadyRecorded: false };
   }
   const { data: current } = await read();

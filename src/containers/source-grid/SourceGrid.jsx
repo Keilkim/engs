@@ -2,6 +2,7 @@ import { useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { deleteSource, prefetchSource } from '../../services/source';
 import Buddy from '../../components/Buddy';
+import SparkleIcon from '../../components/SparkleIcon';
 import { SkeletonBlock, SkeletonImage } from '../../components/Skeleton';
 import { classifyMediaUrl } from '../../lib/mediaUrl';
 import { userFacingMessage } from '../../i18n/userMessage';
@@ -243,7 +244,7 @@ export default function SourceGrid({ sources, loading, columnCount = 2, onSource
                   aria-label={`${source.title || '제목 없음'} ${source.pinned ? '즐겨찾기 해제' : '즐겨찾기'}`}
                   aria-pressed={!!source.pinned}
                 >
-                  <span aria-hidden="true">✦</span>
+                  <SparkleIcon filled={!!source.pinned} className="pin-glyph" />
                 </button>
               )}
 

@@ -1,5 +1,5 @@
-// Home's stale-while-revalidate cache: the light source list, each card's preview
-// and the review counts, kept per account so Home can paint before the network
+// Home's stale-while-revalidate cache: the light source list, each card's preview,
+// the review counts and the reviewed cards per day (the gauges), kept per account so Home can paint before the network
 // answers. Memory is the source of truth while the app runs (useSyncExternalStore
 // reads it); IndexedDB keeps a copy for the next visit, because card previews do
 // not fit in localStorage. Every key goes through userCacheKey, so the same
@@ -25,7 +25,7 @@ let dbPromise = null;
 let retainedUser;
 let generation = 0;
 
-const EMPTY = Object.freeze({ sources: null, thumbs: {}, review: null, backfill: { skip: {}, doneAt: null } });
+const EMPTY = Object.freeze({ sources: null, thumbs: {}, review: null, progress: null, backfill: { skip: {}, doneAt: null } });
 
 function keyOf(userId) {
   return userCacheKey(userId, NAME);
@@ -83,6 +83,8 @@ function normalize(value) {
     sources: Array.isArray(value.sources) ? value.sources : null,
     thumbs: value.thumbs && typeof value.thumbs === 'object' ? value.thumbs : {},
     review: value.review && typeof value.review === 'object' ? value.review : null,
+    // { from: 'YYYY-MM-DD', days: { 'YYYY-MM-DD': cards reviewed } } — see utils/practiceProgress.
+    progress: value.progress?.days && typeof value.progress.days === 'object' ? value.progress : null,
     backfill: {
       skip: value.backfill?.skip && typeof value.backfill.skip === 'object' ? value.backfill.skip : {},
       doneAt: Number.isFinite(value.backfill?.doneAt) ? value.backfill.doneAt : null,
@@ -146,6 +148,7 @@ function mergeEntries(current, stored) {
     sources,
     thumbs: { ...pick(stored.thumbs, sources), ...current.thumbs },
     review: current.review || stored.review,
+    progress: current.progress || stored.progress,
     backfill: pristine ? stored.backfill : current.backfill,
   };
 }
@@ -278,11 +281,20 @@ export function noteSourceDeleted(userId, id) {
   });
 }
 
-// A graded due card (review.js): Home's count is already right when it paints next.
-export function noteReviewRecorded(userId, reviewedAt = new Date().toISOString()) {
-  if (!peekHomeCache(userId)?.review) return;
+// A graded due card (review.js): Home's count is already right when it paints next,
+// and so is the gauges' count for `day` (the local date stats.js records it under).
+export function noteReviewRecorded(userId, reviewedAt = new Date().toISOString(), day = null) {
+  const cached = peekHomeCache(userId);
+  const bumpDay = day && cached?.progress ? day : null;
+  if (!cached?.review && !bumpDay) return;
   updateHomeCache(userId, entry => ({
-    ...entry, review: { ...entry.review, due: Math.max(0, (entry.review.due || 0) - 1), lastReviewed: reviewedAt },
+    ...entry,
+    review: entry.review
+      ? { ...entry.review, due: Math.max(0, (entry.review.due || 0) - 1), lastReviewed: reviewedAt }
+      : entry.review,
+    progress: bumpDay
+      ? { ...entry.progress, days: { ...entry.progress.days, [bumpDay]: (Number(entry.progress.days[bumpDay]) || 0) + 1 } }
+      : entry.progress,
   }));
 }
 

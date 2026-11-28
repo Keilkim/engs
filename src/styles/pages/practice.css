@@ -1,6 +1,6 @@
 /* Bounded practice uses its own selectors so legacy cards remain unaffected. */
 .practice-screen { min-height: 100dvh; background: var(--color-base); color: var(--color-text); }
-.practice-screen button, .practice-home button, .practice-add-source { cursor: pointer; font: inherit; }
+.practice-screen button, .practice-home button { cursor: pointer; font: inherit; }
 .practice-screen button:disabled { cursor: default; opacity: .55; }
 .practice-screen button:focus-visible, .practice-home button:focus-visible, .practice-screen input:focus-visible, .practice-screen select:focus-visible { outline: 3px solid var(--dust-orange); outline-offset: 4px; }
 .practice-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 72px; padding: 12px max(20px, calc((100vw - 1000px)/2)); border-bottom: 1px solid var(--color-accent); }
@@ -141,9 +141,24 @@
 .hero-copy .practice-home-hint { font-size: 14px; line-height: 1.7; color: var(--color-text-sub); margin: 0 0 18px; }
 .practice-home .practice-primary { width: 100%; max-width: 400px; justify-content: space-between; }
 .practice-home .practice-primary span { font-size: 12px; font-weight: 400; }
-.practice-add-source { background: transparent; color: var(--color-text-sub); border: 1px solid var(--color-accent); min-height: 44px; border-radius: 999px; padding: 10px 18px; margin-top: 12px; font-size: 13px; }
+/* Today's review gauges: one row of three (오늘, 이번 주, 이번 달), as wide as the start
+   button. Each is a label and its percent on one line over a segmented bar; the
+   three columns share the row and shrink, never wrap. A segment fills by scaling
+   (no layout work), and a second lap past 100% sits over it in a deeper orange. */
+.practice-gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; max-width: 400px; margin: 0; }
+.practice-home .practice-primary + .practice-gauges { margin-top: 14px; }
+.practice-gauge { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 6px; min-width: 0; }
+.practice-gauge-label, .practice-gauge-value { font-size: 12px; line-height: 16px; white-space: nowrap; }
+.practice-gauge-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-sub); }
+.practice-gauge-value { color: var(--color-text); font-weight: 650; font-variant-numeric: tabular-nums; }
+.practice-gauge-value.is-over { color: var(--dust-ink); }
+.practice-gauge-track { grid-column: 1 / -1; display: flex; gap: 2px; height: 6px; }
+.practice-gauge-segment { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--color-text) 11%, transparent); }
+.practice-gauge-fill, .practice-gauge-lap { position: absolute; inset: 0; transform: scaleX(var(--fill, 0)); transform-origin: left center; background: var(--dust-orange); transition: transform 320ms var(--dust-ease); }
+.practice-gauge-lap { background: var(--dust-lap); }
 .practice-screen .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 @media (max-width: 480px) {
+  .practice-gauges { gap: 12px; }
   .practice-header { padding: 10px 12px; min-height: 64px; }
   .practice-main { padding: 20px 16px 28px; }
   .practice-card { min-height: 240px; padding: 24px 20px; }
@@ -155,6 +170,10 @@
   .practice-choices button { padding: 12px; gap: 8px; }
 }
 @media (max-width: 360px) {
+  .practice-gauges { gap: 10px; }
+  .practice-gauge { column-gap: 4px; }
+  .practice-gauge-label, .practice-gauge-value { font-size: 11px; }
+  .practice-gauge-track { gap: 1px; }
   .practice-feedback { padding-right: 10px; }
   .practice-feedback-buddy { width: 60px; height: 60px; }
   .practice-feedback-heading { gap: 4px; }

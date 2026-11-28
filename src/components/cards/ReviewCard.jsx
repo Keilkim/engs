@@ -5,6 +5,7 @@ import { createPracticeStorage, currentPracticeId, isReturning, practicePreferen
 import { getUserSetting, USER_SETTINGS_KEYS } from '../../services/settings';
 import { defaultReviewOptions, practiceResumeIds, prefetchTodayReview } from '../../services/review';
 import { hasSeenIntro } from '../../services/intro';
+import PracticeGauges from './PracticeGauges';
 
 // The account's remembered batch choices (mode, size, new cards): what the review screen will start with.
 const readPreferences = userId => practicePreferences(getUserSetting(userId, USER_SETTINGS_KEYS.REVIEW_PRACTICE));
@@ -33,26 +34,34 @@ export function warmReviewStart(userId) {
 // The card's final layout in neutral blocks: a title, a hint, the start button.
 // A batch left unfinished on this device is read synchronously, so the skeleton
 // already knows the card will be one line (how many are left) and a button.
-function ReviewCardSkeleton({ pending }) {
+function ReviewCardSkeleton({ pending, gauges }) {
   return (
     <section className="practice-home practice-home-skeleton" aria-label="오늘의 복습" aria-busy="true">
       <p className="practice-home-title"><SkeletonBlock text width={pending ? '58%' : '78%'} /></p>
       {!pending && <p className="practice-home-hint"><SkeletonBlock text width="92%" /></p>}
       <div className="practice-primary skeleton" aria-hidden="true" />
+      {gauges}
     </section>
   );
 }
 
-export default function ReviewCard({ count = 0, loading, overview = {} }) {
+// `progress` is reviewed cards per local date (null while unknown); the gauges'
+// targets come from the same remembered batch size the start button uses.
+export default function ReviewCard({ count = 0, loading, overview = {}, progress = null, progressLoading = false }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const saved = readSavedPractice(user?.id);
   const pending = saved && currentPracticeId(saved) ? saved.ids.filter(id => !saved.answers[id]).length : 0;
   const returning = isReturning(overview.lastReviewed);
   // The same size the review screen will pick (remembered choice, smaller after a long break).
-  const size = Math.min(count, defaultReviewOptions(overview.lastReviewed, readPreferences(user?.id)).size);
+  const preferences = readPreferences(user?.id);
+  const size = Math.min(count, defaultReviewOptions(overview.lastReviewed, preferences).size);
   const firstVisit = overview.total === 0;
-  if (loading) return <ReviewCardSkeleton pending={pending > 0} />;
+  // What today still offers: the due count (an unfinished batch's cards are still
+  // due), so a day with fewer due cards than the target can reach 100%.
+  const left = loading ? null : Math.max(count, pending);
+  const gauges = <PracticeGauges days={progress} size={preferences.size ?? 5} left={left} loading={progressLoading} />;
+  if (loading) return <ReviewCardSkeleton pending={pending > 0} gauges={gauges} />;
   // The sample is the first visit's introduction; once it (or the guide) is done, the card just waits for saved words.
   const sample = firstVisit && !pending && !hasSeenIntro(user);
   const waiting = firstVisit && !pending && !sample;
@@ -67,5 +76,6 @@ export default function ReviewCard({ count = 0, loading, overview = {} }) {
       onClick={() => navigate(sample ? '/review?sample=1' : '/review')}>
       {pending ? `${pending}개 이어하기` : firstVisit ? '샘플 복습 시작' : `${size}개 복습 시작`} <span>조용히 →</span>
     </button>}
+    {gauges}
   </section>;
 }

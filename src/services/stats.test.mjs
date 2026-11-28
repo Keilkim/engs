@@ -9,6 +9,7 @@ let row;
 let calls;
 let switchOnRead;
 let conflict;
+let dayRows = [];
 const mocks = {
   captureSessionScope: async () => scope,
   assertSessionScope: captured => { if (captured !== scope) throw new DOMException('Changed', 'AbortError'); },
@@ -20,9 +21,12 @@ const mocks = {
       select() { return query; }, abortSignal() { return query; }, maybeSingle() { return query; },
       in() { return query; }, order() { return query; }, not() { return query; },
       eq(key, value) { call.filters.push([key, value]); return query; },
+      gte(key, value) { call.filters.push([`${key}>=`, value]); call.days = true; return query; },
+      lte(key, value) { call.filters.push([`${key}<=`, value]); return query; },
       update(data) { call.mutation = 'update'; call.data = data; return query; },
       insert(data) { call.mutation = 'insert'; call.data = data; return query; },
       then(resolve) {
+        if (call.days) return Promise.resolve({ data: dayRows, error: null }).then(resolve);
         if (!call.mutation) {
           if (switchOnRead) scope = { userId: 'b' };
           return Promise.resolve({ data: row ? { ...row } : null, error: null }).then(resolve);
@@ -45,9 +49,9 @@ const bundle = await build({ entryPoints: [fileURLToPath(new URL('./stats.js', i
     builder.onResolve({ filter: /^(\.\/supabase|\.\/sessionScope\.js|\.\.\/utils\/dateUtils)$/ }, args => ({ path: args.path, namespace: 'mock' }));
     builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const { supabase, captureSessionScope, assertSessionScope, localDateString } = globalThis.__statsMocks;' }));
   } }] });
-const { recordReviewStats, getUserStats, getWeeklyStats } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { recordReviewStats, getUserStats, getWeeklyStats, getPracticeDays } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 delete globalThis.__statsMocks;
-function reset() { scope = owner; row = null; calls = []; switchOnRead = false; conflict = false; }
+function reset() { scope = owner; row = null; calls = []; switchOnRead = false; conflict = false; dayRows = []; }
 
 test('stats refuse a stale expected user before reading or writing', async () => {
   reset();
@@ -85,4 +89,15 @@ test('stats reads use the captured session account without an Auth server round 
   await getWeeklyStats();
   assert.ok(calls.length > 0);
   assert.ok(calls.every(call => call.filters.some(([key, value]) => key === 'user_id' && value === 'a')));
+});
+
+test('the gauges read two columns for one account and date range, as counts by date', async () => {
+  reset(); dayRows = [{ date: '2026-11-28', cards_reviewed: 4 }, { date: '2026-11-29', cards_reviewed: null }];
+  assert.deepEqual(await getPracticeDays('a', '2026-11-01', '2026-11-29'), { '2026-11-28': 4, '2026-11-29': 0 });
+  const [call] = calls;
+  assert.equal(call.table, 'user_stats');
+  assert.deepEqual(call.filters, [['user_id', 'a'], ['date>=', '2026-11-01'], ['date<=', '2026-11-29']]);
+  reset();
+  await assert.rejects(getPracticeDays('b', '2026-11-01', '2026-11-29'), { name: 'AbortError' });
+  assert.equal(calls.length, 0);
 });

@@ -8,6 +8,9 @@
   --dust-sage: #ECEFE4;
   --dust-stage: #EBEAE7;
   --dust-on-color: #302E2B;
+  /* A second lap past 100% on the review gauges: deeper than --dust-orange, and
+     still apart from the empty track on the light and the dark page. */
+  --dust-lap: #B6480A;
   --dust-ease: cubic-bezier(.2, .8, .2, 1);
 }
 
@@ -194,7 +197,7 @@ button:not(:disabled):active { transform: scale(.98); }
 @media (hover: hover) and (pointer: fine) {
   .home-hero:hover .buddy-animated, .auth-story:hover .buddy-animated { animation-name: buddy-hello; }
 }
-.learning-overview { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.learning-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .review-section, .continue-section { margin: 0; min-width: 0; }
 .review-card, .today-review-card { height: 100%; padding: 25px 28px; border-radius: 22px; background: var(--dust-peach); color: var(--color-text); cursor: default; box-shadow: none; }
 @media (hover: hover) and (pointer: fine) {
@@ -215,12 +218,16 @@ button:not(:disabled):active { transform: scale(.98); }
 }
 .review-start-button > span:last-child { font-size: 19px; }
 .continue-section { padding: 0 var(--home-inset); background: transparent; }
-/* Continue: the source's own picture and its title. The row's height is the
-   thumbnail's (16:10 of a fixed width): the text column is size-contained, so it
-   never adds height. The title sits at the top and the line under it at the
+/* Continue: the source's own picture and its title, on the gallery's own columns
+   (the shared .source-grid rule below): the picture is exactly the first gallery
+   column, a gallery card's 16:10 box, and the text starts at the second column's
+   edge. The row's height is the picture's: the text column is size-contained, so
+   it never adds height. The title sits at the top and the line under it at the
    bottom, so a one- or two-line title, the skeleton and the loaded card put both
    in the same place. */
-.continue-card { --continue-thumb: 132px; display: grid; grid-template-columns: var(--continue-thumb) minmax(0, 1fr); align-items: center; gap: 16px; width: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; text-align: left; transition: opacity 120ms var(--dust-ease), transform 120ms var(--dust-ease); }
+.continue-card { display: grid; align-items: center; row-gap: 0; width: 100%; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; text-align: left; transition: opacity 120ms var(--dust-ease), transform 120ms var(--dust-ease); }
+.continue-card > .continue-thumb { grid-column: 1; }
+.continue-card > .continue-text { grid-column: 2 / -1; }
 /* No box to light up: a press dims and settles the whole row (the shared button
    scale), a mouse warms the title. */
 .continue-card:not(:disabled):active { opacity: .72; }
@@ -229,15 +236,23 @@ button:not(:disabled):active { transform: scale(.98); }
   .continue-card:hover { background: transparent; box-shadow: none; transform: none; }
   .continue-card:hover .continue-title { color: var(--dust-ink); }
 }
-.continue-thumb { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; background: var(--dust-peach); }
+.continue-thumb { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 18px; background: var(--dust-peach); }
 .continue-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.continue-thumb .source-icon-placeholder { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-display); font-size: 30px; font-weight: 800; background: var(--dust-peach); color: var(--dust-ink); }
-.continue-thumb[data-type="pdf"] .source-icon-placeholder { background: var(--color-base-sub); color: var(--color-success); }
+.continue-thumb .source-icon-placeholder { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-display); font-size: 70px; font-weight: 800; background: var(--dust-peach); color: var(--dust-ink); }
+.continue-thumb[data-type="pdf"] .source-icon-placeholder { background: var(--dust-sage); color: var(--color-success); }
 .continue-thumb[data-type="url"] .source-icon-placeholder { background: var(--dust-stage); color: var(--color-text-sub); }
 .continue-card-skeleton .continue-thumb { background: var(--skeleton-base); }
-.continue-text { contain: size; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; overflow: hidden; }
+/* The text column is a size container (so it never adds height) and reads its own
+   height: when the picture is short (many columns on a mid-width screen) a two-line
+   title would not fit above the line under it, so the title takes one line, and
+   in a row too short even for that the line under it gives way. The thresholds are
+   the title's two lines (or one) plus the gap and that line, at each title size. */
+.continue-text { container: continue-text / size; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; overflow: hidden; }
 .continue-title { font-family: var(--font-display); color: var(--color-text); font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.02em; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; }
 .continue-cta { display: block; font-size: 12px; line-height: 1.6; color: var(--color-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* After the title's own rule, so the short-row clamp wins. */
+@container continue-text (max-height: 74px) { .continue-title { -webkit-line-clamp: 1; } }
+@container continue-text (max-height: 50px) { .continue-cta { display: none; } }
 .curiosity-card { padding: 0 var(--home-inset); display: flex; align-items: center; gap: 18px; }
 .curiosity-card .overview-symbol { color: var(--color-success); width: 44px; height: 44px; font-size: 25px; }
 .curiosity-card h2 { font-family: var(--font-display); font-size: 22px; font-weight: 600; letter-spacing: -.035em; margin-bottom: 9px; }
@@ -250,9 +265,11 @@ button:not(:disabled):active { transform: scale(.98); }
 .dust-text-button > span:last-child { font-size: 21px; color: var(--dust-ink); }
 .library-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 23px; }
 /* Favorites only: an icon toggle beside the search. Off is a muted outline star;
-   on fills it in the accent, so the state reads by shape as well as by color. */
-.favorites-toggle { flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--color-base-dark); color: var(--color-text-light); font-size: 20px; line-height: 1; transition: color .2s, background-color .2s; }
+   on fills it in orange, so the state reads by shape as well as by color. The
+   star is a drawn shape that fills most of the circle (28 of 44px). */
+.favorites-toggle { flex-shrink: 0; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--color-base-dark); color: var(--color-text-light); line-height: 1; transition: color .2s, background-color .2s; }
 .favorites-toggle.is-on { background: var(--dust-peach); color: var(--dust-ink); }
+.favorites-glyph { display: block; width: 28px; height: 28px; }
 .search-bar { flex: 1; min-width: 0; background: var(--color-base-dark); border: 0; border-radius: 100px; padding: 0 15px; gap: 6px; height: 44px; }
 .search-bar:focus-within { box-shadow: var(--focus-ring); }
 .search-glyph { font-size: 24px; line-height: 1; color: var(--color-text-sub); }
@@ -304,7 +321,10 @@ button:not(:disabled):active { transform: scale(.98); }
   .search-result-open:hover, .search-hint:hover, .search-more:hover { background: var(--color-bg-hover); }
   .source-title-revert:hover { color: var(--dust-ink); }
 }
-.source-grid { grid-template-columns: repeat(var(--grid-columns, 3), minmax(0, 1fr)); gap: 22px; }
+/* The gallery's columns, shared with Continue (.continue-card) so their left edges
+   and the first column's width match by construction. Home sets --grid-columns. */
+.source-grid, .continue-card { grid-template-columns: repeat(var(--grid-columns, 3), minmax(0, 1fr)); column-gap: 22px; }
+.source-grid { row-gap: 22px; }
 .source-card { position: relative; aspect-ratio: auto; background: transparent; border: 0; border-radius: 20px; overflow: visible; transition: transform .25s var(--dust-ease); min-width: 0; }
 .source-thumbnail { aspect-ratio: 16 / 10; height: auto; border-radius: 18px; background: var(--dust-peach); transition: transform 200ms var(--dust-ease); }
 /* The open button is a transparent overlay, so show its press on the artwork. */
@@ -320,7 +340,10 @@ button:not(:disabled):active { transform: scale(.98); }
 .source-card-bottom > span:last-child { font-size: 20px; color: var(--color-text); }
 .source-open-button { position: absolute; inset: 0; z-index: 2; border-radius: 20px; }
 .source-pin-btn, .source-delete-btn { z-index: 4; width: 34px; height: 34px; background: color-mix(in srgb, var(--color-base-sub) 90%, transparent); color: var(--color-text-sub); border: 0; box-shadow: none; backdrop-filter: blur(8px); opacity: 1; }
-.source-pin-btn { left: 10px; top: 10px; font-size: 20px; }
+.source-pin-btn { left: 10px; top: 10px; }
+/* The pin star is a drawn shape that fills most of its circle (22 of 34px, 20 of
+   30px on a phone): filled when pinned, an outline when not. */
+.source-pin-btn .pin-glyph { display: block; width: 22px; height: 22px; }
 .source-delete-btn { right: 10px; top: 10px; font-size: 21px; }
 .source-pin-btn.active { background: var(--dust-orange); color: #302E2B; }
 /* Touch browsers keep :hover after a tap, so a tapped pill or card would stay
@@ -476,8 +499,10 @@ button:not(:disabled):active { transform: scale(.98); }
   .hero-spark { font-size: 26px; top: 63px; right: 0; }
   .hero-sticker { right: 6px; bottom: 5px; font-size: var(--font-caption2); padding: 8px 10px; }
   .review-card { padding: 20px; border-radius: 19px; }
-  .continue-card { --continue-thumb: 112px; gap: 14px; }
   .continue-title { font-size: 16px; }
+  /* A 16px title: two lines and the line under them need about 68.4px. */
+  @container continue-text (max-height: 74px) { .continue-title { -webkit-line-clamp: 2; } }
+  @container continue-text (max-height: 68.5px) { .continue-title { -webkit-line-clamp: 1; } }
   .learning-overview { gap: 14px; }
   .review-card-header { gap: 8px; }
   .review-card-header h2 { font-size: 12px; }
@@ -489,14 +514,15 @@ button:not(:disabled):active { transform: scale(.98); }
   .curiosity-card p { font-size: 11px; }
   .library-heading h2 { font-size: 25px; }
   .column-control { display: none; }
-  .source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
+  .source-grid, .continue-card { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+  .source-grid { row-gap: 20px; }
   .source-card-title { font-size: 13px; }
   .shelf-card { flex-basis: 210px; }
 }
 @media (max-width: 520px) {
-  /* The hero holds the day's review and the add action, not decoration: it sizes to
-     its content (about 450px at 375px wide) so Continue and the library start on
-     the first screen. The buddy art stays for wider screens. */
+  /* The hero holds the day's review and its gauges, not decoration: it sizes to
+     its content so Continue and the library start on the first screen. Adding a
+     source is the floating button. The buddy art stays for wider screens. */
   .home-hero { grid-template-columns: 1fr; min-height: 0; }
   .hero-art { display: none; }
   .hero-copy h1 { font-size: 34px; margin: 10px 0; }
@@ -506,7 +532,6 @@ button:not(:disabled):active { transform: scale(.98); }
   .hero-copy .practice-home-title { font-size: 16px; line-height: 1.5; margin-bottom: 6px; }
   .hero-copy .practice-home-hint { font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
   .hero-copy .practice-home > p:last-of-type { margin-bottom: 14px; }
-  .hero-copy .practice-add-source { margin-top: 8px; }
   .learning-overview { grid-template-columns: 1fr; gap: 14px; }
   .review-card { padding: 22px 24px; }
   .curiosity-card .overview-symbol { display: grid; }
@@ -522,6 +547,7 @@ button:not(:disabled):active { transform: scale(.98); }
   .search-results { --result-thumb: 96px; }
   .search-result-open, .search-result-skeleton { gap: 12px; }
   .source-pin-btn { left: 9px; top: 9px; }
+  .source-pin-btn .pin-glyph { width: 20px; height: 20px; }
   .source-delete-btn { right: 9px; top: 9px; }
   .onboarding-header .brand-buddy { display: none; }
   .onboarding-header .brand-wordmark { width: 140px; height: 47px; }

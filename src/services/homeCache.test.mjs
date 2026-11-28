@@ -73,6 +73,17 @@ test('a graded card lowers the cached due count without going below zero', () =>
   assert.ok(peekHomeCache(A).review.lastReviewed);
 });
 
+test('a graded card also adds one to the cached gauges for its day, once they are cached', () => {
+  updateHomeCache(A, entry => ({ ...entry, progress: null }));
+  noteReviewRecorded(A, undefined, '2026-11-29');
+  assert.equal(peekHomeCache(A).progress, null);
+  updateHomeCache(A, entry => ({ ...entry, review: null, progress: { from: '2026-11-01', days: { '2026-11-29': 2 } } }));
+  noteReviewRecorded(A, undefined, '2026-11-29');
+  noteReviewRecorded(A, undefined, '2026-11-30');
+  assert.deepEqual(peekHomeCache(A).progress.days, { '2026-11-29': 3, '2026-11-30': 1 });
+  assert.equal(peekHomeCache(A).review, null);
+});
+
 test('every library write moves the mark a list read is checked against; a new preview does not', () => {
   updateHomeCache(A, entry => ({ ...entry, sources: [{ id: 1, title: 'a', pinned: false }] }));
   let mark = homeLibraryWriteMark();
