@@ -39,39 +39,38 @@ function findBestVoice(): SpeechSynthesisVoice | null {
          null;
 }
 
-// Browsers fill the voice list asynchronously; choose once it is known so every
-// utterance of a session uses the same voice instead of "default first, then another".
-let bestVoice: SpeechSynthesisVoice | null = null;
-let voicesWatched = false;
-function watchVoices(): void {
-  const engine = synth();
-  if (voicesWatched || !engine) return;
-  voicesWatched = true;
-  bestVoice = findBestVoice();
-  engine.addEventListener?.('voiceschanged', () => { bestVoice = findBestVoice(); });
-}
-watchVoices();
-
 // The engine only reports events for utterances that stay referenced; Chrome can
 // garbage-collect a local-only utterance and never fire its onend.
 let current: SpeechSynthesisUtterance | null = null;
 
 const busy = (engine: SpeechSynthesis) => engine.speaking || engine.pending;
 
+// How long an utterance may take to start before it is treated as dropped.
+const START_TIMEOUT_MS = 1500;
+
+// Ends the call that is speaking now (its onEnd runs once) when new speech or a stop
+// replaces it: the engine's own 'interrupted' event arrives after `current` moved on.
+let endPrevious: (() => void) | null = null;
+const interruptPrevious = () => {
+  const end = endPrevious;
+  endPrevious = null;
+  end?.();
+};
+
 /**
  * Speak text using Web Speech API with natural English pronunciation.
  * Returns false when nothing could be queued (no text or no engine).
+ *
+ * Engines drop utterances silently in a few ways (a stale or unavailable voice,
+ * a wedged queue after the page was away). So the queue is always cleared first,
+ * the voice is chosen at call time, and an utterance that has not started within
+ * START_TIMEOUT_MS is retried once with the engine's default voice for en-US.
+ * Each call reports onStart/onEnd/onError at most once.
  */
 export function speakText(text: string, options: SpeakOptions = {}): boolean {
   const engine = synth();
   if (!text || !engine) return false;
-  watchVoices();
-
-  // Cancel only real playback: a cancel() right before speak() on an idle engine
-  // is what some engines answer by dropping the new utterance.
-  if (busy(engine)) engine.cancel();
-  // A paused engine accepts speak() but stays silent until resumed.
-  if (engine.paused) engine.resume();
+  interruptPrevious();
 
   const {
     rate = 1.0,
@@ -82,24 +81,71 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
     onError,
   } = options;
 
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = 'en-US';
-  utterance.rate = rate;
-  utterance.pitch = pitch;
-  utterance.volume = volume;
+  let started = false;
+  let settled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const finish = (fn?: () => void) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    if (endPrevious === endThis) endPrevious = null;
+    fn?.();
+  };
+  const endThis = () => finish(onEnd);
+  endPrevious = endThis;
 
-  const voice = bestVoice || findBestVoice();
-  if (voice) {
-    utterance.voice = voice;
-  }
+  const attempt = (useVoice: boolean) => {
+    // Clear the queue every time (a wedged queue keeps new speech silent), and wake
+    // an engine that was paused (it accepts speak() but stays silent).
+    engine.cancel();
+    if (engine.paused) engine.resume();
 
-  const release = () => { if (current === utterance) current = null; };
-  utterance.onstart = () => onStart?.();
-  utterance.onend = () => { release(); onEnd?.(); };
-  utterance.onerror = event => { release(); onError?.(event); };
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = rate;
+    utterance.pitch = pitch;
+    utterance.volume = volume;
+    const voice = useVoice ? findBestVoice() : null;
+    if (voice) utterance.voice = voice;
 
-  current = utterance;
-  engine.speak(utterance);
+    const release = () => { if (current === utterance) current = null; };
+    utterance.onstart = () => {
+      if (current !== utterance || settled) return;
+      started = true;
+      clearTimeout(timer);
+      onStart?.();
+    };
+    utterance.onend = () => {
+      if (current !== utterance) return;
+      release();
+      finish(onEnd);
+    };
+    utterance.onerror = event => {
+      if (current !== utterance) return;
+      release();
+      // A chosen voice the engine cannot use: try once more with its default.
+      if (!started && useVoice && voice && event.error !== 'interrupted' && event.error !== 'canceled') {
+        attempt(false);
+        return;
+      }
+      finish(() => onError?.(event));
+    };
+
+    current = utterance;
+    engine.speak(utterance);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (settled || started || current !== utterance) return;
+      if (useVoice) attempt(false);
+      else {
+        release();
+        engine.cancel();
+        finish(() => onError?.({ error: 'synthesis-failed' } as SpeechSynthesisErrorEvent));
+      }
+    }, START_TIMEOUT_MS);
+  };
+
+  attempt(true);
   return true;
 }
 
@@ -108,8 +154,11 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
  */
 export function stopSpeaking(): void {
   const engine = synth();
-  if (engine && busy(engine)) engine.cancel();
+  // Clear the reference first, so the cancelled utterance's events are ignored,
+  // and end the call that was speaking.
   current = null;
+  if (engine) engine.cancel();
+  interruptPrevious();
 }
 
 /**
@@ -130,7 +179,6 @@ export function preloadVoices(): Promise<void> {
       resolve();
       return;
     }
-    watchVoices();
     const voices = engine.getVoices();
     if (voices && voices.length > 0) {
       resolve();

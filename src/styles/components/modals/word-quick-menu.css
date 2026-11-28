@@ -517,3 +517,63 @@
 .pattern-explanation::before {
   content: '→ ';
 }
+
+/* ---- Looking up / analyzing (LookupSkeleton.jsx) ----
+   The answer's shape in skeleton blocks, the status line centered over it. */
+.lookup-skeleton {
+  position: relative;
+  padding: 4px 0 2px;
+}
+
+.lookup-skeleton-shape {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lookup-skeleton-pattern {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-top: 6px;
+}
+
+.lookup-skeleton-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.lookup-skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lookup-skeleton-action {
+  align-self: flex-end;
+  width: 96px;
+  height: 44px;
+  margin-top: 6px;
+  border-radius: var(--radius-md);
+}
+
+.lookup-skeleton-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  pointer-events: none;
+}
+
+/* A soft pill keeps the words readable over the blocks in both themes. */
+.lookup-skeleton-label span {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-base) 90%, transparent);
+  color: var(--color-text-sub);
+  font-size: 14px;
+  font-weight: 600;
+}

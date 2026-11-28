@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { createSentencePattern } from '../../services/annotation';
 import { prepareSentence } from '../../utils/grammarRoles';
-import BuddyLoader from '../BuddyLoader';
+import LookupSkeleton from './LookupSkeleton';
 import PatternPieces from '../PatternPieces';
 import { useToast } from '../feedback';
 
@@ -103,7 +103,7 @@ export default function GrammarModeContent({
   }
 
   if (loading) {
-    return <BuddyLoader compact label={ko('wordMenu.analyzing')} />;
+    return <LookupSkeleton variant="grammar" label={ko('wordMenu.analyzing')} />;
   }
 
   if (grammarData) {

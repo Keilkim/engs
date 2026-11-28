@@ -1,6 +1,6 @@
 import { cleanDisplayText } from '../../utils/textUtils';
 import { wordForm } from '../../utils/wordForms';
-import BuddyLoader from '../BuddyLoader';
+import LookupSkeleton from './LookupSkeleton';
 
 // Map internal (lookup) error codes to a user-facing Korean message.
 function errorMessage(error, ko) {
@@ -81,7 +81,7 @@ export default function VocabModeContent({
         </button>
       </div>
       {loading ? (
-        <BuddyLoader compact label={ko('wordMenu.lookingUp')} />
+        <LookupSkeleton variant="word" label={ko('wordMenu.lookingUp')} />
       ) : (
         <>
           {error ? (
