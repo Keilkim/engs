@@ -1,7 +1,10 @@
 /**
  * Text-to-Speech utility for natural English pronunciation.
- * Uses Web Speech API with preferred high-quality voices.
+ * Uses Web Speech API with preferred high-quality voices. Inside the iOS app, when the
+ * installed app has its speech plugin, the same calls use iOS speech instead
+ * (src/native/speech.js, same callback contract); everywhere else nothing changes.
  */
+import { isNativeSpeaking, nativeSpeechAvailable, speakNative, stopNativeSpeech } from '../native/index.js';
 
 interface SpeakOptions {
   rate?: number;
@@ -68,6 +71,10 @@ const interruptPrevious = () => {
  * Each call reports onStart/onEnd/onError at most once.
  */
 export function speakText(text: string, options: SpeakOptions = {}): boolean {
+  if (nativeSpeechAvailable()) {
+    stopWebSpeech();
+    return speakNative(text, options);
+  }
   const engine = synth();
   if (!text || !engine) return false;
   interruptPrevious();
@@ -153,6 +160,11 @@ export function speakText(text: string, options: SpeakOptions = {}): boolean {
  * Stop any ongoing speech.
  */
 export function stopSpeaking(): void {
+  if (nativeSpeechAvailable()) stopNativeSpeech();
+  stopWebSpeech();
+}
+
+function stopWebSpeech(): void {
   const engine = synth();
   // Clear the reference first, so the cancelled utterance's events are ignored,
   // and end the call that was speaking.
@@ -165,8 +177,16 @@ export function stopSpeaking(): void {
  * Whether the engine is actually speaking or about to (queued).
  */
 export function isSpeaking(): boolean {
+  if (nativeSpeechAvailable()) return isNativeSpeaking();
   const engine = synth();
   return Boolean(engine && busy(engine));
+}
+
+/**
+ * Whether speech can be played here at all (the app's iOS speech or the Web Speech API).
+ */
+export function canSpeak(): boolean {
+  return nativeSpeechAvailable() || Boolean(synth());
 }
 
 /**

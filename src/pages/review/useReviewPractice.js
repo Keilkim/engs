@@ -8,6 +8,7 @@ import { getReviewSummary, getTodayReviewItems, getReviewItemsByIds, getReviewCh
 import { choiceOptions, createPractice, createPracticeStorage, currentPracticeId, gradePractice, missingBaseForm,
   practiceParts, practicePreferences, reconcilePractice, SAMPLE_CARDS } from '../../services/reviewPractice';
 import { getUserSetting, setUserSetting, USER_SETTINGS_KEYS } from '../../services/settings';
+import { syncReviewSurfaces } from '../../native/index.js';
 
 // How long '되돌리기' stays offered after a card is set aside.
 const UNDO_MS = 5000;
@@ -213,6 +214,12 @@ export default function useReviewPractice({ checkIds = null } = {}) {
   }, [checkpoint, flushSaves, readPreferences, storage, userId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // In the iOS app the icon badge, the reminder and the widget follow today's due list as it
+  // loads and as each answer is saved (no-op on the web). A failed load says nothing new.
+  useEffect(() => {
+    if (!loading && !error) syncReviewSurfaces(userId, { due: dueItems });
+  }, [userId, dueItems, loading, error]);
 
   useEffect(() => {
     if (!lastSuspended) return undefined;

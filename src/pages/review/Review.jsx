@@ -11,6 +11,7 @@ import useReviewPractice from './useReviewPractice';
 import ReviewFeedback from './ReviewFeedback';
 import TapToContinueHint from './TapToContinueHint';
 import { feedbackFor, practiceKeyAction, resultAnnouncement } from './practiceFeedback';
+import { answerFeedback } from '../../native/index.js';
 
 // The YouTube player only loads when a saved scene is opened.
 const ScenePlayer = lazy(() => import('../../containers/flashcard/ScenePlayer'));
@@ -157,6 +158,7 @@ export default function Review() {
     answeredCard.current = cardKey;
     stopAudio();
     setSceneOpen(false);
+    answerFeedback(); // a light tap in the iOS app; nothing on the web
     practice.reveal({ ...outcome, ...(choice ? { choices: choice } : {}) });
   }
   function forget() { if (settling()) return; respond({ correct: false, type: 'forgot' }); }

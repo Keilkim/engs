@@ -5,3 +5,4 @@ personas
 supabase
 **/*.test.mjs
 **/*.sql
+ios

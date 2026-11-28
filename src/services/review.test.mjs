@@ -71,6 +71,17 @@ test('review writes pin owner and compare previous state; repeated submission do
   assert.equal(calls.filter(call => call.updates).length, 1);
 });
 
+test('an earlier answer (the widget\'s) is not recorded over a review made after it', async () => {
+  // Due today, but reviewed at 11:00 elsewhere after a widget answer given at 10:00.
+  reset(); record.last_reviewed = '2026-10-30T02:00:00.000Z';
+  assert.equal((await updateReviewResult(1, true, { answeredAt: '2026-10-30T01:00:00.000Z' })).alreadyRecorded, true);
+  assert.equal((await updateReviewResult(1, true, { answeredAt: '2026-10-30T02:00:00.000Z' })).alreadyRecorded, true);
+  assert.equal(calls.some(call => call.updates), false);
+  // Answered after the last review: recorded as usual.
+  assert.equal((await updateReviewResult(1, true, { answeredAt: '2026-10-30T03:00:00.000Z' })).alreadyRecorded, false);
+  assert.equal(calls.filter(call => call.updates).length, 1);
+});
+
 test('account switch after read prevents a write to the next account', async () => {
   reset(); switchOnRead = true;
   await assert.rejects(updateReviewResult(1, true), { name: 'AbortError' });

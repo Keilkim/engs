@@ -251,6 +251,20 @@ export function compareSpokenAnswer(transcript, expected) {
   return said && [expected].flat().some(form => said === normalize(form)) ? 'match' : 'unconfirmed';
 }
 
+/**
+ * Whether grading this card now would be a second SM-2 step for the same review: its
+ * schedule has already moved past today (a retry, another tab, the same session), or
+ * the answer was given earlier (`answeredAt`, e.g. on the iOS widget and recorded when
+ * the app opened) and the card has been reviewed at or after that moment.
+ */
+export function reviewAlreadyRecorded(item, today, answeredAt = null) {
+  if (item.next_review_date > today) return true;
+  if (!answeredAt || !item.last_reviewed) return false;
+  const answered = new Date(answeredAt).getTime();
+  const reviewed = new Date(item.last_reviewed).getTime();
+  return Number.isFinite(answered) && Number.isFinite(reviewed) && reviewed >= answered;
+}
+
 export function nextReviewState(item, correct, now = new Date()) {
   const quality = correct ? 4 : 2;
   const ease = Math.max(1.3, (item.ease_factor || 2.5) + 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));

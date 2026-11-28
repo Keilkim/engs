@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import { localDateString } from '../utils/dateUtils';
 import { captureSessionScope, assertSessionScope } from './sessionScope.js';
-import { chooseBatch, currentPracticeId, isReturning, missingBaseForm, nextReviewState } from './reviewPractice.js';
+import { chooseBatch, currentPracticeId, isReturning, missingBaseForm, nextReviewState, reviewAlreadyRecorded } from './reviewPractice.js';
 import { noteReviewItemsChanged, noteReviewRecorded, reviewItemsWriteMark } from './homeCache.js';
 
 // What a card shows. selection_rect stays out: on PDF/image saves it holds every word's OCR box,
@@ -191,7 +191,11 @@ export async function setReviewStatus(id, status) {
   return data;
 }
 
-export async function updateReviewResult(id, isCorrect) {
+/**
+ * Grades a card once. `answeredAt` (ISO time) is for an answer given earlier than now,
+ * as on the iOS widget: it is not recorded when the card was reviewed since.
+ */
+export async function updateReviewResult(id, isCorrect, { answeredAt = null } = {}) {
   dropReviewPrefetch();
   const scope = await captureSessionScope();
   const read = () => scopedResult(supabase.from('review_items').select('*')
@@ -200,7 +204,7 @@ export async function updateReviewResult(id, isCorrect) {
   if (item.status !== 'active') throw new Error('이 항목은 복습에서 빠졌어요. 목록을 새로 불러와 주세요.');
   const today = localDateString();
   // Network retries / another tab / same-session practice must not advance SM-2 twice.
-  if (item.next_review_date > today) return { item, alreadyRecorded: true };
+  if (reviewAlreadyRecorded(item, today, answeredAt)) return { item, alreadyRecorded: true };
   const updates = nextReviewState(item, isCorrect);
   let query = supabase.from('review_items').update(updates).eq('id', id)
     .eq('user_id', scope.userId).eq('status', 'active').eq('next_review_date', item.next_review_date);
@@ -212,6 +216,6 @@ export async function updateReviewResult(id, isCorrect) {
     return { item: data, alreadyRecorded: false };
   }
   const { data: current } = await read();
-  if (current.status === 'active' && current.next_review_date > today) return { item: current, alreadyRecorded: true };
+  if (current.status === 'active' && reviewAlreadyRecorded(current, today, answeredAt)) return { item: current, alreadyRecorded: true };
   throw new Error('다른 화면에서 항목이 바뀌었어요. 다시 불러와 주세요.');
 }

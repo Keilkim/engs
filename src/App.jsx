@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { TranslationProvider } from './i18n';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
+import AppLinks from './components/AppLinks';
 import BuddyLoader from './components/BuddyLoader';
 import { ViewerRouteFallback } from './components/ViewerSkeleton';
 import { FeedbackProvider } from './components/feedback';
@@ -44,6 +45,7 @@ function App() {
       <FeedbackProvider>
         <AuthProvider>
           <BrowserRouter>
+          <AppLinks />
           <Suspense fallback={<BuddyLoader fullScreen />}>
           <Routes>
           {/* Public Routes */}

@@ -378,3 +378,22 @@
 .settings-sections .section-title {
   padding-inline: var(--spacing-lg);
 }
+
+/* 마이 > 알림's time (iOS app only): reads like the selects beside it. */
+.settings-sections .setting-row input[type="time"] {
+  min-width: 110px;
+  min-height: 44px;
+  padding: 8px 12px;
+  background-color: var(--color-base-sub-light);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  /* 16px: iOS zooms the page when a smaller control takes focus. */
+  font-size: var(--font-base);
+  font-family: inherit;
+}
+
+.settings-sections .setting-row input[type="time"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

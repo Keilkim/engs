@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useEffect, useState } from 'react'
 import { supabase } from '../services/supabase';
 import { sessionScopeReady } from '../services/sessionScope';
 import { retainHomeCache } from '../services/homeCache';
+import { startNativeApp } from '../native/index.js';
 import BuddyLoader from '../components/BuddyLoader';
 
 const AuthContext = createContext({});
@@ -52,6 +53,12 @@ export function AuthProvider({ children }) {
   const userId = user?.id ?? null;
   useEffect(() => {
     if (!loading) retainHomeCache(userId);
+  }, [loading, userId]);
+
+  // In the iOS app: widget answers are recorded and the badge, reminder and widget
+  // follow this account (cleared on sign-out). Nothing happens on the web.
+  useEffect(() => {
+    if (!loading) startNativeApp(userId);
   }, [loading, userId]);
 
   const value = {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isSpeaking, speakText, stopSpeaking } from '../utils/tts';
+import { canSpeak, isSpeaking, speakText, stopSpeaking } from '../utils/tts';
 
 // The first playback must come from a user action (iOS unlocks speech on a tap);
 // later cards in listen mode play automatically. Never grade silence/errors.
@@ -48,7 +48,7 @@ export default function usePracticeAudio(onTranscript) {
     if (byTap) noteAsked();
     stop();
     setError('');
-    if (!window.speechSynthesis) { setError('이 기기에서는 소리 재생이 어려워요. 글자로 계속할 수 있어요.'); return; }
+    if (!canSpeak()) { setError('이 기기에서는 소리 재생이 어려워요. 글자로 계속할 수 있어요.'); return; }
     const token = generation.current;
     const live = () => token === generation.current;
     const fail = () => { setSpeaking(false); setError(PLAY_ERROR); };

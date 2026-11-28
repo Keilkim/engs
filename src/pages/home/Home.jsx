@@ -23,6 +23,7 @@ import AppHeader from '../../components/AppHeader';
 import Buddy from '../../components/Buddy';
 import { useToast } from '../../components/feedback';
 import SparkleIcon from '../../components/SparkleIcon';
+import { syncReviewSurfaces } from '../../native/index.js';
 
 // Fetch the review screen's code ahead of the tap (the module cache shares it with the route's lazy()).
 const prefetchReview = () => { import('../review/Review').catch(() => {}); };
@@ -171,6 +172,10 @@ export default function Home() {
   const userId = user?.id;
   const hasDue = reviewCount > 0;
   useEffect(() => (userId && hasDue ? onIdle(() => warmReviewStart(userId)) : undefined), [userId, hasDue]);
+
+  // In the iOS app the icon badge, the reminder and the widget follow the count shown here (no-op on the web).
+  const dueShown = review ? reviewCount : null;
+  useEffect(() => { if (userId && dueShown !== null) syncReviewSurfaces(userId); }, [userId, dueShown]);
 
   // Once the list has been revalidated, move a few inline previews to Storage, off the paint path.
   const { listSettled } = library;

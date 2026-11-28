@@ -47,6 +47,11 @@ npm run build
 vercel
 ```
 
+### 5. 웹과 앱(iOS)
+
+코드는 하나이고, 앱은 같은 Vercel 배포본을 띄운다. 웹과 앱이 어디서 다른지는
+[docs/web-vs-app.md](docs/web-vs-app.md)에 적었다.
+
 ## 📁 프로젝트 구조
 
 ```

@@ -1,0 +1,126 @@
+// The only door from shared code (src/**) into the iOS app's native features.
+// Every function here:
+//   - does nothing on the web (or answers "not available"), so the web stays as it is;
+//   - loads plugins only when first used (src/native/platform.js);
+//   - checks that the installed app has the plugin and method it needs, so a newer
+//     web deploy inside an older installed app falls back to the web behaviour
+//     instead of throwing.
+// Shared code must not import '@capacitor/*' or '@capacitor-community/*' itself;
+// src/native/boundary.test.mjs fails the build's tests if it does. See docs/web-vs-app.md.
+import { callPlugin, isNative, isPluginAvailable, loadPlugin } from './platform.js';
+import { appPathFor } from './links.js';
+import { changeReminder, readReminder, remindersSupported } from './reminders.js';
+
+export { isNative as isNativeApp };
+
+// ---- speech (src/utils/tts.ts) ----
+export { isNativeSpeaking, nativeSpeechAvailable, speakNative, stopNativeSpeech } from './speech.js';
+
+// ---- badge, reminder and widget, kept in step with review ----
+// The review services they read are already in the page; this chunk loads only in the app.
+let syncModule = null;
+const loadSync = () => {
+  syncModule ??= import('./reviewSync.js').catch(error => { syncModule = null; throw error; });
+  return syncModule;
+};
+
+let currentUser = null;
+let listening = false;
+
+function refresh() {
+  const userId = currentUser;
+  loadSync().then(module => module.refreshReviewSurfaces(userId)).catch(() => {});
+}
+
+/**
+ * The signed-in account changed (or the app started): record answers given on the
+ * widget, then redraw the badge, reminder and widget for this account (cleared when
+ * signed out). The same happens each time the app comes back to the front.
+ */
+export function startNativeApp(userId) {
+  if (!isNative()) return;
+  currentUser = userId || null;
+  if (!listening && isPluginAvailable('App', 'addListener')) {
+    listening = true;
+    loadPlugin('App')
+      .then(({ plugin }) => plugin.addListener('resume', refresh))
+      .catch(() => { listening = false; });
+  }
+  refresh();
+}
+
+/**
+ * Today's due list changed (Home or the review screen loaded it, or a card was graded).
+ * `due`: the due rows when the caller already has them; otherwise they are read.
+ */
+export function syncReviewSurfaces(userId, { due } = {}) {
+  if (!isNative() || !userId) return;
+  loadSync().then(module => module.syncReviewSurfaces(userId, { due })).catch(() => {});
+}
+
+// ---- links that open the app: the widget's orangedust://review, a reminder's /review ----
+let openLink = null;
+let waitingPath = null;
+const linkSources = new Set();
+
+function showPath(path) {
+  if (!path) return;
+  if (!openLink) {
+    waitingPath = path;
+    return;
+  }
+  const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (path !== here) openLink(path);
+}
+
+// The installed app keeps an event that opened it until someone listens, so a link
+// that launched the app still arrives here.
+function listenForLinks(name, eventName, linkOf) {
+  if (linkSources.has(name) || !isPluginAvailable(name, 'addListener')) return;
+  linkSources.add(name);
+  loadPlugin(name)
+    .then(({ plugin }) => plugin.addListener(eventName, event => showPath(appPathFor(linkOf(event), window.location.origin))))
+    .catch(() => { linkSources.delete(name); });
+}
+
+/**
+ * `open(path)` shows a page of the site (the router's navigate). Called once from inside
+ * the router; a link that opened the app before then is shown as soon as it is called.
+ * Returns the cleanup for the effect. Nothing happens on the web.
+ */
+export function followAppLinks(open) {
+  if (!isNative()) return () => {};
+  openLink = open;
+  if (waitingPath) {
+    const path = waitingPath;
+    waitingPath = null;
+    showPath(path);
+  }
+  listenForLinks('App', 'appUrlOpen', event => event?.url);
+  listenForLinks('LocalNotifications', 'localNotificationActionPerformed', event => event?.notification?.extra?.route);
+  return () => { if (openLink === open) openLink = null; };
+}
+
+// ---- 마이 > 알림 ----
+/** Whether this installed app can remind (the 알림 section is drawn only then). */
+export const reminderSupported = () => remindersSupported();
+/** { enabled, time: 'HH:MM' } as chosen on this device. */
+export const readReminderSettings = () => readReminder();
+
+/**
+ * Saves the reminder choice and plans it. Turning it on asks for notification
+ * permission (only here); refused, it stays off. Resolves to { settings, denied }.
+ */
+export async function saveReminderSettings(userId, changes) {
+  if (!reminderSupported()) return { settings: readReminder(), denied: false };
+  const result = await changeReminder(changes, null);
+  // Planned again with today's real count.
+  syncReviewSurfaces(userId);
+  return result;
+}
+
+// ---- haptics ----
+/** A light tap under the finger when an answer is given (app only). */
+export function answerFeedback() {
+  if (isPluginAvailable('Haptics', 'impact')) callPlugin('Haptics', 'impact', { style: 'LIGHT' });
+}

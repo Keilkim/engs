@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import ChatLog from '../containers/chat-log/ChatLog';
 import WordQuickMenu from './modals/WordQuickMenu';
-import { speakText, stopSpeaking, preloadVoices } from '../utils/tts';
+import { isSpeaking, speakText, stopSpeaking, preloadVoices } from '../utils/tts';
 import { getSetting, SETTINGS_KEYS, LEVEL_OPTIONS } from '../services/settings';
 import { useVoiceInput } from '../hooks';
 import { useDismissable } from '../hooks/useDismissable';
@@ -207,7 +207,7 @@ export default function ChatPanel({ chat, sourceTitle }) {
         fallbackTimerRef.current = managedSetTimeout(() => {
           fallbackTimerRef.current = null;
           if (!ttsStarted && conversationModeRef.current && !conversationPausedRef.current
-              && !window.speechSynthesis?.speaking && !window.speechSynthesis?.pending) {
+              && !isSpeaking()) {
             resumeListeningAfterTts();
           }
         }, 2000);
@@ -237,7 +237,7 @@ export default function ChatPanel({ chat, sourceTitle }) {
         if (!spokeThisTurnRef.current
             && conversationModeRef.current && !conversationPausedRef.current
             && !speakingRef.current && !isListeningRef.current
-            && !window.speechSynthesis?.speaking && !window.speechSynthesis?.pending) {
+            && !isSpeaking()) {
           startListening();
         }
       }, 700);

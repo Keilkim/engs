@@ -7,7 +7,8 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 export default defineConfig([
   // youtube-audio-server is a standalone Node (CommonJS) service deployed to
   // Railway, not part of the Vite app — don't lint it with the browser/ESM config.
-  globalIgnores(['dist', '.vercel', 'youtube-audio-server']),
+  // ios/ is the native app; its public/ holds a copy of the built site (cap sync).
+  globalIgnores(['dist', '.vercel', 'youtube-audio-server', 'ios']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [
