@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import DOMPurify from 'dompurify';
 import { TranslatableText } from '../../../components/translatable';
 import { PenCanvas } from '../../../components/pen-mode';
@@ -5,6 +6,8 @@ import { GrammarPatternRenderer } from './index';
 import { GrammarSlotMarks } from './GrammarPatternRenderer';
 import { safeJsonParse } from '../../../utils/errors';
 import ReadingBookmark from './ReadingBookmark';
+import PressHighlight from './PressHighlight';
+import { lineRects } from './selectionLines';
 
 // Convert path points to SVG path string
 function pathToSvg(points) {
@@ -50,41 +53,16 @@ function renderSelectionHighlight(activeModal) {
   if (activeModal.type !== 'wordMenu') return null;
 
   if (activeModal.data.sentenceWords && activeModal.data.sentenceWords.length > 0) {
-    const words = activeModal.data.sentenceWords;
-    const lines = [];
-    let currentLine = [words[0]];
-
-    for (let i = 1; i < words.length; i++) {
-      const prev = currentLine[currentLine.length - 1];
-      const curr = words[i];
-      const avgHeight = (prev.bbox.height + curr.bbox.height) / 2;
-
-      if (Math.abs(curr.bbox.y - prev.bbox.y) > avgHeight * 0.5) {
-        lines.push(currentLine);
-        currentLine = [curr];
-      } else {
-        currentLine.push(curr);
-      }
-    }
-    lines.push(currentLine);
-
-    return lines.map((lineWords, i) => {
-      const minX = Math.min(...lineWords.map(w => w.bbox.x));
-      const maxX = Math.max(...lineWords.map(w => w.bbox.x + w.bbox.width));
-      const minY = Math.min(...lineWords.map(w => w.bbox.y));
-      const maxY = Math.max(...lineWords.map(w => w.bbox.y + w.bbox.height));
-
-      return (
-        <rect
-          key={`sel-line-${i}`}
-          x={`${minX}%`}
-          y={`${minY}%`}
-          width={`${maxX - minX}%`}
-          height={`${maxY - minY}%`}
-          className="selection-highlight"
-        />
-      );
-    });
+    return lineRects(activeModal.data.sentenceWords).map((line, i) => (
+      <rect
+        key={`sel-line-${i}`}
+        x={`${line.x}%`}
+        y={`${line.y}%`}
+        width={`${line.width}%`}
+        height={`${line.height}%`}
+        className="selection-highlight"
+      />
+    ));
   }
 
   if (activeModal.data.wordBbox) {
@@ -102,77 +80,13 @@ function renderSelectionHighlight(activeModal) {
   return null;
 }
 
-// Render grammar tooltip highlight (flashing blue background)
-function renderGrammarTooltipHighlight(activeModal) {
-  if (activeModal.type !== 'grammarTooltip' || !activeModal.data.annotation) return null;
-  try {
-    const selData = JSON.parse(activeModal.data.annotation.selection_rect);
-    const gLines = selData.lines;
-    const gBounds = selData.bounds || selData;
-
-    if (gLines && gLines.length > 0) {
-      return gLines.map((line, i) => (
-        <rect
-          key={`grammar-hl-${i}`}
-          x={`${line.x}%`}
-          y={`${line.y}%`}
-          width={`${line.width}%`}
-          height={`${line.height}%`}
-          className="selection-highlight"
-        />
-      ));
-    } else if (gBounds) {
-      return (
-        <rect
-          x={`${gBounds.x}%`}
-          y={`${gBounds.y}%`}
-          width={`${gBounds.width}%`}
-          height={`${gBounds.height}%`}
-          className="selection-highlight"
-        />
-      );
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-// Render regular annotations (non-vocabulary, non-grammar)
-function renderRegularAnnotations(annotations, isVocabularyAnnotation, isGrammarAnnotation, currentPage) {
-  return annotations
-    .filter(a => {
-      if (!a.selection_rect) return false;
-      const isVocab = isVocabularyAnnotation(a);
-      const isGrammar = isGrammarAnnotation(a);
-      if (isVocab || isGrammar) return false;
-      if (currentPage !== null) {
-        // Malformed/legacy selection_rect must skip only this item, not crash.
-        const data = safeJsonParse(a.selection_rect, null);
-        return data ? data.page === currentPage : false;
-      }
-      return true;
-    })
-    .map(annotation => {
-      const data = safeJsonParse(annotation.selection_rect, null);
-      if (!data) return null;
-      if (data.path) {
-        return (
-          <path
-            key={annotation.id}
-            d={pathToSvg(data.path)}
-            className="highlighter-stroke saved"
-          />
-        );
-      }
-      return (
-        <rect
-          key={annotation.id}
-          x={data.x} y={data.y} width={data.width} height={data.height}
-          className="highlighter-rect saved"
-        />
-      );
-    });
+// Render regular annotations (non-vocabulary, non-grammar) on the current page.
+// Entries arrive pre-parsed ({ id, rect }) from useAnnotationHelpers.
+function renderRegularAnnotations(entries) {
+  return entries.map(({ id, rect }) => (rect.path
+    ? <path key={id} d={pathToSvg(rect.path)} className="highlighter-stroke saved" />
+    : <rect key={id} x={rect.x} y={rect.y} width={rect.width} height={rect.height} className="highlighter-rect saved" />
+  ));
 }
 
 // Render grammar pattern arcs
@@ -182,21 +96,20 @@ function renderGrammarPatterns(grammarAnnotations, ocrWords) {
   ));
 }
 
-// Shared SVG overlay for all image variants
-function SvgOverlay({
-  annotations, currentPage, highlightedVocabId, activeModal, ocrWords,
-  isVocabularyAnnotation, isGrammarAnnotation, getVocabularyAnnotations, getGrammarAnnotations,
-}) {
+// Shared SVG overlay for all image variants. Memoized: its inputs are stable
+// across pinch/pan frames, so a gesture re-renders only the transform.
+const SvgOverlay = memo(function SvgOverlay({ pageAnnotations, highlightedVocabId, activeModal, ocrWords, pressHighlightRef }) {
   return (
     <svg className="highlighter-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-      {renderRegularAnnotations(annotations, isVocabularyAnnotation, isGrammarAnnotation, currentPage)}
-      {renderVocabMarkers(getVocabularyAnnotations(currentPage), highlightedVocabId)}
-      {renderGrammarPatterns(getGrammarAnnotations(currentPage), ocrWords)}
+      {renderRegularAnnotations(pageAnnotations.other)}
+      {renderVocabMarkers(pageAnnotations.vocab, highlightedVocabId)}
+      {renderGrammarPatterns(pageAnnotations.grammar, ocrWords)}
+      <PressHighlight handleRef={pressHighlightRef} />
       {renderSelectionHighlight(activeModal)}
-      {renderGrammarTooltipHighlight(activeModal)}
     </svg>
   );
-}
+});
+const PageSlotMarks = memo(GrammarSlotMarks);
 
 // Shared pen canvas props
 function PenCanvasSection({
@@ -225,12 +138,15 @@ function PenCanvasSection({
  * Handles 4 layout variants: article, multi-page, single image, URL screenshot
  */
 export default function ImageContentView({
-  source, annotations, currentPage, setCurrentPage,
+  source, currentPage, setCurrentPage,
   ocrWords, readingBookmark, onRemoveBookmark,
   // Refs
   setImageContainer, zoomWrapperRef, scrollContainerRef, contentRef, mobileNavRef,
-  // Zoom/Pan
-  zoomScale, zoomOrigin, panOffset, isShaking,
+  // Zoom/Pan. gestureTransform overrides what is shown while a pinch goes
+  // below the fitted size (state stays at 1 then).
+  zoomScale, zoomOrigin, panOffset, gestureTransform, isShaking,
+  // Press feedback handle (see PressHighlight)
+  pressHighlightRef,
   // Mouse handlers
   handleImagePointerDown, handleImagePointerMove, handleImagePointerUp,
   // Pen mode
@@ -238,8 +154,8 @@ export default function ImageContentView({
   onStrokeComplete, onStrokesDelete,
   // Modal
   activeModal, highlightedVocabId,
-  // Annotation helpers
-  isVocabularyAnnotation, isGrammarAnnotation, getVocabularyAnnotations, getGrammarAnnotations,
+  // Current page's annotations, pre-parsed by useAnnotationHelpers
+  pageAnnotations,
   highlightVocabularyWords,
   // Minimap
   minimapViewportRef, minimapRef,
@@ -250,10 +166,7 @@ export default function ImageContentView({
   // Sidebar toggle
   sidebarCollapsed, setSidebarCollapsed,
 }) {
-  const svgProps = {
-    annotations, currentPage, highlightedVocabId, activeModal, ocrWords,
-    isVocabularyAnnotation, isGrammarAnnotation, getVocabularyAnnotations, getGrammarAnnotations,
-  };
+  const svgProps = { pageAnnotations, highlightedVocabId, activeModal, ocrWords, pressHighlightRef };
 
   const penProps = {
     zoomWrapperRef, penModeActive, penColor, penStrokeWidth,
@@ -271,9 +184,14 @@ export default function ImageContentView({
     onAuxClick: (e) => e.preventDefault(),
   };
 
+  const shown = gestureTransform || { s: zoomScale, x: panOffset.x, y: panOffset.y };
   const zoomStyle = {
-    transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`,
+    transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.s})`,
     transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+    // The page tracks the fingers 1:1. Every frame of a pinch, pan, glide or
+    // settle is written here already, so an easing would only make the page
+    // trail the finger (this overrides the eased .zoom-wrapper rule in App.css).
+    transition: 'none',
   };
 
   // For URL type with content, show article view
@@ -298,14 +216,6 @@ export default function ImageContentView({
             }),
           }}
         />
-        <a
-          href={source.file_path}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="open-original-btn"
-        >
-          <TranslatableText textKey="viewer.openOriginal">Open Original</TranslatableText>
-        </a>
       </div>
     );
   }
@@ -317,13 +227,8 @@ export default function ImageContentView({
           <span className="placeholder-letter">{source.type.charAt(0).toUpperCase()}</span>
         </div>
         <p className="no-screenshot-text">
-          <TranslatableText textKey="viewer.noScreenshot">Screenshot not available</TranslatableText>
+          <TranslatableText textKey="viewer.noScreenshot">화면을 담아 오지 못했어요</TranslatableText>
         </p>
-        {source.file_path && (
-          <a href={source.file_path} target="_blank" rel="noopener noreferrer" className="open-original-btn">
-            <TranslatableText textKey="viewer.openOriginal">Open Original</TranslatableText>
-          </a>
-        )}
       </div>
     );
   }
@@ -333,7 +238,7 @@ export default function ImageContentView({
     <div ref={zoomWrapperRef} className="zoom-wrapper" style={zoomStyle}>
       <img src={displayImage} alt={source.title} className="screenshot-image" draggable={false} />
       <SvgOverlay {...svgProps} />
-      <GrammarSlotMarks annotations={getGrammarAnnotations(currentPage)} ocrWords={ocrWords} />
+      <PageSlotMarks annotations={pageAnnotations.grammar} ocrWords={ocrWords} />
       <ReadingBookmark bookmark={readingBookmark?.kind === 'document' && readingBookmark.page === currentPage ? readingBookmark : null}
         onRemove={onRemoveBookmark} />
       <PenCanvasSection {...penProps} />
@@ -356,7 +261,7 @@ export default function ImageContentView({
                 className={`page-thumbnail ${currentPage === index ? 'active' : ''}`}
                 onClick={() => setCurrentPage(index)}
               >
-                <img src={pageImg} alt={`Page ${index + 1}`} />
+                <img src={pageImg} alt={`${index + 1}페이지`} loading="lazy" decoding="async" />
                 <span className="page-number">{index + 1}</span>
               </div>
             ))}
@@ -381,7 +286,7 @@ export default function ImageContentView({
                   className={`page-nav-mobile-thumb ${currentPage === index ? 'active' : ''}`}
                   onClick={() => setCurrentPage(index)}
                 >
-                  <img src={pageImg} alt={`Page ${index + 1}`} />
+                  <img src={pageImg} alt={`${index + 1}페이지`} loading="lazy" decoding="async" />
                   <span className="page-nav-number">{index + 1}</span>
                 </div>
               ))}
@@ -426,7 +331,7 @@ export default function ImageContentView({
         >
           <div className="minimap-content">
             <div className="minimap-image-wrapper">
-              <img src={displayImage} alt="Minimap" className="minimap-image" draggable={false} />
+              <img src={displayImage} alt="" className="minimap-image" draggable={false} />
               {/* Position (top/height) is written imperatively via ref on scroll
                   so the box tracks scrolling in real time without re-rendering
                   this heavy tree. Do NOT bind top/height here (a re-render would

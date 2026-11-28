@@ -13,11 +13,11 @@ export const MODES = ['light', 'dark'];
 export const ACCENTS = ['orange', 'blue', 'indigo', 'royal', 'violet'];
 
 export const ACCENT_META = {
-  orange: { label: 'Orange Dust', swatch: '#F47716', ref: 'Signature' },
-  blue: { label: 'Blue', swatch: '#0A84FF', ref: 'iOS' },
-  indigo: { label: 'Indigo', swatch: '#5B63D3', ref: 'Linear / Stripe' },
-  royal: { label: 'Royal', swatch: '#2563EB', ref: 'Tailwind / Vercel' },
-  violet: { label: 'Violet', swatch: '#7C5CFF', ref: 'Modern' },
+  orange: { label: '오렌지 더스트', swatch: '#F47716' },
+  blue: { label: '파랑', swatch: '#0A84FF' },
+  indigo: { label: '인디고', swatch: '#5B63D3' },
+  royal: { label: '로열 블루', swatch: '#2563EB' },
+  violet: { label: '보라', swatch: '#7C5CFF' },
 };
 
 export const MODE_ENABLED = { dark: true, light: true };

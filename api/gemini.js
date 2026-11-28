@@ -2,7 +2,7 @@
 /* global process */
 
 import { handleCors, requireUser, consumeQuota, QUOTAS } from './_lib/security.js';
-import { buildGeminiRequest } from './_lib/gemini.js';
+import { buildGeminiRequest, upstreamSignal, UPSTREAM_ERROR_HEADER } from './_lib/gemini.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res, 'POST')) return;
@@ -21,11 +21,13 @@ export default async function handler(req, res) {
   if (!(await consumeQuota(res, user, 'gemini', 1, QUOTAS.gemini))) return;
 
   try {
-    const response = await fetch(request.url, request.init);
+    const response = await fetch(request.url, { ...request.init, signal: upstreamSignal(res) });
     const data = await response.json();
+    if (!response.ok) res.setHeader(UPSTREAM_ERROR_HEADER, '1');
     res.status(response.status).json(data);
   } catch (err) {
+    if (res.destroyed) return; // the browser left; nothing to report to
     console.error('[gemini]', err.message);
-    res.status(502).json({ error: 'Gemini request failed' });
+    res.status(err.name === 'TimeoutError' ? 504 : 502).json({ error: 'Gemini request failed' });
   }
 }

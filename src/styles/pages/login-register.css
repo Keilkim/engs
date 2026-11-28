@@ -119,9 +119,11 @@
   margin-top: var(--spacing-sm);
 }
 
-.login-button:hover,
-.register-button:hover {
-  background-color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .login-button:hover,
+  .register-button:hover {
+    background-color: var(--color-highlight-light);
+  }
 }
 
 .login-button:active,
@@ -166,8 +168,11 @@
   transition: all var(--transition-normal);
 }
 
-.google-button:hover {
-  background-color: var(--color-accent);
+/* Mouse/trackpad only: touch browsers keep :hover after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .google-button:hover {
+    background-color: var(--color-accent);
+  }
 }
 
 .kakao-button {
@@ -183,8 +188,11 @@
   transition: all var(--transition-normal);
 }
 
-.kakao-button:hover {
-  background-color: #E5CF00;
+/* Mouse/trackpad only: touch browsers keep :hover after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .kakao-button:hover {
+    background-color: #E5CF00;
+  }
 }
 
 .login-links {
@@ -200,6 +208,8 @@
   transition: color var(--transition-fast);
 }
 
-.login-links a:hover {
-  color: var(--color-highlight);
+@media (hover: hover) and (pointer: fine) {
+  .login-links a:hover {
+    color: var(--color-highlight);
+  }
 }

@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { signUp } from '../../services/auth';
+import { AUTH_MESSAGES, authErrorMessage } from '../../services/authMessages';
 import { TranslatableText } from '../../components/translatable';
 import AuthStory from '../../components/AuthStory';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 export default function Register() {
   const navigate = useNavigate();
@@ -16,6 +18,8 @@ export default function Register() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showVerificationModal, setShowVerificationModal] = useState(false);
+  // No Escape: the dialog has one required action (go to login).
+  const verificationRef = useDialogFocus(showVerificationModal);
 
   function handleChange(e) {
     const { name, value, type, checked } = e.target;
@@ -27,24 +31,24 @@ export default function Register() {
 
   function validateForm() {
     if (formData.password.length < 8) {
-      setError('Password must be at least 8 characters');
+      setError('비밀번호는 8자 이상이어야 해요.');
       return false;
     }
     // Match the stated policy ("8+ characters, letters & numbers").
     if (!/[a-zA-Z]/.test(formData.password) || !/[0-9]/.test(formData.password)) {
-      setError('Password must include both letters and numbers');
+      setError('비밀번호에 영문과 숫자를 함께 넣어 주세요.');
       return false;
     }
     if (formData.password !== formData.confirmPassword) {
-      setError("Passwords don't match");
+      setError('비밀번호가 서로 달라요.');
       return false;
     }
     if (formData.nickname.length < 2 || formData.nickname.length > 20) {
-      setError('Nickname must be 2-20 characters');
+      setError('닉네임은 2~20자로 정해 주세요.');
       return false;
     }
     if (!formData.agreeTerms) {
-      setError('Please agree to the Terms of Service');
+      setError('이용약관에 동의해 주세요.');
       return false;
     }
     return true;
@@ -64,19 +68,12 @@ export default function Register() {
       // already registered (email-enumeration protection). Treat that as "already
       // in use" instead of showing the false "verification email sent" modal.
       if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        setError('This email is already registered. Please sign in or reset your password.');
+        setError(AUTH_MESSAGES.exists);
         return;
       }
       setShowVerificationModal(true);
     } catch (err) {
-      const msg = (err?.message || '').toLowerCase();
-      if (msg.includes('already registered') || msg.includes('already in use') || msg.includes('user already')) {
-        setError('This email is already registered. Please sign in or reset your password.');
-      } else if (msg.includes('network') || msg.includes('fetch')) {
-        setError('Network error. Please check your connection and try again.');
-      } else {
-        setError(err?.message || 'Sign up failed. Please try again');
-      }
+      setError(authErrorMessage(err, { online: navigator.onLine !== false, fallback: '가입하지 못했어요. 잠시 후 다시 시도해 주세요.' }));
     } finally {
       setLoading(false);
     }
@@ -95,13 +92,13 @@ export default function Register() {
         </button>
 
         <div className="auth-heading">
-          <span className="eyebrow">A FRESH START</span>
+          <span className="eyebrow" lang="en">A FRESH START</span>
           <h1><TranslatableText textKey="register.welcome">Your world, wider.</TranslatableText></h1>
           <p><TranslatableText textKey="register.welcomeHint">Make a little room for something new.</TranslatableText></p>
         </div>
 
         <form onSubmit={handleSubmit} className="register-form">
-          {error && <div className="error-message">{error}</div>}
+          {error && <div className="error-message" role="alert">{error}</div>}
 
           <div className="input-group">
             <label htmlFor="email">
@@ -114,7 +111,7 @@ export default function Register() {
               autoComplete="email"
               value={formData.email}
               onChange={handleChange}
-              placeholder="Enter your email"
+              placeholder="이메일을 입력해 주세요"
               required
             />
           </div>
@@ -130,7 +127,7 @@ export default function Register() {
               type="password"
               value={formData.password}
               onChange={handleChange}
-              placeholder="8+ characters, letters & numbers"
+              placeholder="8자 이상, 영문과 숫자"
               required
             />
           </div>
@@ -146,7 +143,7 @@ export default function Register() {
               type="password"
               value={formData.confirmPassword}
               onChange={handleChange}
-              placeholder="Re-enter your password"
+              placeholder="비밀번호를 한 번 더 입력해 주세요"
               required
             />
           </div>
@@ -162,7 +159,7 @@ export default function Register() {
               type="text"
               value={formData.nickname}
               onChange={handleChange}
-              placeholder="2-20 characters"
+              placeholder="2~20자"
               required
             />
           </div>
@@ -175,47 +172,51 @@ export default function Register() {
               checked={formData.agreeTerms}
               onChange={handleChange}
             />
-            <label htmlFor="agreeTerms">
-              <TranslatableText textKey="register.iAgreeTo">I agree to the</TranslatableText>{' '}
-              <Link to="/terms" target="_blank">
-                <TranslatableText textKey="register.termsOfService">Terms of Service</TranslatableText>
-              </Link>{' & '}
-              <Link to="/privacy" target="_blank">
-                <TranslatableText textKey="register.privacyPolicy">Privacy Policy</TranslatableText>
-              </Link>
-            </label>
+            <label htmlFor="agreeTerms">이용약관과 개인정보 처리방침에 동의해요</label>
           </div>
+          <p className="checkbox-links">
+            <Link to="/terms" target="_blank">약관 보기</Link>
+            <span aria-hidden="true">·</span>
+            <Link to="/privacy" target="_blank">개인정보 처리방침</Link>
+          </p>
 
           <button
             type="submit"
             className="register-button"
             disabled={loading}
           >
-            {loading ? 'Creating account...' : <TranslatableText textKey="register.signUp">Sign Up</TranslatableText>}
+            {loading ? <TranslatableText textKey="register.creatingAccount" /> : <TranslatableText textKey="register.signUp">Sign Up</TranslatableText>}
           </button>
         </form>
       </div>
 
       {showVerificationModal && (
         <div className="modal-overlay">
-          <div className="modal-content verification-modal">
-            <div className="verification-icon">✉️</div>
-            <h2>Email Verification Required</h2>
+          <div
+            ref={verificationRef}
+            className="modal-content verification-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="verification-title"
+            tabIndex={-1}
+          >
+            <div className="verification-icon" aria-hidden="true">✉️</div>
+            <h2 id="verification-title">메일함을 확인해 주세요</h2>
             <p>
-              We've sent a verification email to <strong>{formData.email}</strong>.
+              <strong>{formData.email}</strong>(으)로 인증 메일을 보냈어요.
             </p>
             <p>
-              Click the link in the email to complete your registration.
+              메일의 링크를 누르면 가입이 끝나요.
             </p>
             <p className="verification-note">
-              If you don't see the email, please check your spam folder.
+              메일이 보이지 않으면 스팸함도 확인해 주세요.
             </p>
             <button
               type="button"
               className="register-button"
               onClick={() => navigate('/login')}
             >
-              Go to Login
+              로그인하러 가기
             </button>
           </div>
         </div>

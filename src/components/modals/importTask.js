@@ -8,6 +8,8 @@ export function createImportTask({ removeSource, removeUpload }) {
     signal: controller.signal,
     cancel: () => controller.abort(),
     trackUpload: path => { uploadedPath = path; },
+    // The committed row (only its id is guaranteed), e.g. to open it after import.
+    get saved() { return savedSource; },
     async save(persist) {
       controller.signal.throwIfAborted();
       savedSource = await persist();

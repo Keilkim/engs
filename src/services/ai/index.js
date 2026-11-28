@@ -16,7 +16,8 @@ export {
 export { detectMainContent, cropImage, cropImageRegion } from './image';
 
 // Chat
-export { analyzeText, chat, chatStream, extractOcrText } from './chat';
+export { analyzeText, chat, chatStream } from './chat';
+export { buildPageContext, buildCaptionContext } from './sourceContext';
 
 // Constants (for components that need them directly)
 export { GRAMMAR_COLORS, LANGUAGE_NAMES, LANG_CODES } from './config';

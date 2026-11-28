@@ -14,24 +14,24 @@ export default function WhisperUpgradeBanner({ upgrade, durationSec = 0, onDismi
 
   if (isRunning) {
     return (
-      <div className="whisper-upgrade-banner running">
+      <div className="whisper-upgrade-banner running" role="status">
         <span className="wub-spinner" aria-hidden="true" />
-        <span className="wub-text">{progressMsg || '음성 인식 중...'}</span>
+        <span className="wub-text">{progressMsg || '음성 인식 중…'}</span>
       </div>
     );
   }
 
   return (
     <div className={`whisper-upgrade-banner ${error ? 'has-error' : ''}`}>
-      <span className="wub-text">
+      <span className="wub-text" role={error ? 'alert' : undefined}>
         {error || '‘또박또박 느리게’는 정밀한 단어 타이밍이 필요해요.'}
       </span>
       <div className="wub-actions">
-        <button className="wub-primary" onClick={startUpgrade}>
+        <button type="button" className="wub-primary" onClick={startUpgrade}>
           정밀 타이밍 업그레이드 · {costLabel}
         </button>
         {onDismiss && (
-          <button className="wub-dismiss" onClick={onDismiss}>이번엔 그냥 듣기</button>
+          <button type="button" className="wub-dismiss" onClick={onDismiss}>이번엔 그냥 듣기</button>
         )}
       </div>
     </div>

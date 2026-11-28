@@ -1,5 +1,6 @@
 import { useTapToClose } from '../hooks/useTapToClose';
 import { calculateModalPosition, getArrowClass } from '../utils/positioning';
+import { speakText } from '../utils/tts';
 
 export default function VocabTooltip({
   word,
@@ -39,13 +40,8 @@ export default function VocabTooltip({
     '--arrow-left': `${arrowLeft}%`,
   };
 
-  const handleListen = () => {
-    const utterance = new SpeechSynthesisUtterance(word);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.9;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-  };
+  // One speech path for the whole app (voice choice, cancel/resume handling).
+  const handleListen = () => { speakText(word, { rate: 0.9 }); };
 
   return (
     <>
@@ -63,7 +59,7 @@ export default function VocabTooltip({
         <div className="vocab-tooltip-header">
           <span className="vocab-tooltip-word">{word}</span>
           <button
-            className="listen-btn"
+            className="listen-btn hit-44"
             onClick={handleListen}
             title="듣기"
           >

@@ -4,8 +4,11 @@
 // the past week for freshness) — no key, no quota, best-effort. If GOOGLE_CSE_KEY +
 // GOOGLE_CSE_CX are set it uses the Google Programmable Search JSON API instead (richer:
 // thumbnails + publish dates; free 100/day). Returns normalized-but-idless candidates.
+// Video-host pages never enter this 'web' pool: the client would otherwise label a
+// video as a page to screenshot (videos come from the YouTube shelf instead).
 
 import { handleCors, requireUser } from './_lib/security.js';
+import { isVideoHostUrl } from '../src/lib/mediaUrl.js';
 
 const CSE_URL = 'https://www.googleapis.com/customsearch/v1';
 const MAX_QUERY_LEN = 200;
@@ -55,7 +58,7 @@ export async function ddgSearch(q, { df, num = 10, kind = 'web' } = {}) {
   let m;
   while ((m = re.exec(html)) && items.length < num) {
     const url = decodeDdgHref(m[1]);
-    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (!url || !/^https?:\/\//i.test(url) || isVideoHostUrl(url)) continue;
     const id = url.replace(/[#?].*$/, '');
     if (seen.has(id)) continue;
     seen.add(id);
@@ -116,5 +119,5 @@ async function cseSearch(key, cx, q, { dateRestrict, num = 10 } = {}) {
       published: meta['article:published_time'] || meta['og:updated_time'] || null,
       extra: {},
     };
-  }).filter((it) => it.url && it.title);
+  }).filter((it) => it.url && it.title && !isVideoHostUrl(it.url));
 }

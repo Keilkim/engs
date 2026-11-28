@@ -192,9 +192,17 @@ CREATE INDEX IF NOT EXISTS idx_annotations_source_id ON annotations(source_id);
 
 CREATE INDEX IF NOT EXISTS idx_review_items_user_id ON review_items(user_id);
 CREATE INDEX IF NOT EXISTS idx_review_items_next_review ON review_items(next_review_date);
+-- supabase/migrations/20261128_review_and_fk_indexes.sql
+-- FK cascade target, due-card reads, latest review time.
+CREATE INDEX IF NOT EXISTS idx_review_items_annotation_id ON review_items(annotation_id);
+CREATE INDEX IF NOT EXISTS idx_review_items_user_status_due ON review_items(user_id, status, next_review_date);
+CREATE INDEX IF NOT EXISTS idx_review_items_user_last_reviewed ON review_items(user_id, last_reviewed DESC);
 
 CREATE INDEX IF NOT EXISTS idx_chat_logs_user_id ON chat_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_logs_created_at ON chat_logs(created_at DESC);
+-- FK ON DELETE SET NULL target, per-source chat history.
+CREATE INDEX IF NOT EXISTS idx_chat_logs_source_id ON chat_logs(source_id);
+CREATE INDEX IF NOT EXISTS idx_chat_logs_user_source_created ON chat_logs(user_id, source_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_user_stats_user_date ON user_stats(user_id, date);
 

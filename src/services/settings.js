@@ -2,7 +2,9 @@ import { supabase } from './supabase';
 import { safeJsonParse } from '../utils/errors';
 import { storagePathFromPublicUrl, clearSourceCaptionsCache } from './source';
 import { captureSessionScope, assertSessionScope } from './sessionScope';
+import { createUserCache } from '../utils/userCache.js';
 import { removeUserStorageFiles } from '../lib/storageCleanup';
+import { noteLibraryCleared, noteReviewItemsChanged } from './homeCache.js';
 
 // Max ids per PostgREST .in() filter to avoid URL length limits on large deletes
 const DELETE_CHUNK_SIZE = 200;
@@ -23,6 +25,8 @@ export const SETTINGS_KEYS = {
   // Sub-setting (only meaningful when VIRTUAL_SLOW_MODE is on): caption rows as
   // pause-based chunks vs the original source cues.
   CAPTION_ROW_MODE: 'caption_row_mode', // 'chunks' | 'cues'
+  // 'true' once the learner has seen the one-time slow-mode intro on a video.
+  VIRTUAL_SLOW_INTRO_SEEN: 'virtual_slow_intro_seen',
 };
 
 // Default values
@@ -35,6 +39,7 @@ export const DEFAULTS = {
   [SETTINGS_KEYS.CAPTION_SHOW_TRANSLATION]: 'false',
   [SETTINGS_KEYS.VIRTUAL_SLOW_MODE]: 'false',
   [SETTINGS_KEYS.CAPTION_ROW_MODE]: 'chunks',
+  [SETTINGS_KEYS.VIRTUAL_SLOW_INTRO_SEEN]: 'false',
 };
 
 // Language options
@@ -54,9 +59,9 @@ export const LANGUAGE_OPTIONS = {
 
 // English level options
 export const LEVEL_OPTIONS = [
-  { value: 'beginner', label: 'Beginner (초급)' },
-  { value: 'intermediate', label: 'Intermediate (중급)' },
-  { value: 'advanced', label: 'Advanced (고급)' },
+  { value: 'beginner', label: '초급' },
+  { value: 'intermediate', label: '중급' },
+  { value: 'advanced', label: '고급' },
 ];
 
 // Get setting from localStorage
@@ -71,6 +76,23 @@ export function getSetting(key, defaultValue = null) {
 // Set setting to localStorage
 export function setSetting(key, value) {
   localStorage.setItem(key, value);
+}
+
+// Per-account settings: kept under the account's own cache key (utils/userCache), so a shared
+// browser never carries one learner's choices into another account, and sign-out drops them.
+// Same storage rule as the session's other caches: without auto-login they end with the browser.
+const accountSettings = createUserCache(() => (localStorage.getItem('autoLogin') === 'false' ? sessionStorage : localStorage));
+export const USER_SETTINGS_KEYS = {
+  REVIEW_PRACTICE: 'review_practice', // { mode, size, newLimit } — see practicePreferences
+  SEEN_HINTS: 'seen_hints', // first-time gesture hints already shown — see services/firstHints
+};
+
+export function getUserSetting(userId, key, fallback = null) {
+  return accountSettings.read(userId, key, fallback);
+}
+
+export function setUserSetting(userId, key, value) {
+  accountSettings.write(userId, key, value);
 }
 
 // Get all settings
@@ -128,100 +150,68 @@ export async function resetAllSources() {
     if (error) throw error;
   }
   clearSourceCaptionsCache();
+  // Home's device copy (cards, previews whose files are gone, review counts) goes too.
+  noteLibraryCleared(scope.userId);
   return true;
+}
+
+// Deletes every highlight whose analysis passes `matches`, walking the
+// user's highlights by id so PostgREST's row cap can never hide some of them.
+// The server filter only narrows the read; `matches` decides what is deleted.
+// Review items cascade through the annotation FK. Returns the deleted count.
+async function deleteHighlights(serverPattern, matches) {
+  const scope = await captureSessionScope();
+  try {
+    return await deleteHighlightPages(scope, serverPattern, matches);
+  } finally {
+    // Some or all of the cards are gone: a prefetched practice and Home's counts are stale.
+    noteReviewItemsChanged(scope.userId);
+  }
+}
+
+async function deleteHighlightPages(scope, serverPattern, matches) {
+  let cursor = 0;
+  let deleted = 0;
+  while (true) {
+    const { data: rows, error } = await supabase.from('annotations')
+      .select('id, ai_analysis_json').eq('user_id', scope.userId).eq('type', 'highlight')
+      .ilike('ai_analysis_json', serverPattern).gt('id', cursor)
+      .order('id', { ascending: true }).limit(DELETE_CHUNK_SIZE);
+    assertSessionScope(scope);
+    if (error) throw error;
+    if (!rows?.length) return deleted;
+    cursor = rows[rows.length - 1].id;
+    const ids = rows.filter(row => matches(safeJsonParse(row.ai_analysis_json, {}) || {})).map(row => row.id);
+    if (!ids.length) continue;
+    const { data: removed, error: deleteError } = await supabase.from('annotations').delete()
+      .eq('user_id', scope.userId).in('id', ids).select('id');
+    assertSessionScope(scope);
+    if (deleteError) throw deleteError;
+    deleted += removed?.length || 0;
+    if ((removed?.length || 0) === ids.length) continue;
+    // A delete that silently skips rows (e.g. a policy) must not read as success, but a row
+    // that vanished between the read and the delete (another tab, a source delete's
+    // cascade) is gone either way: only rows that still exist count as not deleted.
+    const gone = new Set((removed || []).map(row => String(row.id)));
+    const missing = ids.filter(id => !gone.has(String(id)));
+    const { data: still, error: checkError } = await supabase.from('annotations')
+      .select('id').eq('user_id', scope.userId).in('id', missing);
+    assertSessionScope(scope);
+    if (checkError) throw checkError;
+    if (still?.length) {
+      throw new Error(`${deleted}개를 지웠지만 일부는 지우지 못했어요. 다시 시도해 주세요.`);
+    }
+  }
 }
 
 // Reset vocabulary only (highlight type with isVocabulary marker)
-export async function resetVocabulary() {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('User not authenticated');
-
-  // Get all highlight annotations first
-  const { data: allHighlights, error: fetchError } = await supabase
-    .from('annotations')
-    .select('id, ai_analysis_json')
-    .eq('user_id', user.id)
-    .eq('type', 'highlight');
-
-  if (fetchError) throw fetchError;
-
-  // Filter vocabulary items by ai_analysis_json.isVocabulary
-  const vocabIds = (allHighlights || [])
-    .filter(item => {
-      const json = safeJsonParse(item.ai_analysis_json, {});
-      return json.isVocabulary === true;
-    })
-    .map(item => item.id);
-
-  // Delete in chunks so the PostgREST query string stays within URL length limits
-  // even when the user has thousands of vocabulary items.
-  for (let i = 0; i < vocabIds.length; i += DELETE_CHUNK_SIZE) {
-    const chunk = vocabIds.slice(i, i + DELETE_CHUNK_SIZE);
-
-    // Delete related review items first
-    const { error: reviewError } = await supabase
-      .from('review_items')
-      .delete()
-      .in('annotation_id', chunk);
-
-    if (reviewError) throw reviewError;
-
-    // Delete vocabulary annotations
-    const { error: vocabError } = await supabase
-      .from('annotations')
-      .delete()
-      .in('id', chunk);
-
-    if (vocabError) throw vocabError;
-  }
-
-  return true;
+export function resetVocabulary() {
+  return deleteHighlights('%"isVocabulary":true%', json => json.isVocabulary === true);
 }
 
 // Reset grammar cards only (highlight type with ai_analysis_json.type === 'grammar')
-export async function resetGrammar() {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('User not authenticated');
-
-  // Get all highlight annotations first
-  const { data: allHighlights, error: fetchError } = await supabase
-    .from('annotations')
-    .select('id, ai_analysis_json')
-    .eq('user_id', user.id)
-    .eq('type', 'highlight');
-
-  if (fetchError) throw fetchError;
-
-  // Filter grammar items by ai_analysis_json.type
-  const grammarIds = (allHighlights || [])
-    .filter(item => {
-      const json = safeJsonParse(item.ai_analysis_json, {});
-      return json.type === 'grammar';
-    })
-    .map(item => item.id);
-
-  // Delete in chunks so the PostgREST query string stays within URL length limits.
-  for (let i = 0; i < grammarIds.length; i += DELETE_CHUNK_SIZE) {
-    const chunk = grammarIds.slice(i, i + DELETE_CHUNK_SIZE);
-
-    // Delete related review items first
-    const { error: reviewError } = await supabase
-      .from('review_items')
-      .delete()
-      .in('annotation_id', chunk);
-
-    if (reviewError) throw reviewError;
-
-    // Delete grammar annotations
-    const { error: grammarError } = await supabase
-      .from('annotations')
-      .delete()
-      .in('id', chunk);
-
-    if (grammarError) throw grammarError;
-  }
-
-  return true;
+export function resetGrammar() {
+  return deleteHighlights('%"type":"grammar"%', json => json.type === 'grammar');
 }
 
 // Clear all local settings

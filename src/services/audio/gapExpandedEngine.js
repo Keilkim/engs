@@ -97,6 +97,8 @@ export class GapExpandedEngine {
   async enable(rate, contentTime) {
     this.rate = rate;
     this.gen += 1;
+    // Entering slow mode again is a fresh start for windows given up on transient errors.
+    this.cache.resetTransientFailures?.();
     const gen = this.gen;
     this._setState('loading');
     try {
@@ -113,7 +115,7 @@ export class GapExpandedEngine {
       this._loop();
       this._tick();
     } catch (err) {
-      this._fail(err);
+      if (gen === this.gen) this._fail(err); // a pause/seek already moved on
     }
   }
 
@@ -160,9 +162,15 @@ export class GapExpandedEngine {
     // !wasActive branch below returns without restarting playback).
     const wasActive = this.isActive() || this.state === 'loading';
     this._clearLoop();
-    this.cache.bumpGeneration?.();
     const snapped = this._reset(contentTime);
     this.pausedContent = snapped;
+    // Keep a fetch already loading the target window (or the next) instead of
+    // aborting it and asking the server for the same audio again.
+    const target = this.cache.windowIndexFor(snapped);
+    this.cache.cancelExcept?.([target, target + 1]);
+    // The clock follows a seek at once, paused or not (the scrubber, caption highlight and
+    // a bookmark read it); playing it would otherwise wait for the reload's first tick.
+    this._emit('timeupdate', snapped);
     if (!wasActive) {
       try { this.video.seekTo?.(snapped); } catch { /* ignore */ }
       return;
@@ -170,7 +178,7 @@ export class GapExpandedEngine {
     // Re-fetch the target window then resume from there.
     this._setState('loading');
     const gen = this.gen;
-    this.cache.getDecoded(this.cache.windowIndexFor(snapped)).then(() => {
+    this.cache.getDecoded(target).then(() => {
       if (gen !== this.gen) return;
       const wall0 = wallAtContent(this.plan, snapped);
       this.anchorWall = this.ctx.currentTime - wall0;
@@ -178,7 +186,10 @@ export class GapExpandedEngine {
       this._setState('playing');
       this._loop();
       this._tick();
-    }).catch((err) => this._fail(err));
+    }).catch((err) => {
+      // A pause or another seek already moved on; this stale load owns nothing now.
+      if (gen === this.gen) this._fail(err);
+    });
   }
 
   async setRate(rate) {
@@ -207,7 +218,7 @@ export class GapExpandedEngine {
     this._clearLoop();
     this._stopNodes(true);
     this.scheduled.clear();
-    this.cache.bumpGeneration?.();
+    this.cache.cancelExcept?.([]);
     this._restoreVideo();
     this._setState('idle');
   }
@@ -294,6 +305,12 @@ export class GapExpandedEngine {
           try { this.video.pauseVideo?.(); } catch { /* ignore */ }
         }
         this._setBuffering(true);
+        // A window the server keeps refusing will never arrive; fall back now
+        // instead of holding a frozen video for the whole buffer timeout.
+        if (this.cache.isPermanentFailure?.(win)) {
+          this._fail(new Error('audio window unavailable'));
+          return;
+        }
         this.cache.prefetch(win);
         break; // schedule in order; wait for this window
       }

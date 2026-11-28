@@ -23,8 +23,10 @@
   color: var(--color-text-light);
 }
 
-.input:hover {
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .input:hover {
+    border-color: var(--color-accent-light);
+  }
 }
 
 .input:focus {

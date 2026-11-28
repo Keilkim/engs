@@ -40,39 +40,43 @@ export default function StatsDashboard() {
 
   return (
     <div className="stats-dashboard">
-      <div className="stats-grid" role="group" aria-label="Learning statistics">
+      <div className="stats-grid" role="group" aria-label="학습 기록">
         <div className="stat-card">
           <div className="stat-info">
             <span className="stat-value">{stats?.sourceCount || 0}</span>
-            <span className="stat-label">Sources</span>
+            <span className="stat-label">자료</span>
           </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-info">
             <span className="stat-value">{stats?.cardCount || 0}</span>
-            <span className="stat-label">Cards</span>
+            <span className="stat-label">복습 카드</span>
           </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-info">
             <span className="stat-value">{stats?.reviewedCount || 0}</span>
-            <span className="stat-label">Reviewed</span>
+            <span className="stat-label">복습한 카드</span>
           </div>
         </div>
 
         <div className="stat-card">
           <div className="stat-info">
             <span className="stat-value">{stats?.reviewRate || 0}</span>
-            <span className="stat-label">Rate (%)</span>
+            <span className="stat-label">복습 달성률 (%)</span>
           </div>
         </div>
       </div>
 
       <div className="weekly-chart">
         <h3>{ko('stats.weeklyReview')}</h3>
-        <div className="chart-bars">
+        <div
+          className="chart-bars"
+          role="img"
+          aria-label={weeklyStats.map((day) => `${day.day} ${day.cardsReviewed}개`).join(', ')}
+        >
           {weeklyStats.map((day) => (
             <div key={day.date} className="chart-bar-container">
               <div
@@ -81,11 +85,11 @@ export default function StatsDashboard() {
                   height: `${(day.cardsReviewed / maxCards) * 100}%`,
                 }}
               >
-                <span className="bar-value">
+                <span className="bar-value" aria-hidden="true">
                   {day.cardsReviewed > 0 ? day.cardsReviewed : ''}
                 </span>
               </div>
-              <span className="bar-label">{day.day}</span>
+              <span className="bar-label" aria-hidden="true">{day.day}</span>
             </div>
           ))}
         </div>

@@ -57,7 +57,9 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 
 // storage-js upload() currently drops AbortSignal. Use the same authenticated
 // Storage endpoint directly so cancelling an import stops sending file bytes.
-export async function uploadStorageObject(bucket: string, path: string, file: File, signal?: AbortSignal, expectedUserId?: string) {
+// cacheSeconds: browsers/CDN may keep the object this long. Only raise it for paths
+// that are never reused (x-upsert is off, so a path's bytes never change).
+export async function uploadStorageObject(bucket: string, path: string, file: File, signal?: AbortSignal, expectedUserId?: string, cacheSeconds = 3600) {
   const { data: { session }, error } = await supabase.auth.getSession();
   if (error) throw error;
   if (!session) throw new Error('로그인이 만료되었습니다. 다시 로그인해 주세요.');
@@ -73,7 +75,7 @@ export async function uploadStorageObject(bucket: string, path: string, file: Fi
       apikey: supabaseAnonKey,
       Authorization: `Bearer ${session.access_token}`,
       'Content-Type': file.type || 'application/octet-stream',
-      'Cache-Control': 'max-age=3600',
+      'Cache-Control': `max-age=${cacheSeconds}`,
       'x-upsert': 'false',
     },
     body: file,

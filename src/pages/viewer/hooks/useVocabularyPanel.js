@@ -60,7 +60,6 @@ function replaceInTextNodes(root, regex, makeReplacement) {
  */
 export function useVocabularyPanel(openModal, vocabulary, sentencePatterns = []) {
   const [showVocabPanel, setShowVocabPanel] = useState(false);
-  const [deletingVocab, setDeletingVocab] = useState(false);
 
   // Show vocabulary word via wordMenu modal with smart positioning
   const showVocabWord = useCallback((word, definition, markerRect = null, annotation = null) => {
@@ -152,8 +151,6 @@ export function useVocabularyPanel(openModal, vocabulary, sentencePatterns = [])
   return {
     showVocabPanel,
     setShowVocabPanel,
-    deletingVocab,
-    setDeletingVocab,
     showVocabWord,
     highlightVocabularyWords,
     highlightAllContent,

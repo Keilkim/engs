@@ -1,6 +1,18 @@
 /* YouTube Viewer Page Styles */
 
+/* A pull that starts on the video or header must not reload the page (that
+   drops playback and the slow-mode engine). Scoped to while this page exists. */
+:root:has(.youtube-viewer) {
+  overscroll-behavior-y: none;
+}
+
 .youtube-viewer {
+  /* Press tint that reads on both themes' surfaces (a translucent text tint,
+     not the near-invisible hover wash). */
+  --transport-press: color-mix(in srgb, var(--color-text) 10%, transparent);
+  /* Saved-word underline: the accent pulled toward the text color, so it keeps
+     contrast against the page in light and dark. */
+  --saved-mark: color-mix(in srgb, var(--color-highlight) 72%, var(--color-text));
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -9,68 +21,464 @@
   color: var(--text-primary, #ffffff);
 }
 
-/* Header */
-.playback-bookmark-control {
+/* Transport: everything under the video in one 44px row
+     [play/pause] [time · long-press bookmark] [fast speeds] [⋯]
+   with a full-width timeline (44px hit area, 4px track) right under it. */
+.video-transport {
   flex-shrink: 0;
-  padding: 7px 12px 4px;
+  background: var(--bg-secondary, #1a1a1a);
   border-bottom: 1px solid var(--border-color, #333);
 }
 
-.playback-time-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.playback-time, .playback-saved-bookmark {
-  min-height: 36px;
-  padding: 5px 7px;
+.transport-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 4px;
+}
+
+.transport-play,
+.transport-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 22px;
   background: transparent;
-  color: inherit;
+  color: var(--text-primary, #fff);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 100ms ease-out, transform 100ms ease-out;
+}
+
+.transport-play:active,
+.transport-more:active,
+.transport-more.open {
+  background: var(--transport-press);
+}
+
+/* Above the menu's backdrop, so a second tap on ⋯ closes it like a toggle. */
+.transport-more.open {
+  z-index: 31;
+}
+
+/* Slow mode waiting on audio: a ring around play/pause (the status line says
+   what for). */
+.transport-wait-ring {
+  position: absolute;
+  inset: 6px;
+  border: 2px solid transparent;
+  border-top-color: var(--color-highlight);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: wub-spin 0.8s linear infinite;
+}
+
+/* Slower speed picked from the menu: shown on ⋯ so the row never hides it. */
+.transport-more-badge {
+  position: absolute;
+  top: 1px;
+  right: -2px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-color, #007AFF);
+  color: var(--color-on-highlight);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The whole leftover width is the long-press target. It is also the size
+   container for its own label (its width comes from the row, not the text). */
+.transport-time {
+  container-type: inline-size;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary, #fff);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
   touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
   -webkit-touch-callout: none;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 100ms ease-out;
 }
-.playback-time span, .playback-bookmark-hint { opacity: .6; }
-.playback-time.bookmarked, .playback-saved-bookmark { color: var(--color-highlight, #f59b45); }
-.playback-saved-bookmark { display: flex; align-items: center; gap: 6px; }
-.playback-bookmark-hint { font-size: 11px; }
-.playback-bookmark-track { position: relative; height: 24px; display: flex; align-items: center; }
-.playback-bookmark-track input { width: 100%; margin: 0; accent-color: var(--color-highlight, #f59b45); }
-.playback-bookmark-tick {
+
+.transport-time:not(:disabled):active {
+  transform: none;
+  background: var(--transport-press);
+}
+
+.transport-time:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.transport-time-now,
+.transport-time-mark {
+  flex-shrink: 0;
+}
+
+.transport-time-total {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary, #888);
+}
+
+.transport-time-mark {
+  display: inline-flex;
+  color: var(--text-secondary, #888);
+}
+
+.transport-time.bookmarked .transport-time-mark {
+  color: var(--saved-mark);
+}
+
+/* Too narrow for both (small phone, long video, narrow side panel): the
+   current time is what matters. */
+@container (max-width: 111px) {
+  .transport-time-total {
+    display: none;
+  }
+}
+
+/* Segmented speeds: a 44px button per speed over one compact track. */
+.transport-speeds {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.transport-speeds::before {
+  content: '';
   position: absolute;
-  top: 2px;
+  inset: 7px 0;
+  z-index: -1;
+  background: var(--bg-tertiary, #2a2a2a);
+  border: 1px solid var(--border-color, #444);
+  border-radius: 8px;
+}
+
+.transport-speeds .speed-button {
+  position: relative;
+  isolation: isolate;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary, #888);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 100ms ease-out, transform 100ms ease-out;
+}
+
+.transport-speeds .speed-button::before {
+  content: '';
+  position: absolute;
+  inset: 9px 2px;
+  z-index: -1;
+  border-radius: 6px;
+  background: transparent;
+  transition: background-color 100ms ease-out;
+}
+
+.transport-speeds .speed-button:active {
+  transform: scale(0.96);
+}
+
+.transport-speeds .speed-button:not(.active):active::before {
+  background: var(--transport-press);
+}
+
+.transport-speeds .speed-button.active {
+  color: var(--color-on-highlight);
+}
+
+.transport-speeds .speed-button.active::before {
+  background: var(--accent-color, #007AFF);
+}
+
+@media (prefers-contrast: more) {
+  .transport-speeds .speed-button.active::before {
+    border: 2px solid var(--color-text);
+  }
+}
+
+/* Timeline. Side padding keeps the thumb clear of the screen edge (and of the
+   iOS back swipe). The played part is filled from --fill (set inline). */
+.transport-scrubber {
+  --thumb: 22px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 12px;
+}
+
+.transport-scrubber input {
+  --track: linear-gradient(to right,
+    var(--color-highlight) 0 var(--fill, 0%),
+    var(--border-color, #444) var(--fill, 0%) 100%);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.transport-scrubber input:disabled { cursor: default; opacity: .5; }
+.transport-scrubber input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.transport-scrubber input::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.transport-scrubber input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((4px - var(--thumb)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-highlight);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  transition: transform 100ms ease-out;
+}
+.transport-scrubber input::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-highlight);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  transition: transform 100ms ease-out;
+}
+/* Held: the thumb grows a little under the finger. */
+.transport-scrubber input:active::-webkit-slider-thumb { transform: scale(1.15); }
+.transport-scrubber input:active::-moz-range-thumb { transform: scale(1.15); }
+.transport-scrubber input:focus-visible { outline: none; }
+.transport-scrubber input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--bg-secondary), 0 0 0 6px var(--color-highlight); }
+.transport-scrubber input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--bg-secondary), 0 0 0 6px var(--color-highlight); }
+
+/* The thumb's centre travels from half a thumb in to half a thumb from the
+   end of the input, so the tick uses the same span. --at is 0..1. */
+.transport-bookmark-tick {
+  position: absolute;
+  top: 50%;
+  left: calc(12px + var(--thumb) / 2 + (100% - 24px - var(--thumb)) * var(--at, 0));
   width: 3px;
-  height: 20px;
-  background: var(--color-highlight, #f59b45);
-  transform: translateX(-50%);
+  height: 16px;
+  border-radius: 1.5px;
+  background: var(--saved-mark);
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
-.playback-bookmark-message { margin: 2px 0 4px; font-size: 12px; color: var(--color-text-sub, #aaa); }
+
+/* ⋯ menu: drops below the row over the captions, as tall as the screen allows
+   (set inline), the rest scrolls. */
+.transport-more-wrap {
+  flex-shrink: 0;
+}
+
+/* Catches the press that dismisses the menu, so it never also seeks a caption
+   or drags the divider underneath. Transparent: the menu is the focus. */
+.transport-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.transport-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 4px;
+  z-index: 30;
+  width: min(280px, calc(100% - 8px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 0;
+  background: var(--color-base-sub, var(--bg-secondary));
+  border: 1px solid var(--border-color, #333);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+  animation: transport-menu-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Opened upward when the row sits low in the panel (phone held sideways). */
+.transport-menu--up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform-origin: bottom right;
+  animation-name: transport-menu-in-up;
+}
+
+@keyframes transport-menu-in {
+  from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+}
+
+@keyframes transport-menu-in-up {
+  from { opacity: 0; transform: scale(0.96) translateY(4px); }
+}
+
+@keyframes transport-menu-fade {
+  from { opacity: 0; }
+}
+
+.transport-menu-section + .transport-menu-section {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.transport-menu-label {
+  padding: 4px 16px 2px;
+  font-size: 12px;
+  color: var(--text-secondary, #888);
+}
+
+.transport-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary, #fff);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 100ms ease-out;
+}
+
+/* A full-width row darkens when pressed instead of shrinking. */
+.transport-menu-item:not(:disabled):active {
+  transform: none;
+  background: var(--transport-press);
+}
+
+.transport-menu-item:focus-visible {
+  outline: none;
+  background: var(--transport-press);
+  box-shadow: inset 0 0 0 2px var(--color-highlight);
+}
+
+.transport-menu-item:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.transport-menu-item.danger {
+  color: var(--error-color, #ff4444);
+}
+
+.transport-menu-item.loading .transport-menu-item-label {
+  animation: wub-spin-pulse 1s ease-in-out infinite;
+}
+
+.transport-menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.transport-menu-meta {
+  font-size: 12px;
+  color: var(--text-secondary, #888);
+  font-variant-numeric: tabular-nums;
+}
+
+.transport-menu-check {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--color-highlight);
+}
+
+.transport-menu-note {
+  margin: 0;
+  padding: 2px 16px 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary, #888);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .transport-play:hover,
+  .transport-more:hover,
+  .transport-time:not(:disabled):hover,
+  .transport-menu-item:not(:disabled):hover {
+    background: var(--bg-hover, #333);
+  }
+
+  .transport-speeds .speed-button:not(.active):hover {
+    color: var(--text-primary, #fff);
+  }
+}
 
 .youtube-viewer-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 10px;
+  min-height: 44px;
+  padding: 0 4px;
   background: var(--bg-secondary, #1a1a1a);
   border-bottom: 1px solid var(--border-color, #333);
   flex-shrink: 0;
 }
 
 .youtube-viewer-header .back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
   background: transparent;
   border: none;
   color: var(--text-primary, #fff);
   font-size: 21px;
   line-height: 1;
-  padding: 4px 8px;
+  padding: 0;
   cursor: pointer;
   border-radius: 8px;
-}
-
-.youtube-viewer-header .back-button:hover {
-  background: var(--bg-hover, #333);
 }
 
 .youtube-viewer-header .title {
@@ -78,28 +486,12 @@
   font-size: 14px;
   font-weight: 600;
   line-height: 1.25;
-  margin: 0 10px;
+  margin: 0 12px 0 6px;
   overflow: hidden;
   /* 한 줄이면 얇게, 제목이 길면 최대 2줄까지 */
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-}
-
-.youtube-viewer-header .delete-button {
-  background: transparent;
-  border: 1px solid var(--error-color, #ff4444);
-  color: var(--error-color, #ff4444);
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.youtube-viewer-header .delete-button:hover {
-  background: var(--error-color, #ff4444);
-  color: white;
 }
 
 /* Resizable Content Area. Flex direction is chosen by the layout- class:
@@ -134,13 +526,27 @@
   container-type: size;
 }
 
+/* Stacked: exactly as tall as the 16:9 video (no black bars eating script
+   space), capped so the script keeps the larger share. Once the divider has been
+   dragged (.sized) the box takes the dragged height; the drag itself is capped
+   at the video's 16:9 height. */
 .layout-bottom .youtube-player-container {
   width: 100%;
-  height: var(--player-height, 55%);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 45%;
 }
 
+.layout-bottom .youtube-player-container.sized {
+  aspect-ratio: auto;
+  height: var(--player-height);
+  max-height: none;
+}
+
+/* Side by side: never wider than what leaves the script panel its 300px plus
+   the 20px divider (SIDE_PANEL_MIN_PX in YouTubeViewer.jsx). */
 .layout-right .youtube-player-container {
-  width: var(--player-width, 62%);
+  width: min(var(--player-width, 62%), calc(100% - 320px));
   height: 100%;
 }
 
@@ -176,6 +582,7 @@
 /* Resize Handle — orientation follows the layout: a horizontal bar for the
    bottom (stacked) layout, a vertical bar for the right (side-by-side) one. */
 .resize-handle {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -184,6 +591,21 @@
   touch-action: none;
   user-select: none;
   z-index: 10;
+}
+
+/* Grab area beyond the thin bar: more toward the video than toward the time
+   button below, so it doesn't take taps meant for the controls. */
+.resize-handle::before {
+  content: '';
+  position: absolute;
+}
+
+.layout-bottom .resize-handle::before {
+  inset: -12px 0 -6px;
+}
+
+.layout-right .resize-handle::before {
+  inset: 0 -6px 0 -12px;
 }
 
 .layout-bottom .resize-handle {
@@ -198,10 +620,27 @@
   cursor: col-resize;
 }
 
-.resize-handle:hover,
 .resize-handle:active,
 .resize-handle.dragging {
   background: var(--bg-tertiary, #2a2a2a);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .resize-handle:hover {
+    background: var(--bg-tertiary, #2a2a2a);
+  }
+
+  .resize-handle:hover .resize-handle-bar {
+    background: var(--accent-color, #007AFF);
+  }
+
+  .youtube-viewer-header .back-button:hover {
+    background: var(--bg-hover, #333);
+  }
+}
+
+.youtube-viewer-header .back-button:active {
+  background: var(--transport-press);
 }
 
 .resize-handle-bar {
@@ -209,7 +648,7 @@
   height: 4px;
   background: var(--border-color, #444);
   border-radius: 2px;
-  transition: background 0.2s;
+  transition: background-color 100ms ease-out;
 }
 
 .layout-right .resize-handle-bar {
@@ -217,84 +656,9 @@
   height: 40px;
 }
 
-.resize-handle:hover .resize-handle-bar,
 .resize-handle:active .resize-handle-bar,
 .resize-handle.dragging .resize-handle-bar {
   background: var(--accent-color, #007AFF);
-}
-
-/* Speed Control */
-.speed-control {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  /* extra right padding reserves room for the absolutely-positioned toggle so
-     the centered speed buttons never collide with it on narrow screens */
-  padding: 8px 48px 8px 16px;
-  background: var(--bg-secondary, #1a1a1a);
-  border-bottom: 1px solid var(--border-color, #333);
-  flex-shrink: 0;
-}
-
-/* Layout toggle — pinned to the right end of the speed-control bar so the
-   speed buttons stay centered. Switches the script between right and bottom. */
-.layout-toggle {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  background: var(--bg-tertiary, #2a2a2a);
-  border: 1px solid var(--border-color, #444);
-  border-radius: 6px;
-  color: var(--text-secondary, #888);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.layout-toggle:hover {
-  background: var(--bg-hover, #333);
-  color: var(--text-primary, #fff);
-  border-color: var(--accent-color, #007AFF);
-}
-
-.speed-label {
-  font-size: 13px;
-  color: var(--text-secondary, #888);
-}
-
-.speed-buttons {
-  display: flex;
-  gap: 6px;
-}
-
-.speed-button {
-  background: var(--bg-tertiary, #2a2a2a);
-  border: 1px solid var(--border-color, #444);
-  color: var(--text-secondary, #888);
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.speed-button:hover {
-  background: var(--bg-hover, #333);
-  color: var(--text-primary, #fff);
-}
-
-.speed-button.active {
-  background: var(--accent-color, #007AFF);
-  border-color: var(--accent-color, #007AFF);
-  color: white;
 }
 
 /* Whisper "정밀 타이밍 업그레이드" banner — sits under the speed bar, only when
@@ -328,10 +692,11 @@
 }
 
 .whisper-upgrade-banner .wub-primary {
-  padding: 6px 12px;
+  min-height: 44px;
+  padding: 0 14px;
   border: 1px solid var(--accent-color, #007AFF);
   background: var(--accent-color, #007AFF);
-  color: #fff;
+  color: var(--color-on-highlight);
   border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
@@ -340,7 +705,8 @@
 }
 
 .whisper-upgrade-banner .wub-dismiss {
-  padding: 6px 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border: 1px solid var(--border-color, #444);
   background: transparent;
   color: var(--text-secondary, #888);
@@ -363,18 +729,55 @@
   to { transform: rotate(360deg); }
 }
 
-/* Transparent shield over the iframe during virtual-slow, so tapping the embed's
-   native controls can't auto-unmute the (engine-driven, muted) video. */
+/* Shield over the iframe during virtual-slow, so tapping the embed's native
+   controls can't auto-unmute the (engine-driven, muted) video. It is also the
+   slow-mode play/pause button. The video area is always black, so its colors
+   are fixed in both themes. */
 .virtual-slow-overlay {
   position: absolute;
   inset: 0;
   z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
   background: transparent;
+  color: #fff;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 100ms ease-out;
 }
 
-/* Speed button while the virtual-slow engine is loading its first audio window. */
+.virtual-slow-overlay:active {
+  background: rgba(0, 0, 0, .12);
+}
+
+/* It covers the whole video: the app-wide press scale would pull its edges in
+   and leave a strip of the embed untinted (and tappable) during the press. */
+.virtual-slow-overlay:not(:disabled):active {
+  transform: none;
+}
+
+.virtual-slow-overlay:focus-visible {
+  outline: 3px solid var(--color-highlight);
+  outline-offset: -3px;
+}
+
+/* Paused in slow mode (e.g. after the screen locked): say that a tap resumes. */
+.virtual-slow-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .55);
+  padding-left: 3px;
+}
+
+/* Speed button while slow mode waits on audio (first window, a seek, a stall). */
 .speed-button.loading {
-  position: relative;
   opacity: 0.85;
   animation: wub-spin-pulse 1s ease-in-out infinite;
 }
@@ -384,24 +787,59 @@
   50% { opacity: 0.5; }
 }
 
-/* Caption row-mode toggle (호흡 단위 ↔ 원본 자막) — sits next to layout-toggle. */
-.row-mode-toggle {
-  flex-shrink: 0;
-  min-width: 40px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-color, #444);
-  background: var(--bg-tertiary, #2a2a2a);
-  color: var(--text-secondary, #888);
-  border-radius: 6px;
+/* Slow-mode status line: why it fell back, local status, or the audio is
+   still loading. */
+.virtual-slow-notice {
+  margin: 0;
+  padding: 4px 12px 6px;
   font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--color-text-sub, #aaa);
 }
 
-.row-mode-toggle.active {
-  background: var(--accent-color, #007AFF);
-  border-color: var(--accent-color, #007AFF);
-  color: #fff;
+.virtual-slow-ring {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  border: 2px solid var(--border-color, #444);
+  border-top-color: var(--color-highlight);
+  border-radius: 50%;
+  animation: wub-spin 0.8s linear infinite;
+}
+
+/* No motion: no pulse or spinning ring; a dashed chip and an ellipsis say
+   "working on it" instead. */
+@media (prefers-reduced-motion: reduce) {
+  .speed-button.loading,
+  .transport-menu-item.loading .transport-menu-item-label {
+    animation: none;
+    opacity: 1;
+  }
+
+  .speed-button.loading::before {
+    outline: 1px dashed var(--color-text-sub, #aaa);
+    outline-offset: -1px;
+  }
+
+  .transport-wait-ring {
+    animation: none;
+    border: 2px dashed var(--color-highlight);
+  }
+
+  .transport-menu {
+    animation-name: transport-menu-fade;
+  }
+
+  .virtual-slow-ring {
+    display: none;
+  }
+
+  .virtual-slow-notice.is-loading::before {
+    content: '… ';
+  }
 }
 
 /* Captions Container */
@@ -413,7 +851,7 @@
   flex-direction: column;
 }
 
-/* speed-control + captions 를 묶는 패널 (좁은 화면=아래, 데스크탑=오른쪽) */
+/* 재생 줄 + 자막을 묶는 패널 (좁은 화면=아래, 데스크탑=오른쪽) */
 .youtube-side {
   flex: 1;
   min-height: 0;
@@ -432,8 +870,53 @@
 .caption-display {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 0;
+  /* Bounce at the list's own edges; never chain into a page bounce or
+     Android's pull-to-refresh. */
+  overscroll-behavior-y: contain;
+  /* The last row can scroll clear of the chat button (48px + 20px offset)
+     and the home indicator. */
+  padding: 12px 0 calc(80px + var(--safe-area-inset-bottom, 0px));
   -webkit-overflow-scrolling: touch;
+}
+
+/* Shown once the learner has scrolled away from the playing line. */
+.caption-follow-pill {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: block;
+  min-height: 44px;
+  margin: 8px auto 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 100ms ease-out;
+}
+
+.caption-follow-pill:active {
+  transform: scale(0.96);
+}
+
+.caption-follow-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring), 0 4px 12px rgba(0, 0, 0, .18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caption-follow-pill {
+    transition: none;
+  }
+
+  .caption-follow-pill:active {
+    transform: none;
+  }
 }
 
 .caption-display.empty {
@@ -454,12 +937,33 @@
   -webkit-user-select: none;
 }
 
-.caption-line:hover {
-  background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+@media (hover: hover) and (pointer: fine) {
+  .caption-line:hover {
+    background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+  }
+
+  .caption-word:hover {
+    background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+  }
 }
 
 .caption-line.active {
   background: var(--bg-active, rgba(0, 122, 255, 0.1));
+}
+
+/* Reached with the keyboard (↑/↓ in the list): a ring inside the row. */
+.caption-line:focus {
+  outline: none;
+}
+
+.caption-line:focus-visible {
+  box-shadow: inset var(--focus-ring);
+}
+
+/* A finger holding still on the line (not on a word): a long press opens the
+   grammar menu. */
+.caption-line.pressing {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.15));
 }
 
 .caption-time {
@@ -489,27 +993,76 @@
   color: var(--text-secondary, #8a8a8a);
 }
 
-/* Word-level styling */
+/* Word-level styling. No transition: the reading highlight should land on the
+   word being spoken, not fade in behind it. */
 .caption-word {
   cursor: pointer;
   border-radius: 2px;
-  transition: background 0.15s;
 }
 
-.caption-word:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
+/* The highlight grows outward with a box-shadow, not padding, so moving it from
+   word to word never changes widths, shifts the line or rewraps it. */
 .caption-word.reading {
-  background: var(--accent-color, #007AFF);
-  color: white;
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
+  box-shadow: 0 0 0 2px var(--color-highlight);
   border-radius: 3px;
-  padding: 0 1px;
 }
 
+/* A finger holding still on a word: a long press opens the word menu. */
+.caption-word.pressing {
+  background: var(--color-highlight-subtle);
+  box-shadow: inset 0 -2px 0 var(--color-highlight);
+}
+
+.caption-word.reading.pressing {
+  background: var(--color-highlight);
+}
+
+/* A saved word keeps the caption's own color and weight (readable, no rewrap
+   when it becomes saved) and gets an underline in the accent. */
 .caption-word.saved {
-  color: var(--accent-color, #007AFF);
-  font-weight: 600;
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--saved-mark);
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: auto;
+}
+
+/* While it is being read the underline switches to the on-accent color, so it
+   still shows on the highlight. */
+.caption-word.saved.reading {
+  text-decoration-color: var(--color-on-highlight);
+}
+
+@media (prefers-contrast: more) {
+  .caption-word.saved {
+    text-decoration-thickness: 3px;
+  }
+}
+
+/* Opened from review on one saved word: its line glows once, then settles into the
+   usual playing-line tint, and the word itself stays marked while it glows. Color
+   only; with reduced motion the glow holds and ends without fading. */
+.caption-line.focused {
+  animation: caption-focus 4s ease-out both;
+}
+
+.caption-word.focused:not(.reading) {
+  background: var(--color-highlight-subtle);
+  box-shadow: 0 0 0 2px var(--color-highlight-subtle);
+  border-radius: 3px;
+}
+
+@keyframes caption-focus {
+  0%, 55% { background: color-mix(in srgb, var(--color-highlight) 24%, transparent); }
+  100% { background: var(--bg-active, rgba(0, 122, 255, 0.1)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caption-line.focused {
+    animation-timing-function: steps(1, end);
+  }
 }
 
 /* Loading and Error States */
@@ -538,68 +1091,33 @@
   to { transform: rotate(360deg); }
 }
 
+.youtube-viewer-error p {
+  margin: 0;
+  padding: 0 24px;
+  text-align: center;
+}
+
+.youtube-viewer-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
 .youtube-viewer-error button {
+  min-height: 44px;
   background: var(--accent-color, #007AFF);
-  color: white;
-  border: none;
-  padding: 12px 24px;
+  color: var(--color-on-highlight);
+  border: 1px solid var(--accent-color, #007AFF);
+  padding: 0 24px;
   border-radius: 8px;
   font-size: 16px;
   cursor: pointer;
 }
 
-/* Delete Confirmation Modal */
-.youtube-viewer .modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1001;
-}
-
-.youtube-viewer .modal-content {
-  background: var(--bg-secondary, #1a1a1a);
-  border-radius: 16px;
-  padding: 24px;
-  max-width: 320px;
-  text-align: center;
-}
-
-.youtube-viewer .modal-content h3 {
-  margin: 0 0 12px 0;
-  font-size: 18px;
-}
-
-.youtube-viewer .modal-content p {
-  color: var(--text-secondary, #888);
-  margin-bottom: 20px;
-}
-
-.youtube-viewer .modal-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-}
-
-.youtube-viewer .modal-actions button {
-  padding: 10px 24px;
-  border-radius: 8px;
-  font-size: 15px;
-  cursor: pointer;
-  border: none;
-}
-
-.youtube-viewer .modal-actions button:first-child {
-  background: var(--bg-tertiary, #333);
+.youtube-viewer-error button.secondary {
+  background: transparent;
   color: var(--text-primary, #fff);
+  border-color: var(--border-color, #444);
 }
 
-.youtube-viewer .modal-actions button.danger {
-  background: var(--error-color, #ff4444);
-  color: white;
-}

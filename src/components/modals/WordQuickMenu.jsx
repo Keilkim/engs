@@ -4,11 +4,22 @@ import { cleanDisplayText } from '../../utils/textUtils';
 import { useTranslation } from '../../i18n';
 import { useWordLookup } from './useWordLookup';
 import { useGrammarAnalysis } from './useGrammarAnalysis';
+import { useDismissable } from '../../hooks/useDismissable';
+import { DECELERATION, REST_VELOCITY, prefersReducedMotion } from '../../pages/viewer/hooks/gesturePhysics';
 import VocabModeContent from './VocabModeContent';
 import GrammarModeContent from './GrammarModeContent';
 
 // Finger travel that turns a touch on the backdrop from a tap into a drag.
 const DRAG_THRESHOLD = 10;
+
+// How long the menu stays mounted after close so it can fade back toward its
+// word (matches the closing transition in word-quick-menu.css).
+const EXIT_MS = 140;
+
+// While the lookup is loading the menu is only loader-sized; the side is chosen
+// as if the answer had arrived, so the menu doesn't jump across the word when
+// the definition or idiom list lands a second later.
+const LOADING_SIDE_HEIGHT = 260;
 
 // What would scroll at (x, y) if the backdrop weren't covering it.
 function findScrollerAt(backdrop, x, y) {
@@ -22,8 +33,39 @@ function findScrollerAt(backdrop, x, y) {
   return document.scrollingElement;
 }
 
-export default function WordQuickMenu({
+/**
+ * Keeps the menu on screen for a short exit after `isOpen` goes false: it
+ * renders the last open props (callers clear the word on close) without the
+ * backdrop, and only then lets the menu reset. Reopening mid-exit goes straight
+ * back to open, and the transition retargets from wherever it is.
+ */
+export default function WordQuickMenu(props) {
+  const [lastOpen, setLastOpen] = useState(props.isOpen ? props : null);
+  const [closing, setClosing] = useState(false);
+  if (props.isOpen) {
+    if (lastOpen !== props) setLastOpen(props);
+    if (closing) setClosing(false);
+  } else if (lastOpen && !closing) {
+    setClosing(true);
+  }
+
+  useEffect(() => {
+    if (!closing) return undefined;
+    const timer = setTimeout(() => {
+      setClosing(false);
+      setLastOpen(null);
+    }, EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [closing]);
+
+  const shown = closing && lastOpen ? { ...lastOpen, isOpen: true } : props;
+  return <WordQuickMenuView {...shown} closing={closing} />;
+}
+
+function WordQuickMenuView({
   isOpen,
+  // True during the exit: no backdrop, no input, content frozen.
+  closing,
   position,
   placement = 'below',
   // The tapped word/row element, for callers without a wordBbox. The menu
@@ -79,6 +121,23 @@ export default function WordQuickMenu({
   // runs off the bottom of the screen.
   const [menuHeight, setMenuHeight] = useState(null);
   const [, setViewportTick] = useState(0);
+  // 'entering' paints the start pose with no transition; 'open' transitions to rest.
+  const [phase, setPhase] = useState('entering');
+  // The side chosen for this word + anchor, kept while its content loads and
+  // grows (see placeAnchoredMenu's lockedPlacement).
+  const [latch, setLatch] = useState(null);
+  // Each open starts from a fresh measurement, so the enter transition always
+  // has a start pose and never flashes the previous word's spot.
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen);
+    if (isOpen) {
+      setPhase('entering');
+      setMenuHeight(null);
+      setDynamicAnchor(null);
+      setLatch(null);
+    }
+  }
   const rafRef = useRef(null);
   const modalRef = useRef(null);
   const backdropRef = useRef(null);
@@ -99,6 +158,9 @@ export default function WordQuickMenu({
     onBackdropPanRef.current = onBackdropPan;
   });
 
+  // Escape closes the menu like a tap outside does (the app's shared dismiss layer).
+  useDismissable(isOpen && !closing, () => onCloseRef.current?.());
+
   // Outside the menu: a tap closes it; a drag moves the content underneath
   // (scrolls it, or pans the zoomed Viewer page) and the menu follows its
   // word, so a long menu near the bottom can be brought fully into view. A
@@ -110,7 +172,7 @@ export default function WordQuickMenu({
   // (React 19 registers delegated touch listeners as passive, hence native.)
   useEffect(() => {
     const el = backdropRef.current;
-    if (!isOpen || !el) return;
+    if (!isOpen || closing || !el) return;
     let gesture = null;
     let glideFrame = null;
 
@@ -125,6 +187,9 @@ export default function WordQuickMenu({
 
     const onTouchStart = (e) => {
       e.stopPropagation();
+      // A touch that stops a glide only stops it (as in native scrolling); it
+      // doesn't count as the tap that closes the menu.
+      const caught = glideFrame != null;
       stopGlide();
       if (e.touches.length > 1) {
         gesture = null;
@@ -135,7 +200,7 @@ export default function WordQuickMenu({
       gesture = {
         startX: t.clientX, startY: t.clientY,
         x: t.clientX, y: t.clientY, time: e.timeStamp,
-        vx: 0, vy: 0, dragging: false,
+        vx: 0, vy: 0, dragging: false, caught,
         scroller: findScrollerAt(el, t.clientX, t.clientY),
       };
     };
@@ -163,21 +228,23 @@ export default function WordQuickMenu({
       gesture = null;
       if (e.cancelable) e.preventDefault();
       if (!g.dragging) {
-        onCloseRef.current();
+        if (!g.caught) onCloseRef.current();
         return;
       }
-      // Glide only after a flick (finger still moving when it lifted).
-      if (e.timeStamp - g.time > 80 || Math.hypot(g.vx, g.vy) < 0.2) return;
+      // Glide only after a flick (finger still moving when it lifted), and
+      // not at all when the system asks for reduced motion.
+      if (prefersReducedMotion() || e.timeStamp - g.time > 80 || Math.hypot(g.vx, g.vy) < 0.2) return;
       let { vx, vy } = g;
       let last = performance.now();
       const step = (now) => {
-        const dt = now - last;
+        const dt = Math.max(0, Math.min(64, now - last));
         last = now;
         moveContent(g.scroller, vx * dt, vy * dt);
-        const decay = Math.pow(0.95, dt / 16);
+        // The same deceleration as the Viewer page's own pan glide.
+        const decay = Math.pow(DECELERATION, dt);
         vx *= decay;
         vy *= decay;
-        glideFrame = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : null;
+        glideFrame = Math.hypot(vx, vy) > REST_VELOCITY ? requestAnimationFrame(step) : null;
       };
       glideFrame = requestAnimationFrame(step);
     };
@@ -202,7 +269,7 @@ export default function WordQuickMenu({
       el.removeEventListener('touchcancel', onTouchCancel);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [isOpen]);
+  }, [isOpen, closing]);
 
   // Record the most recent touch anywhere on the page so the backdrop's mouse
   // handler can reject the synthetic mouse events that follow a touch. Without
@@ -322,12 +389,15 @@ export default function WordQuickMenu({
     }
 
     if (existingAnnotation) {
+      // Drop anything still in flight for a previous word before showing the saved one.
+      resetVocab();
+      resetGrammar();
       try {
         const data = JSON.parse(existingAnnotation.ai_analysis_json || '{}');
         if (data.type === 'grammar') {
           loadGrammar(data);
         } else {
-          loadVocab(data);
+          loadVocab(data, existingAnnotation.selected_text);
         }
       } catch {
         // Existing annotation data corrupt - no-op
@@ -341,8 +411,6 @@ export default function WordQuickMenu({
       handleLookup();
     }
   }, [isOpen, word, existingAnnotation, isGrammarMode, resetVocab, resetGrammar, loadVocab, loadGrammar, handleAnalyze, handleLookup]);
-
-  if (!isOpen) return null;
 
   // Position calculation
   const vw = window.innerWidth;
@@ -361,15 +429,50 @@ export default function WordQuickMenu({
     margin: 12,
   });
 
+  const loading = isGrammarMode ? grammar.loading : vocab.loading;
+  const measured = menuHeight ?? 0;
+  // The word and what it was tapped on; a new one picks its side afresh. Boxes
+  // and points compare by value (callers may pass a fresh object each render).
+  const anchorKey = anchorEl ? '' : wordBbox
+    ? `b:${wordBbox.x},${wordBbox.y},${wordBbox.width},${wordBbox.height}`
+    : position ? `p:${position.x},${position.y}` : '';
+  const latched = latch && latch.word === word && latch.el === (anchorEl || null) && latch.key === anchorKey
+    ? latch.placement
+    : null;
+
   const vertical = placeAnchoredMenu({
     anchor: anchor || { top: 0, bottom: 0 },
-    menuHeight: menuHeight ?? 0,
+    menuHeight: measured,
+    sideHeight: loading ? Math.max(measured, LOADING_SIDE_HEIGHT) : measured,
+    lockedPlacement: latched,
     preferred: placement,
     viewportHeight: vh,
     bottomInset: getMobileSafeAreaBottom(),
     margin: 12,
     gap,
   });
+
+  // Remember the side once the menu is placed. If the remembered side ran out
+  // of room (the word was dragged toward an edge), the menu re-enters on the
+  // other side with the enter fade instead of cutting across the word.
+  useLayoutEffect(() => {
+    if (!isOpen || closing || !positionReady) return;
+    if (latched === vertical.placement) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Latch the measured side before paint.
+    setLatch({ word, el: anchorEl || null, key: anchorKey, placement: vertical.placement });
+    if (latched) setPhase('entering');
+  }, [isOpen, closing, positionReady, latched, vertical.placement, word, anchorEl, anchorKey]);
+
+  // Paint-free enter: commit the start pose, then move to rest in the same
+  // frame so the CSS transition runs from it.
+  useLayoutEffect(() => {
+    if (!isOpen || closing || phase !== 'entering' || !positionReady) return;
+    modalRef.current?.getBoundingClientRect();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Start the enter transition before paint.
+    setPhase('open');
+  }, [isOpen, closing, phase, positionReady]);
+
+  if (!isOpen) return null;
 
   const menuStyle = {
     position: 'fixed',
@@ -380,7 +483,6 @@ export default function WordQuickMenu({
     // Unmeasured: let the menu take its natural height so it can be measured.
     maxHeight: menuHeight === null ? 'none' : vertical.maxHeight,
     '--arrow-left': `${arrowLeft}%`,
-    opacity: positionReady ? 1 : 0,
     visibility: positionReady ? 'visible' : 'hidden',
   };
 
@@ -390,7 +492,7 @@ export default function WordQuickMenu({
 
   return (
     <>
-    <div
+    {!closing && <div
       ref={backdropRef}
       className="word-quick-menu-backdrop"
       onMouseDown={(e) => {
@@ -404,13 +506,21 @@ export default function WordQuickMenu({
         e.stopPropagation();
         onClose();
       }}
-    />
-    <div ref={modalRef} className={`word-quick-menu${grammarClass}${existingClass} ${arrowClass}`} style={menuStyle}>
+    />}
+    <div
+      ref={modalRef}
+      className={`word-quick-menu${grammarClass}${existingClass} ${arrowClass}`}
+      style={menuStyle}
+      data-phase={closing ? 'closing' : phase}
+      aria-hidden={closing || undefined}
+    >
       {isGrammarMode ? (
         <GrammarModeContent
           grammarData={grammar.grammarData}
           checkedPatterns={grammar.checkedPatterns}
           loading={grammar.loading}
+          saving={grammar.saving}
+          saveError={grammar.saveError}
           error={grammar.error}
           existingAnnotation={existingAnnotation}
           onSave={grammar.handleSave}
@@ -425,10 +535,15 @@ export default function WordQuickMenu({
           word={vocabWord}
           definition={vocab.definition}
           phonetic={vocab.phonetic}
+          lemma={vocab.lemma}
+          form={vocab.form}
           loading={vocab.loading}
           error={vocab.error}
+          saving={vocab.saving}
+          saveError={vocab.saveError}
           speaking={vocab.speaking}
           canSave={vocab.canSave}
+          alreadySaved={vocab.alreadySaved}
           existingAnnotation={existingAnnotation}
           onSave={vocab.handleSave}
           onRetry={vocab.handleLookup}

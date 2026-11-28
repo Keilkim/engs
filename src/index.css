@@ -14,6 +14,7 @@
 @import './styles/components/buttons.css';
 @import './styles/components/inputs.css';
 @import './styles/components/cards.css';
+@import './styles/components/skeleton.css';
 @import './styles/components/markers.css';
 
 /* Import modal styles */
@@ -99,8 +100,10 @@
   transition: all var(--transition-fast);
 }
 
-.back-button:hover {
-  color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .back-button:hover {
+    color: var(--color-highlight-light);
+  }
 }
 
 /* Profile/Mypage button */
@@ -122,10 +125,12 @@
   color: var(--color-text);
 }
 
-.mypage-button:hover,
-.profile-button:hover {
-  background-color: var(--color-base-sub-light);
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .mypage-button:hover,
+  .profile-button:hover {
+    background-color: var(--color-base-sub-light);
+    border-color: var(--color-accent-light);
+  }
 }
 
 /* Live chat video call button */
@@ -135,10 +140,12 @@
   color: white;
 }
 
-.mypage-button.live-chat-btn:hover {
-  background: linear-gradient(135deg, var(--color-success-dark) 0%, color-mix(in srgb, var(--color-success-dark) 70%, black) 100%);
-  border-color: var(--color-success-dark);
-  transform: scale(1.05);
+@media (hover: hover) and (pointer: fine) {
+  .mypage-button.live-chat-btn:hover {
+    background: linear-gradient(135deg, var(--color-success-dark) 0%, color-mix(in srgb, var(--color-success-dark) 70%, black) 100%);
+    border-color: var(--color-success-dark);
+    transform: scale(1.05);
+  }
 }
 
 .profile-icon {
@@ -208,8 +215,10 @@
   transition: background-color var(--transition-fast);
 }
 
-.search-clear-btn:hover {
-  background-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .search-clear-btn:hover {
+    background-color: var(--color-accent-light);
+  }
 }
 
 /*
@@ -243,10 +252,13 @@
   transition: all var(--transition-fast);
 }
 
-.filter-tab:hover {
-  background-color: var(--color-base-sub-light);
-  border-color: var(--color-accent-light);
-  color: var(--color-text);
+/* Mouse/trackpad only: touch browsers keep :hover after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .filter-tab:hover {
+    background-color: var(--color-base-sub-light);
+    border-color: var(--color-accent-light);
+    color: var(--color-text);
+  }
 }
 
 .filter-tab.active {
@@ -283,8 +295,10 @@
   transition: all var(--transition-fast);
 }
 
-.column-btn:hover:not(:disabled) {
-  background-color: var(--color-accent);
+@media (hover: hover) and (pointer: fine) {
+  .column-btn:hover:not(:disabled) {
+    background-color: var(--color-accent);
+  }
 }
 
 .column-btn:disabled {
@@ -337,8 +351,10 @@
   font-size: 1.4rem;
 }
 
-.nav-button:hover {
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .nav-button:hover {
+    color: var(--color-text);
+  }
 }
 
 .nav-button.active {
@@ -353,9 +369,12 @@
   border: none;
 }
 
-.nav-button.add-button:hover {
-  background-color: var(--color-highlight-light);
-  transform: scale(1.05);
+/* Mouse/trackpad only: touch browsers keep :hover after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .nav-button.add-button:hover {
+    background-color: var(--color-highlight-light);
+    transform: scale(1.05);
+  }
 }
 
 .nav-button.add-button span {
@@ -377,9 +396,11 @@
   font-size: var(--font-xs);
 }
 
-.nav-button.nav-circle-button:hover {
-  background-color: var(--color-base-sub-light);
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .nav-button.nav-circle-button:hover {
+    background-color: var(--color-base-sub-light);
+    border-color: var(--color-accent-light);
+  }
 }
 
 .nav-button.nav-circle-button.active {
@@ -439,10 +460,12 @@
   transition: all var(--transition-normal);
 }
 
-.review-card:hover,
-.today-review-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 32px rgba(10, 132, 255, 0.3);
+@media (hover: hover) and (pointer: fine) {
+  .review-card:hover,
+  .today-review-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 32px rgba(10, 132, 255, 0.3);
+  }
 }
 
 .review-card h3,
@@ -489,10 +512,13 @@
   aspect-ratio: 3/4;
 }
 
-.source-item:hover,
-.source-card:hover {
-  border-color: var(--color-accent-light);
-  background-color: var(--color-base-sub-light);
+/* Mouse/trackpad only: touch browsers keep :hover after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .source-item:hover,
+  .source-card:hover {
+    border-color: var(--color-accent-light);
+    background-color: var(--color-base-sub-light);
+  }
 }
 
 .source-item .thumbnail,
@@ -602,8 +628,10 @@
   z-index: 10;
 }
 
-.page-nav-btn:hover:not(:disabled) {
-  background-color: rgba(0, 0, 0, 0.8);
+@media (hover: hover) and (pointer: fine) {
+  .page-nav-btn:hover:not(:disabled) {
+    background-color: rgba(0, 0, 0, 0.8);
+  }
 }
 
 .page-nav-btn:disabled {
@@ -714,8 +742,10 @@
   z-index: 10;
 }
 
-.source-delete-btn:hover {
-  background-color: var(--color-error);
+@media (hover: hover) and (pointer: fine) {
+  .source-delete-btn:hover {
+    background-color: var(--color-error);
+  }
 }
 
 /* 즐겨찾기 버튼 (좌상단) */
@@ -752,8 +782,10 @@
   cursor: pointer;
 }
 
-.source-card.select-mode:hover {
-  border-color: var(--color-highlight);
+@media (hover: hover) and (pointer: fine) {
+  .source-card.select-mode:hover {
+    border-color: var(--color-highlight);
+  }
 }
 
 .source-card.select-mode.selected {
@@ -799,9 +831,11 @@
   color: white;
 }
 
-.mypage-button.chat-active:hover {
-  background-color: var(--color-highlight-dark);
-  border-color: var(--color-highlight-dark);
+@media (hover: hover) and (pointer: fine) {
+  .mypage-button.chat-active:hover {
+    background-color: var(--color-highlight-dark);
+    border-color: var(--color-highlight-dark);
+  }
 }
 
 .mypage-button.chat-active:disabled {
@@ -810,11 +844,11 @@
   cursor: not-allowed;
 }
 
-/* Delete confirmation overlay on card */
+/* Delete confirmation overlay on card (sizes and tints: cards.css) */
 .delete-confirm-overlay {
   position: absolute;
   inset: 0;
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: color-mix(in srgb, var(--color-base-sub) 94%, transparent);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -822,13 +856,12 @@
   gap: var(--spacing-lg);
   padding: var(--spacing-xl);
   border-radius: var(--radius-xl);
-  backdrop-filter: blur(4px);
 }
 
 .delete-confirm-overlay p {
   font-size: var(--font-md);
   font-weight: var(--font-weight-semibold);
-  color: #000000;
+  color: var(--color-text);
   text-align: center;
   margin: 0;
 }
@@ -843,10 +876,10 @@
 
 .delete-confirm-actions .cancel-btn {
   padding: var(--spacing-md) var(--spacing-lg);
-  background-color: #e5e5e5;
+  background-color: var(--color-base-sub-light);
   border: none;
   border-radius: var(--radius-full);
-  color: #000000;
+  color: var(--color-text);
   font-size: var(--font-sm);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
@@ -978,12 +1011,12 @@
   height: 48px;
   border-radius: 50%;
   background: var(--color-highlight);
-  color: white;
+  color: var(--color-on-highlight);
   border: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(10, 132, 255, 0.4);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-highlight) 40%, transparent);
   cursor: pointer;
   z-index: 100;
   transition: transform 0.2s, box-shadow 0.2s;
@@ -994,36 +1027,82 @@
 
 .chat-panel-overlay {
   position: fixed;
-  bottom: 0;
+  /* --kb-inset / --vv-h come from ChatPanel's visualViewport listener, so the
+     sheet rides above the on-screen keyboard and its header stays on screen. */
+  bottom: var(--kb-inset, 0px);
   left: 0;
   right: 0;
   z-index: 200;
   display: flex;
   flex-direction: column;
   max-height: 65vh;
+  max-height: min(65dvh, calc(var(--vv-h, 100dvh) - 48px));
   background: var(--color-base-sub);
   border-top: 1px solid var(--color-accent);
-  border-radius: 16px 16px 0 0;
-  animation: chatSlideUp 0.25s ease-out;
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+  /* Rest is transform:none, never a resting transform or will-change: the word
+     menu inside is position:fixed and would be laid out against the sheet. */
+  transform: none;
+  transition: transform 300ms cubic-bezier(.2, .8, .2, 1);
 }
 
-@keyframes chatSlideUp {
-  from { transform: translateY(100%); }
-  to { transform: translateY(0); }
+.chat-panel-overlay[data-state="entering"],
+.chat-panel-overlay[data-state="closing"] {
+  transform: translateY(100%);
+}
+
+.chat-panel-overlay[data-state="entering"] {
+  transition: none;
+}
+
+.chat-panel-overlay[data-state="closing"] {
+  transition-duration: 220ms;
+  transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No slide: a short fade in place (beats the global .01ms override). */
+  .chat-panel-overlay {
+    transition: opacity 150ms ease-out !important;
+  }
+  .chat-panel-overlay[data-state="entering"],
+  .chat-panel-overlay[data-state="closing"] {
+    transform: none;
+    opacity: 0;
+  }
+  .chat-panel-overlay[data-state="entering"] {
+    transition: none !important;
+  }
 }
 
 .chat-panel {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  max-height: 65vh;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Grabber + header: the sheet's drag handle. */
+.chat-sheet-drag {
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.chat-sheet-grabber {
+  width: 36px;
+  height: 5px;
+  margin: 8px auto 7px;
+  border-radius: 3px;
+  background: var(--color-sub-accent);
 }
 
 .chat-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
+  padding: 0 6px 4px 14px;
   border-bottom: 1px solid var(--color-accent);
   flex-shrink: 0;
 }
@@ -1040,7 +1119,7 @@
   padding: 2px 8px;
   border-radius: 10px;
   background: var(--color-highlight);
-  color: white;
+  color: var(--color-on-highlight);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -1061,8 +1140,9 @@
 }
 
 .chat-header-btn {
-  width: 32px;
-  height: 32px;
+  /* Full 44px boxes rather than hit overlays: the buttons sit 4px apart. */
+  width: 44px;
+  height: 44px;
   border-radius: 8px;
   border: none;
   background: transparent;
@@ -1078,10 +1158,19 @@
 .chat-header-btn.active {
   color: var(--color-highlight);
 }
+/* The trash button is off while the chat is empty. */
+.chat-header-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.chat-header-btn:disabled:active {
+  background: transparent;
+}
 
 .chat-speed-select {
-  font-size: 11px;
-  padding: 2px 4px;
+  min-height: 36px;
+  font-size: 13px;
+  padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid var(--color-accent);
   background: var(--color-base);
@@ -1089,23 +1178,11 @@
   cursor: pointer;
 }
 
-.chat-speaking-bar {
-  padding: 6px 14px;
-  background: var(--color-highlight-dark);
-  color: white;
-  font-size: 12px;
-  text-align: center;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.speaking-wave {
-  display: inline-block;
-  animation: wave 0.6s infinite alternate;
-}
-@keyframes wave {
-  from { transform: scaleY(0.5); }
-  to { transform: scaleY(1.5); }
+/* iOS Safari zooms the page when a control under 16px takes focus. */
+@media (pointer: coarse) {
+  .chat-speed-select {
+    font-size: 16px;
+  }
 }
 
 .chat-panel-messages {
@@ -1126,13 +1203,19 @@
   flex-shrink: 0;
 }
 
+/* The keyboard covers the home indicator, so no safe-area gap above it. */
+.chat-panel-overlay.kb-open .chat-panel-input {
+  padding-bottom: 8px;
+}
+
 .chat-input-field {
   flex: 1;
   resize: none;
   border: 1px solid var(--color-accent);
   border-radius: 20px;
   padding: 8px 14px;
-  font-size: 14px;
+  /* 16px: iOS Safari zooms the page when a smaller field takes focus. */
+  font-size: 16px;
   line-height: 1.4;
   background: var(--color-base);
   color: var(--color-text);
@@ -1147,7 +1230,6 @@
   color: var(--color-text-light);
 }
 
-.chat-voice-btn,
 .chat-send-btn {
   width: 36px;
   height: 36px;
@@ -1160,32 +1242,16 @@
   flex-shrink: 0;
 }
 
-.chat-voice-btn {
-  background: var(--color-accent);
-  color: var(--color-text-sub);
-}
-.chat-voice-btn.listening {
-  background: var(--color-error);
-  color: white;
-  animation: pulse 1s infinite;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.6; }
-}
-
 .chat-send-btn {
   background: var(--color-highlight);
-  color: white;
+  color: var(--color-on-highlight);
 }
 .chat-send-btn:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
-.chat-loading-dot {
-  animation: blink 1s infinite;
-}
+/* The streaming caret (.typing-cursor, App.css) fades rather than snaps. */
 @keyframes blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
@@ -1206,36 +1272,50 @@
   flex-shrink: 0;
   transition: all 0.2s;
 }
+/* Listening: a still ring, not a pulse (the status bar already says what is happening). */
 .chat-conversation-btn.active {
   border-color: var(--color-error);
   background: var(--color-error);
   color: white;
-  animation: pulse 1.5s infinite;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-error) 30%, transparent);
 }
 
-/* Conversation status bar */
+/* Conversation status bar: body text on a tint of the state's color, so it
+   stays readable in both modes and with every accent. */
 .chat-conversation-bar {
   padding: 8px 14px;
   font-size: 13px;
   text-align: center;
   flex-shrink: 0;
   transition: background 0.3s;
-  color: white;
-  background: var(--color-sub-accent);
+  color: var(--color-text);
+  background: var(--color-base-sub-light);
 }
 .chat-conversation-bar.listening {
-  background: var(--color-highlight);
+  background: color-mix(in srgb, var(--color-highlight) 16%, var(--color-base-sub));
 }
 .chat-conversation-bar.speaking {
-  background: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 16%, var(--color-base-sub));
   cursor: pointer;
 }
 .chat-conversation-bar.thinking {
-  background: var(--color-sub-accent);
-  animation: blink 1.5s infinite;
+  background: var(--color-base-sub-light);
 }
 .chat-conversation-bar.paused {
-  background: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-base-sub));
+}
+/* The bar as a button (stop the voice / go on): same look, full width, focusable. */
+.chat-conversation-bar.is-action {
+  display: block;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.chat-conversation-bar.is-action:focus-visible {
+  outline: none;
+  box-shadow: inset var(--focus-ring);
 }
 
 /* Interactive words in chat messages */
@@ -1247,7 +1327,7 @@
   user-select: none;
 }
 .chat-message .interactive-word:active {
-  background: rgba(255, 255, 255, 0.15);
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 /*
@@ -1325,9 +1405,11 @@
   transition: all var(--transition-normal);
 }
 
-.continue-card:hover {
-  border-color: var(--color-accent-light);
-  background-color: var(--color-base-sub-light);
+@media (hover: hover) and (pointer: fine) {
+  .continue-card:hover {
+    border-color: var(--color-accent-light);
+    background-color: var(--color-base-sub-light);
+  }
 }
 
 .continue-type {
@@ -1492,8 +1574,10 @@
   transition: color var(--transition-fast);
 }
 
-.shelf-refresh:hover {
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .shelf-refresh:hover {
+    color: var(--color-text);
+  }
 }
 
 /* Copies the .filter-tabs horizontal-scroll idiom. */
@@ -1543,12 +1627,6 @@
   font-size: var(--font-xs);
   line-height: 1;
   cursor: pointer;
-  opacity: 0.6;
-  transition: opacity var(--transition-fast);
-}
-
-.shelf-dismiss:hover {
-  opacity: 1;
 }
 
 .shelf-title {

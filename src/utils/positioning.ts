@@ -143,6 +143,18 @@ interface AnchoredMenuOptions {
   anchor: { top: number; bottom: number };
   /** The menu's natural (unconstrained) height. */
   menuHeight: number;
+  /**
+   * Height used only to choose the side (defaults to `menuHeight`). A loading
+   * menu passes the height it is about to grow to, so the side it opens on
+   * still fits once the content arrives.
+   */
+  sideHeight?: number;
+  /**
+   * A side chosen earlier for the same anchor. It is kept while it has at least
+   * `minHeight` of room (the body scrolls instead), so growing content never
+   * makes the menu jump across the word.
+   */
+  lockedPlacement?: 'below' | 'above' | null;
   preferred?: 'below' | 'above';
   viewportHeight: number;
   /** Space reserved at the bottom (browser bar / safe area). */
@@ -172,6 +184,8 @@ interface AnchoredMenuResult {
 export function placeAnchoredMenu({
   anchor,
   menuHeight,
+  sideHeight = menuHeight,
+  lockedPlacement = null,
   preferred = 'below',
   viewportHeight,
   bottomInset = 0,
@@ -187,8 +201,9 @@ export function placeAnchoredMenu({
   const other = preferred === 'below' ? 'above' : 'below';
 
   let placement: 'below' | 'above';
-  if (menuHeight <= space[preferred]) placement = preferred;
-  else if (menuHeight <= space[other]) placement = other;
+  if (lockedPlacement && space[lockedPlacement] >= minHeight) placement = lockedPlacement;
+  else if (sideHeight <= space[preferred]) placement = preferred;
+  else if (sideHeight <= space[other]) placement = other;
   else placement = spaceBelow >= spaceAbove ? 'below' : 'above';
 
   const usable = Math.max(0, maxBottom - minTop);

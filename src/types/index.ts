@@ -10,6 +10,7 @@ export type {
   BBox,
   SelectionRect,
   VocabularyAnalysis,
+  WordForm,
   GrammarAnalysis,
   GrammarPattern,
   YouTubeData,

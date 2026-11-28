@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react';
 import { scrapMessage, unscrapMessage } from '../../services/chat';
 import { useTranslation } from '../../i18n';
 import InteractiveMessageText from '../../components/chat/InteractiveMessageText';
+import { useToast } from '../../components/feedback';
 
 export default function ChatLog({ messages, onScrapToggle, streamingText = '', interactive, onWordPress, onSentenceLongPress, onPressStart, onPressEndNoMenu }) {
   const { ko } = useTranslation();
+  const toast = useToast();
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -21,7 +23,11 @@ export default function ChatLog({ messages, onScrapToggle, streamingText = '', i
       onScrapToggle?.();
     } catch {
       // Don't fail silently - the user thinks the message was saved otherwise.
-      alert('저장에 실패했습니다. 네트워크를 확인하고 다시 시도해 주세요.');
+      toast.show({
+        tone: 'error',
+        message: message.is_scrapped ? '저장 해제하지 못했어요.' : '메시지를 저장하지 못했어요.',
+        action: { label: '다시 시도', onClick: () => handleScrapToggle(message) },
+      });
     }
   }
 
@@ -39,14 +45,14 @@ export default function ChatLog({ messages, onScrapToggle, streamingText = '', i
       {messages.map((message) => (
         <div
           key={message.id || message.tempId}
-          className={`chat-message ${message.role}`}
+          className={`chat-message ${message.role}${message.local ? ' error' : ''}`}
         >
           <div className="message-avatar">
             {message.role === 'user' ? 'U' : 'AI'}
           </div>
           <div className="message-content">
             <div className="message-text">
-              {interactive ? (
+              {interactive && !message.local ? (
                 <InteractiveMessageText
                   text={message.message}
                   onWordPress={onWordPress}
@@ -62,7 +68,7 @@ export default function ChatLog({ messages, onScrapToggle, streamingText = '', i
                 onClick={() => handleScrapToggle(message)}
                 title={message.is_scrapped ? ko('chat.removeBookmark') : ko('chat.bookmark')}
               >
-                {message.is_scrapped ? 'Saved' : 'Save'}
+                {message.is_scrapped ? '저장됨' : '저장'}
               </button>
             )}
           </div>

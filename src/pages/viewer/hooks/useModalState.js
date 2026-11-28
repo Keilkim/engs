@@ -8,8 +8,6 @@ import { useState, useCallback, useRef } from 'react';
  * - 'contextMenu'
  * - 'annotationPopover'
  * - 'vocabTooltip'
- * - 'grammarTooltip'
- * - 'vocabDeleteConfirm'
  * - 'wordMenu'
  */
 export function useModalState() {

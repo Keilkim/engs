@@ -1,5 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { isBookmarkSwipe } from '../../../utils/readingBookmark';
+import { rubberbandClamp, unrubberbandClamp, releaseVelocity, prefersReducedMotion } from './gesturePhysics';
+
+// Press feedback timings (ms from touch-down). The word lights up only after a
+// beat, so a touch that turns into a scroll never flashes a highlight; the
+// sentence then fades in toward the long-press, so the finger sees grammar
+// mode coming before it lands.
+const PRESS_WORD_DELAY = 90;
+const PRESS_SENTENCE_DELAY = 200;
+// Finger samples kept for the release velocity.
+const VELOCITY_SAMPLES = 4;
 
 /**
  * Hook for mobile touch state machine
@@ -9,11 +19,16 @@ import { isBookmarkSwipe } from '../../../utils/readingBookmark';
 export function useTouchStateMachine({
   imageContainerRef,
   containerNode, // published by Viewer's callback ref; changes when the container mounts/swaps
-  zoomScale, setZoomScale,
-  panOffset, setPanOffset,
-  clampPanOffset,
+  zoomScale,
+  // From useViewTransform
+  transformRef, showTransform, getPanBounds,
+  cancelMotion, releasePan, zoomTo, settle,
   activeModal,
+  penModeActive,
   handleWordTap,
+  // Press feedback: (clientX, clientY) → { word, sentence } rects in page %,
+  // drawn through pressHighlightRef ({ show, grow, clear }).
+  getPressPreview, pressHighlightRef,
   onBookmarkSwipe,
   handleImagePointerDown,
   handleImagePointerMove,
@@ -41,13 +56,16 @@ export function useTouchStateMachine({
   // ref. Previously pinch/pan (which change zoomScale/panOffset every frame)
   // forced the effect to tear down and re-add listeners on every frame.
   // The ref is updated in an effect (after render) so the touch handlers, which
-  // only run on user interaction, always see the latest props.
-  const propsRef = useRef({
-    zoomScale, setZoomScale,
-    panOffset, setPanOffset,
-    clampPanOffset,
+  // only run on user interaction, always see the latest props. What is on
+  // screen right now is read from transformRef instead, which never lags.
+  const latestProps = {
+    zoomScale,
+    transformRef, showTransform, getPanBounds,
+    cancelMotion, releasePan, zoomTo, settle,
     activeModal,
+    penModeActive,
     handleWordTap,
+    getPressPreview, pressHighlightRef,
     onBookmarkSwipe,
     handleImagePointerDown,
     handleImagePointerMove,
@@ -56,23 +74,10 @@ export function useTouchStateMachine({
     twoFingerPanRef,
     triggerShake,
     getPages, currentPage, setCurrentPage,
-  });
+  };
+  const propsRef = useRef(latestProps);
   useEffect(() => {
-    propsRef.current = {
-      zoomScale, setZoomScale,
-      panOffset, setPanOffset,
-      clampPanOffset,
-      activeModal,
-      handleWordTap,
-      onBookmarkSwipe,
-      handleImagePointerDown,
-      handleImagePointerMove,
-      singleFingerPanRef,
-      pinchStartRef,
-      twoFingerPanRef,
-      triggerShake,
-      getPages, currentPage, setCurrentPage,
-    };
+    propsRef.current = latestProps;
   });
 
   useEffect(() => {
@@ -85,9 +90,43 @@ export function useTouchStateMachine({
     const DOUBLE_TAP_DELAY = 300;
     const DOUBLE_TAP_DISTANCE = 50;
 
+    // ---- Press feedback -------------------------------------------------
+    const clearPress = (state) => {
+      clearTimeout(state.pressTimer);
+      clearTimeout(state.growTimer);
+      state.pressTimer = null;
+      state.growTimer = null;
+      state.preview = null;
+      propsRef.current.pressHighlightRef?.current?.clear();
+    };
+    const showPressWord = (state, x, y) => {
+      const preview = propsRef.current.getPressPreview?.(x, y);
+      if (!preview) return null;
+      state.preview = preview;
+      propsRef.current.pressHighlightRef?.current?.show(preview.word);
+      return preview;
+    };
+    const schedulePress = (state, x, y) => {
+      clearPress(state);
+      state.pressTimer = setTimeout(() => {
+        state.pressTimer = null;
+        const preview = showPressWord(state, x, y);
+        if (!preview?.sentence?.length || prefersReducedMotion()) return;
+        state.growTimer = setTimeout(() => {
+          state.growTimer = null;
+          propsRef.current.pressHighlightRef?.current?.grow(preview.sentence);
+        }, PRESS_SENTENCE_DELAY - PRESS_WORD_DELAY);
+      }, PRESS_WORD_DELAY);
+    };
+
     const handleTouchStart = (e) => {
       const p = propsRef.current;
       const state = touchState.current;
+      clearPress(state);
+      // A touch that lands while the page is still gliding or springing back
+      // just stops it where it is, like native scrolling: it never counts as a
+      // tap or a long-press.
+      const caughtMotion = p.cancelMotion();
       if (e.target.closest?.('[data-reading-bookmark]')) {
         clearTimeout(state.timer);
         state.timer = null;
@@ -112,14 +151,21 @@ export function useTouchStateMachine({
       }
 
       const touch = e.touches[0];
+      const live = p.transformRef.current;
 
-      // 확대 상태면 패닝 준비
-      if (p.zoomScale > 1) {
+      // 확대 상태면 패닝 준비 (from what is on screen, which a caught glide or
+      // the rubber band may have left past the edge)
+      if (live.s > 1) {
+        const bounds = p.getPanBounds(live.s);
         p.singleFingerPanRef.current = {
           startX: touch.clientX,
           startY: touch.clientY,
-          startPanX: p.panOffset.x,
-          startPanY: p.panOffset.y,
+          scale: live.s,
+          bounds,
+          rawStartX: unrubberbandClamp(live.x, bounds.minX, bounds.maxX, bounds.width),
+          rawStartY: unrubberbandClamp(live.y, bounds.minY, bounds.maxY, bounds.height),
+          samples: [{ t: e.timeStamp, x: touch.clientX, y: touch.clientY }],
+          active: false,
         };
       }
 
@@ -133,6 +179,7 @@ export function useTouchStateMachine({
 
       // 이전 타이머 정리 & 새 터치 시작
       if (state.timer) clearTimeout(state.timer);
+      state.timer = null;
       state.startTime = Date.now();
       state.startX = touch.clientX;
       state.startY = touch.clientY;
@@ -140,12 +187,23 @@ export function useTouchStateMachine({
       state.actionExecuted = false;
       state.multiTouch = false;
       state.startZoomScale = p.zoomScale;
+      state.caughtMotion = caughtMotion;
+      if (caughtMotion) {
+        lastTapRef.current = null;
+        return;
+      }
+
+      if (!p.penModeActive) schedulePress(state, touch.clientX, touch.clientY);
 
       // 롱프레스 타이머 (500ms)
       state.timer = setTimeout(() => {
         if (!state.moved) {
           state.actionExecuted = true;
           state.timer = null;
+          // Haptic tick on the frame grammar mode commits (Android; iOS
+          // Safari has no vibration API), only when there is a word under it.
+          if (state.preview) navigator.vibrate?.(8);
+          clearPress(state);
           propsRef.current.handleWordTap(state.startX, state.startY, true);
         }
       }, LONG_PRESS_DURATION);
@@ -158,6 +216,7 @@ export function useTouchStateMachine({
 
       // 2손가락 → pinch zoom
       if (e.touches.length >= 2) {
+        clearPress(state);
         state.multiTouch = true;
         state.actionExecuted = true;
         e.preventDefault();
@@ -168,23 +227,31 @@ export function useTouchStateMachine({
 
       const touch = e.touches[0];
 
-      // 확대 상태 패닝
-      if (p.zoomScale > 1 && p.singleFingerPanRef.current) {
-        const deltaX = touch.clientX - p.singleFingerPanRef.current.startX;
-        const deltaY = touch.clientY - p.singleFingerPanRef.current.startY;
+      // 확대 상태 패닝: 1:1 with the finger; past an edge the page follows
+      // with growing resistance (rubber band) instead of stopping dead.
+      const pan = p.singleFingerPanRef.current;
+      if (pan) {
+        const deltaX = touch.clientX - pan.startX;
+        const deltaY = touch.clientY - pan.startY;
 
-        if (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) {
+        if (pan.active || Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) {
           e.preventDefault();
+          pan.active = true;
           state.moved = true;
+          lastTapRef.current = null;
+          clearPress(state);
           if (state.timer) {
             clearTimeout(state.timer);
             state.timer = null;
           }
-          p.setPanOffset(p.clampPanOffset(
-            p.singleFingerPanRef.current.startPanX + deltaX,
-            p.singleFingerPanRef.current.startPanY + deltaY,
-            p.zoomScale
-          ));
+          pan.samples.push({ t: e.timeStamp, x: touch.clientX, y: touch.clientY });
+          if (pan.samples.length > VELOCITY_SAMPLES) pan.samples.shift();
+          const b = pan.bounds;
+          p.showTransform({
+            s: pan.scale,
+            x: rubberbandClamp(pan.rawStartX + deltaX, b.minX, b.maxX, b.width),
+            y: rubberbandClamp(pan.rawStartY + deltaY, b.minY, b.maxY, b.height),
+          });
           return;
         }
       }
@@ -198,6 +265,7 @@ export function useTouchStateMachine({
       if (deltaX > TAP_MOVE_THRESHOLD || deltaY > TAP_MOVE_THRESHOLD) {
         lastTapRef.current = null;
         state.moved = true;
+        clearPress(state);
         if (state.timer) {
           clearTimeout(state.timer);
           state.timer = null;
@@ -205,7 +273,7 @@ export function useTouchStateMachine({
       }
     };
 
-    const handleTouchEnd = (e) => {
+    const endTouch = (e) => {
       const p = propsRef.current;
       const state = touchState.current;
       if (state.ignored) return;
@@ -218,16 +286,38 @@ export function useTouchStateMachine({
 
       // 2손가락 pinch 종료 → 남은 손가락의 후속 이벤트 차단
       if (p.pinchStartRef.current || p.twoFingerPanRef.current) {
+        const pinch = p.pinchStartRef.current;
         p.pinchStartRef.current = null;
         p.twoFingerPanRef.current = null;
         state.actionExecuted = true;
+        clearPress(state);
+        // A pinch past the zoom limits springs back around where the fingers were.
+        p.settle(pinch ? { x: pinch.focalX, y: pinch.focalY } : null);
+        return;
+      }
+
+      // 확대 패닝 종료 → the page keeps the finger's velocity and glides to a
+      // stop, springing back from any edge it passed.
+      const pan = p.singleFingerPanRef.current;
+      p.singleFingerPanRef.current = null;
+      if (pan?.active) {
+        clearPress(state);
+        e.preventDefault();
+        p.releasePan(releaseVelocity(pan.samples, e.timeStamp));
         return;
       }
 
       // 이미 롱프레스 실행됨 → 무시
       if (state.actionExecuted) {
         e.preventDefault();
-        p.singleFingerPanRef.current = null;
+        clearPress(state);
+        return;
+      }
+
+      // The touch only stopped a glide: not a tap.
+      if (state.caughtMotion && !state.moved) {
+        e.preventDefault();
+        clearPress(state);
         return;
       }
 
@@ -252,34 +342,42 @@ export function useTouchStateMachine({
 
               if (timeSince < DOUBLE_TAP_DELAY && distX < DOUBLE_TAP_DISTANCE && distY < DOUBLE_TAP_DISTANCE) {
                 lastTapRef.current = null;
-                p.setZoomScale(1);
-                p.setPanOffset({ x: 0, y: 0 });
-                p.singleFingerPanRef.current = null;
+                clearPress(state);
+                p.zoomTo(1);
                 return;
               }
             }
 
-            // 첫 탭 기록 & 딜레이 후 단일 탭 처리 (더블탭 여부 확인 대기)
+            // 첫 탭 기록 & 딜레이 후 단일 탭 처리 (더블탭 여부 확인 대기).
+            // Keep the tapped word lit through the wait so the tap visibly
+            // landed (a quick tap lifts before the press delay).
+            clearTimeout(state.pressTimer);
+            clearTimeout(state.growTimer);
+            state.pressTimer = null;
+            state.growTimer = null;
+            if (!state.preview && !p.penModeActive) showPressWord(state, state.startX, state.startY);
             lastTapRef.current = { time: now, x: state.startX, y: state.startY };
             const tapX = state.startX;
             const tapY = state.startY;
 
             setTimeout(() => {
               if (lastTapRef.current && Date.now() - lastTapRef.current.time >= DOUBLE_TAP_DELAY) {
-                propsRef.current.handleWordTap(tapX, tapY, false);
                 lastTapRef.current = null;
+                clearPress(touchState.current);
+                propsRef.current.handleWordTap(tapX, tapY, false);
               }
             }, DOUBLE_TAP_DELAY);
           } else {
             // 비확대: 즉시 단어 탭 처리
             lastTapRef.current = null;
+            clearPress(state);
             p.handleWordTap(state.startX, state.startY, false);
           }
-
-          p.singleFingerPanRef.current = null;
           return;
         }
       }
+
+      clearPress(state);
 
       // 스와이프 감지 (움직임 있고, 확대 안된 상태)
       const end = e.changedTouches?.[0];
@@ -290,7 +388,6 @@ export function useTouchStateMachine({
       })) {
         e.preventDefault();
         lastTapRef.current = null;
-        p.singleFingerPanRef.current = null;
         p.onBookmarkSwipe?.(state.startX, state.startY);
         return;
       }
@@ -313,8 +410,13 @@ export function useTouchStateMachine({
           }
         }
       }
+    };
 
-      p.singleFingerPanRef.current = null;
+    const handleTouchEnd = (e) => {
+      endTouch(e);
+      // With every finger up, nothing may stay past a limit (e.g. a touch that
+      // caught a settle mid-way and lifted without moving).
+      if (e.touches.length === 0) propsRef.current.settle();
     };
 
     const handleTouchCancel = () => {
@@ -322,11 +424,13 @@ export function useTouchStateMachine({
       clearTimeout(state.timer);
       state.timer = null;
       state.actionExecuted = true;
+      clearPress(state);
       lastTapRef.current = null;
       const p = propsRef.current;
       p.singleFingerPanRef.current = null;
       p.pinchStartRef.current = null;
       p.twoFingerPanRef.current = null;
+      p.settle();
     };
 
     container.addEventListener('touchstart', handleTouchStart, { passive: false });
@@ -340,6 +444,7 @@ export function useTouchStateMachine({
       container.removeEventListener('touchend', handleTouchEnd);
       container.removeEventListener('touchcancel', handleTouchCancel);
       clearTimeout(gestureState.timer);
+      clearPress(gestureState);
       lastTapRef.current = null;
     };
     // Re-register when the container node mounts or the layout swaps it.

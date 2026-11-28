@@ -1,16 +1,23 @@
 import { useState, useRef, useEffect } from 'react';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { useConfirm } from '../feedback';
 import { createSource, createYouTubeSource, uploadFile, deleteSource, removeUploadedFile } from '../../services/source';
 import { convertPdfToImages } from '../../utils/pdfUtils';
-import { generateThumbnailFromPage, ocrAllPages, prepareWebCapture } from './sourceHelpers';
-import { parseYouTubeUrl, getYouTubeMetadata, fetchYouTubeCaptions, transcribeYouTubeWithWhisper, isWhisperAvailable, buildWhisperConfirmText, mapWhisperError } from '../../services/ai/youtube';
+import { makeThumbnailBlob, ocrAllPages, prepareWebCapture, storeThumbnail } from './sourceHelpers';
+import { getYouTubeMetadata, fetchYouTubeCaptions, transcribeYouTubeWithWhisper, isWhisperAvailable, buildWhisperConfirm, mapWhisperError } from '../../services/ai/youtube';
 import { TranslatableText } from '../translatable';
+import { SkeletonImage } from '../Skeleton';
+import { userFacingMessage } from '../../i18n/userMessage';
 import { apiFetch } from '../../services/apiFetch';
 import { readBlobAsDataURL } from '../../utils/abort';
 import { createImportTask } from './importTask';
 import { captureSessionScope, assertSessionScope } from '../../services/sessionScope';
+import { classifyMediaUrl, extractUrl } from '../../lib/mediaUrl';
+import { largePdfWarning, pdfProxyMessage, withPdfText } from './importRules';
 
 // Discovery-added PDFs ingest only an OVERVIEW (keeps the inline `pages` insert small;
-// interest-matching needs only the top pages). Manual uploads still ingest every page.
+// interest-matching needs only the top pages). Manual uploads and pasted links ingest
+// every page; an overview records the full page count so the viewer can say so.
 const OVERVIEW_PAGES = 3;
 
 // A remote URL is a PDF if its path ends in .pdf (query string tolerated).
@@ -22,31 +29,57 @@ function isPdfUrl(u) {
   }
 }
 
-// 준비 단계 상태 문자열 → 한국어 라벨 + 진행률(% — "x/y"가 있으면 계산).
-function formatStep(status) {
-  if (!status) return { label: '처리 중...', percent: null };
-  const frac = status.match(/(\d+)\s*\/\s*(\d+)/);
-  const percent = frac ? Math.min(100, Math.round((Number(frac[1]) / Number(frac[2])) * 100)) : null;
-  const s = status.toLowerCase();
-  let label = status;
-  if (s.startsWith('converting page')) label = `PDF 페이지 변환 중${frac ? ` (${frac[1]}/${frac[2]})` : ''}`;
-  else if (s.startsWith('ocr')) label = `글자 인식 중${frac ? ` (${frac[1]}/${frac[2]})` : ''}`;
-  else if (s.includes('uploading')) label = '파일 업로드 중...';
-  else if (s.includes('generating preview')) label = '미리보기 생성 중...';
-  else if (s.includes('generating thumbnail')) label = '썸네일 생성 중...';
-  else if (s.includes('capturing')) label = '웹페이지 캡처 중...';
-  else if (s.includes('saving youtube')) label = '유튜브 저장 중...';
-  else if (s.includes('saving')) label = '저장 중...';
-  else if (s.includes('transcrib')) label = '음성 인식 중...';
-  return { label, percent };
+// Import progress is reported as a step key (plus pages done/total for page loops),
+// never as display text, so the progress block is the one place that words a step
+// and nothing English can leak onto the screen.
+const STEP_LABELS = {
+  preview: '미리보기 만드는 중',
+  convert: 'PDF 페이지 변환 중',
+  ocr: '글자 인식 중',
+  thumbnail: '썸네일 만드는 중',
+  capture: '웹페이지 담는 중',
+  fetchPdf: 'PDF 불러오는 중',
+  upload: '파일 올리는 중',
+  save: '저장 중',
+  saveYoutube: '유튜브 영상 저장 중',
+  transcribe: '음성 인식으로 자막 만드는 중',
+  cancel: '취소하는 중',
+};
+
+function formatStep(progress) {
+  if (!progress) return { label: '준비 중…', percent: null };
+  const base = STEP_LABELS[progress.step] || '처리 중';
+  const { done, total } = progress;
+  if (!(total > 0) || !Number.isFinite(done)) return { label: `${base}…`, percent: null };
+  const current = Math.min(total, done + 1);
+  return { label: `${base} (${current}/${total})`, percent: Math.min(100, Math.round((done / total) * 100)) };
+}
+
+// Progress callbacks for helpers that still speak in strings (they are shared with
+// other screens). The step comes from which helper is running, never from the text.
+// A page loop with a known length counts its own calls (each call starts a page).
+function pageProgress(report, step, total) {
+  let started = 0;
+  return () => report({ step, done: started++, total });
+}
+
+// convertPdfToImages learns the page count only after opening the file, and states it
+// as "i/n" in its message; only those two numbers are read.
+function pdfPageProgress(report) {
+  return status => {
+    const [, page, total] = /(\d+)\s*\/\s*(\d+)/.exec(String(status)) || [];
+    report(total ? { step: 'convert', done: Number(page) - 1, total: Number(total) } : { step: 'convert' });
+  };
 }
 
 export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl = null, initialKind = null, initialTitle = null, fromShelf = false }) {
+  const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState('file'); // 'file' | 'link'
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [loading, setLoading] = useState(false);
-  const [loadingStatus, setLoadingStatus] = useState('');
+  const [loadingStatus, setLoadingStatus] = useState(null); // { step, done?, total? }
+  const [loadingKind, setLoadingKind] = useState(null); // 'save' | 'transcribe': which button is busy
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
   const taskRef = useRef(null);
@@ -75,7 +108,8 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       sequence.current++;
       setLoading(false);
       setCancelling(false);
-      setLoadingStatus('');
+      setLoadingStatus(null);
+      setLoadingKind(null);
     };
   }, [isOpen]);
 
@@ -93,17 +127,24 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialUrl]);
 
+  // Escape behaves like an overlay tap, so an in-flight import keeps running.
+  const dialogRef = useDialogFocus(isOpen, { onEscape: () => handleOverlayClick() });
+
   if (!isOpen) return null;
 
-  // 3-way link kind: an explicit shelf hint wins; otherwise sniff youtube → .pdf → web.
-  // Routes both the live preview and the submit action so a link can never be saved as
-  // the wrong type (a pasted .pdf no longer becomes an APIFlash screenshot).
-  const linkKind =
-    kindOverrideRef.current ||
-    (parseYouTubeUrl(url) ? 'youtube' : isPdfUrl(url) ? 'pdf' : 'web');
+  // Link kind: what the URL itself says always wins for video (a discovery card's
+  // 'web' label must never turn a video into a screenshot); the shelf hint only
+  // chooses between pdf and web. Routes both the live preview and the submit action.
+  // Pasted share text ("제목 https://…") is reduced to its link once; every route below
+  // classifies, fetches and saves that link, never the surrounding text.
+  const link = extractUrl(url);
+  const media = classifyMediaUrl(link);
+  const linkKind = media
+    ? (media.provider === 'youtube' ? 'youtube' : 'embed')
+    : (kindOverrideRef.current === 'pdf' || isPdfUrl(link)) ? 'pdf' : 'web';
   const isYoutube = linkKind === 'youtube';
 
-  async function runImport(work, closeOnSuccess = true) {
+  async function runImport(work, closeOnSuccess = true, kind = 'save') {
     if (taskRef.current) return;
     const task = createImportTask({
       removeSource: id => {
@@ -117,11 +158,13 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     });
     taskRef.current = task;
     setLoading(true);
+    setLoadingKind(kind);
+    setLoadingStatus(null);
     setCancelling(false);
     setError('');
     setWarning('');
-    const report = status => {
-      if (taskRef.current === task && !task.signal.aborted) setLoadingStatus(status);
+    const report = progress => {
+      if (taskRef.current === task && !task.signal.aborted) setLoadingStatus(progress);
     };
     let succeeded = false;
     let failure = null;
@@ -143,7 +186,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       try {
         await task.rollback();
       } catch (cleanupError) {
-        failure = new Error(`저장된 자료를 정리하지 못했어요. 연결을 확인해 주세요. ${cleanupError.message || ''}`);
+        failure = new Error('저장하다 만 자료를 정리하지 못했어요. 연결을 확인한 뒤 서재를 다시 열어 주세요.', { cause: cleanupError });
       }
     } finally {
       sessionSignal?.removeEventListener('abort', task.cancel);
@@ -151,10 +194,12 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
         taskRef.current = null;
         setLoading(false);
         setCancelling(false);
-        setLoadingStatus('');
-        if (failure) setError(failure.message || '자료를 추가하지 못했어요.');
+        setLoadingStatus(null);
+        setLoadingKind(null);
+        // Our own lines are shown as written; a raw database/Storage/network error never is.
+        if (failure) setError(userFacingMessage(failure, { fallback: '자료를 추가하지 못했어요. 잠시 후 다시 시도해 주세요.' }));
         else if (succeeded && closeOnSuccess) {
-          onSuccess();
+          onSuccess(task.saved);
           handleClose();
         } else if (task.closeWhenDone) handleClose();
       }
@@ -170,7 +215,20 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     task.closeWhenDone ||= closeWhenDone;
     task.cancel();
     setCancelling(true);
-    setLoadingStatus('취소 중...');
+    setLoadingStatus({ step: 'cancel' });
+  }
+
+  // The card preview is uploaded right before its row is written. A saved row's
+  // file goes with the row on rollback (deleteSource); one whose row never got
+  // saved is removed here.
+  async function saveWithThumbnail(task, preview, persist) {
+    const { thumbnail, path } = await storeThumbnail(preview, { signal: task.signal, sessionScope: task.sessionScope });
+    try {
+      return await task.save(() => persist(thumbnail));
+    } catch (err) {
+      if (path && !task.saved) await removeUploadedFile(path, undefined, task.sessionScope).catch(() => {});
+      throw err;
+    }
   }
 
   async function handleFileUpload(e) {
@@ -183,37 +241,36 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       const { signal } = task;
       const fileType = file.type.includes('pdf') ? 'pdf' : 'image';
       // Prepare locally first: conversion failures/cancellation leave no upload.
-      report('Generating preview...');
-      const pages = fileType === 'image'
-        ? [await readBlobAsDataURL(file, signal)]
-        : await convertPdfToImages(file, report, undefined, signal);
+      report({ step: 'preview' });
+      const pdf = fileType === 'image'
+        ? { images: [await readBlobAsDataURL(file, signal)] }
+        : await convertPdfToImages(file, pdfPageProgress(report), undefined, signal);
+      const pages = pdf.images;
       signal.throwIfAborted();
       if (!pages.length) throw new Error('파일에서 페이지를 읽지 못했어요.');
-      if (pages.length > 30) {
-        setWarning(`이 PDF는 ${pages.length}페이지로 용량이 커서 저장에 실패할 수 있어요. 실패하면 더 적은 페이지로 나눠서 올려보세요.`);
-      }
-      report('Generating thumbnail...');
-      const screenshot = await generateThumbnailFromPage(pages[0], signal);
-      const ocrData = await ocrAllPages(pages, report, signal);
+      setWarning(largePdfWarning(pages.length));
+      report({ step: 'thumbnail' });
+      const preview = await makeThumbnailBlob(pages[0], signal);
+      const ocrData = withPdfText(await ocrAllPages(pages, pageProgress(report, 'ocr', pages.length), signal), pdf);
       signal.throwIfAborted();
-      report('Uploading file...');
+      report({ step: 'upload' });
       const uploaded = await uploadFile(file, undefined, signal, task.sessionScope);
       task.trackUpload(uploaded.path);
       signal.throwIfAborted();
-      report('Saving source...');
-      await task.save(() => createSource({
+      report({ step: 'save' });
+      await saveWithThumbnail(task, preview, thumbnail => createSource({
         title: title || file.name,
         type: fileType,
         file_path: uploaded.url,
-        screenshot,
+        thumbnail,
         pages: JSON.stringify(pages),
         ocr_data: ocrData,
       }, task.sessionScope));
     });
   }
 
-  // Single link input: detect YouTube vs. web page. YouTube links load a
-  // preview + captions; plain web links go straight to the screenshot path.
+  // Single link input. YouTube links load a preview + captions; every other kind
+  // (other video hosts, PDF, web) needs nothing preloaded.
   async function handleLinkChange(inputUrl) {
     const seq = ++linkSeqRef.current;
 
@@ -227,15 +284,18 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     // A discovery-forced title (forcedTitleRef) is kept — it's the real content title.
     if (!titleTouched && !forcedTitleRef.current) setTitle('');
 
-    const parsed = parseYouTubeUrl(inputUrl);
-    if (!parsed) return; // plain web URL → nothing to preload; handled on capture
+    const media = classifyMediaUrl(extractUrl(inputUrl));
+    if (media?.provider !== 'youtube') return;
+    const videoId = media.id;
 
     try {
       setCaptionStatus('loading');
-      const metadata = await getYouTubeMetadata(parsed.video_id);
+      // Resolves (with fallback metadata) when the lookup itself is flaky; throws only
+      // when YouTube says this id is not a video.
+      const metadata = await getYouTubeMetadata(videoId);
       if (seq !== linkSeqRef.current) return; // a newer URL was entered; ignore stale response
       setYoutubePreview({
-        videoId: parsed.video_id,
+        videoId,
         title: metadata.title,
         author: metadata.author,
         authorUrl: metadata.author_url,
@@ -246,7 +306,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       if (!titleTouched && !forcedTitleRef.current) setTitle(metadata.title);
 
       try {
-        const captions = await fetchYouTubeCaptions(parsed.video_id);
+        const captions = await fetchYouTubeCaptions(videoId);
         if (seq !== linkSeqRef.current) return; // stale response, discard
         setVideoDuration(captions.durationSec || 0);
         // Capture channelId + duration whether or not captions exist, so the shelf
@@ -266,15 +326,20 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
         setCaptionStatus('error');
         setError('자막을 불러오지 못했어요. 잠시 후 다시 시도하거나, 자막 없이 저장/음성 인식을 이용해 주세요.');
       }
-    } catch {
+    } catch (err) {
       if (seq !== linkSeqRef.current) return;
+      if (err?.code === 'video_not_found') {
+        setCaptionStatus('');
+        setError('이 주소에서 유튜브 영상을 찾지 못했어요. 영상 링크가 맞는지 확인해 주세요.');
+        return;
+      }
       setCaptionStatus('error');
       setError('유튜브 정보를 불러오지 못했어요. 링크를 확인하고 다시 시도해 주세요.');
     }
   }
 
   async function saveYoutube(task, report) {
-    report('Saving YouTube source...');
+    report({ step: 'saveYoutube' });
     await task.save(() => createYouTubeSource({
       title: title || youtubePreview.title,
       youtubeData: {
@@ -293,64 +358,85 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
   }
 
   async function captureWeb(task, report) {
-    const capture = await prepareWebCapture(url, report, task.signal);
-    report('Saving source...');
-    await task.save(() => createSource({
+    // One step for the whole capture (screenshot, thumbnail, reading its text).
+    report({ step: 'capture' });
+    const { thumbnail: preview, ...capture } = await prepareWebCapture(link, undefined, task.signal);
+    report({ step: 'save' });
+    await saveWithThumbnail(task, preview, thumbnail => createSource({
       ...capture,
-      title: title || url.trim(),
-      file_path: url.trim(),
+      thumbnail,
+      title: title || link,
+      file_path: link,
       to_read: fromShelf,
     }, task.sessionScope));
   }
 
-  // Prepare a remote PDF overview. Only preparation failures can fall back to a
-  // screenshot; cancellation or a failed database write must never start another import.
+  // A video post from a host without captions (e.g. Instagram) is saved as a link to
+  // its canonical post and played through the host's embed — never screenshotted.
+  async function saveVideoLink(task, report) {
+    const post = classifyMediaUrl(link);
+    report({ step: 'save' });
+    await task.save(() => createSource({
+      title: title || `${post.label} 영상`,
+      type: 'url',
+      file_path: post.canonicalUrl,
+      to_read: fromShelf,
+    }, task.sessionScope));
+  }
+
+  // Fetch a remote PDF through the proxy. Only a link that turns out not to be a PDF
+  // (415) is captured as a web page; size/quota/network failures are told to the user.
   async function savePdfFromUrl(task, report) {
     const { signal } = task;
-    let source;
+    report({ step: 'fetchPdf' });
+    let res;
     try {
-      report('Fetching PDF...');
-      const res = await apiFetch('/api/pdf-proxy', {
+      res = await apiFetch('/api/pdf-proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url: link }),
         signal,
         sessionScope: task.sessionScope,
       });
-      if (!res.ok) throw new Error(`pdf proxy ${res.status}`);
-      const blob = await res.blob();
-      signal.throwIfAborted();
-      const file = new File([blob], `${title || 'document'}.pdf`, { type: 'application/pdf' });
-      const pages = await convertPdfToImages(file, report, OVERVIEW_PAGES, signal);
-      signal.throwIfAborted();
-      if (!pages.length) throw new Error('PDF에서 페이지를 읽지 못했어요.');
-      report('Generating thumbnail...');
-      const screenshot = await generateThumbnailFromPage(pages[0], signal);
-      const ocrData = await ocrAllPages(pages, report, signal);
-      source = {
-        title: title || 'PDF',
-        type: 'pdf',
-        file_path: url,
-        screenshot,
-        pages: JSON.stringify(pages),
-        ocr_data: ocrData,
-        to_read: fromShelf,
-      };
     } catch (err) {
       signal.throwIfAborted();
-      console.warn('PDF-by-URL preparation failed, falling back to screenshot:', err);
+      throw new Error(pdfProxyMessage(0), { cause: err });
+    }
+    if (res.status === 415) {
       await captureWeb(task, report);
       return;
     }
-    report('Saving source...');
-    await task.save(() => createSource(source, task.sessionScope));
+    if (!res.ok) throw new Error(pdfProxyMessage(res.status, await res.json().catch(() => ({}))));
+    const blob = await res.blob();
+    signal.throwIfAborted();
+    const file = new File([blob], `${title || 'document'}.pdf`, { type: 'application/pdf' });
+    const pdf = await convertPdfToImages(file, pdfPageProgress(report), fromShelf ? OVERVIEW_PAGES : undefined, signal);
+    const pages = pdf.images;
+    signal.throwIfAborted();
+    if (!pages.length) throw new Error('PDF에서 페이지를 읽지 못했어요.');
+    setWarning(pdf.totalPages > pages.length
+      ? `미리보기로 앞 ${pages.length}페이지만 담아요 (전체 ${pdf.totalPages}페이지).`
+      : largePdfWarning(pages.length));
+    report({ step: 'thumbnail' });
+    const preview = await makeThumbnailBlob(pages[0], signal);
+    const ocrData = withPdfText(await ocrAllPages(pages, pageProgress(report, 'ocr', pages.length), signal), pdf);
+    report({ step: 'save' });
+    await saveWithThumbnail(task, preview, thumbnail => createSource({
+      title: title || 'PDF',
+      type: 'pdf',
+      file_path: link,
+      thumbnail,
+      pages: JSON.stringify(pages),
+      ocr_data: ocrData,
+      to_read: fromShelf,
+    }, task.sessionScope));
   }
 
   // Routes by URL type so YouTube ≠ screenshot can never be mixed up.
   async function handleLinkSubmit(e) {
     e.preventDefault();
-    if (!url.trim()) {
-      setError('링크를 입력해 주세요');
+    if (!link) {
+      setError(url.trim() ? '붙여넣은 내용에서 링크를 찾지 못했어요.' : '링크를 입력해 주세요');
       return;
     }
     if (linkKind === 'youtube') {
@@ -359,6 +445,8 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
         return;
       }
       await runImport(saveYoutube);
+    } else if (linkKind === 'embed') {
+      await runImport(saveVideoLink);
     } else if (linkKind === 'pdf') {
       await runImport(savePdfFromUrl);
     } else {
@@ -371,30 +459,32 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
 
     // Cost/time confirmation before kicking off a paid, potentially long transcription.
     // Quote the actual total when the duration is known (captured at preview), else per-minute.
-    const confirmed = window.confirm(buildWhisperConfirmText(videoDuration));
+    const confirmed = await confirm(buildWhisperConfirm(videoDuration));
     if (!confirmed) return;
 
     await runImport(async (task, report) => {
+      let result;
       try {
-        const result = await transcribeYouTubeWithWhisper(
-          youtubePreview.videoId, 'en', report, videoDuration, task.signal
+        result = await transcribeYouTubeWithWhisper(
+          youtubePreview.videoId, 'en', () => report({ step: 'transcribe' }), videoDuration, task.signal
         );
-        task.signal.throwIfAborted();
-        if (!result?.segments.length) throw new Error('Transcription returned no results');
-        setYoutubeCaptions(result);
-        setCaptionStatus('found');
       } catch (err) {
         task.signal.throwIfAborted();
-        throw new Error(mapWhisperError(err));
+        throw new Error(mapWhisperError(err), { cause: err });
       }
-    }, false);
+      task.signal.throwIfAborted();
+      if (!result?.segments.length) throw new Error('이 영상에서 알아들을 수 있는 말소리를 찾지 못했어요.');
+      setYoutubeCaptions(result);
+      setCaptionStatus('found');
+    }, false, 'transcribe');
   }
 
   function handleClose() {
     linkSeqRef.current++;
     setLoading(false);
     setCancelling(false);
-    setLoadingStatus('');
+    setLoadingStatus(null);
+    setLoadingKind(null);
     setUrl('');
     setTitle('');
     setError('');
@@ -420,11 +510,47 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     cancelImport(true);
   }
 
+  // The optional title. One field, placed per tab (see where it is rendered).
+  function titleField(label) {
+    return (
+      <div className="input-group">
+        <label htmlFor="source-title">{label}</label>
+        <input
+          id="source-title"
+          type="text"
+          disabled={loading}
+          value={title}
+          onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }}
+          placeholder="제목 입력"
+        />
+      </div>
+    );
+  }
+
+  // Errors and warnings sit right under the field they are about, so they stay in
+  // view on a phone instead of scrolling off above the form.
+  function fieldFeedback(errorId) {
+    return (
+      <>
+        {error && <p id={errorId} className="file-hint" role="alert"><span className="text-error">{error}</span></p>}
+        {warning && <p className="file-hint"><span className="text-warning">{warning}</span></p>}
+      </>
+    );
+  }
+
   return (
     <div className="modal-overlay" onClick={handleOverlayClick}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-source-title"
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h2><TranslatableText textKey="addSource.addNewSource">Add New Source</TranslatableText></h2>
+          <h2 id="add-source-title"><TranslatableText textKey="addSource.addNewSource">Add New Source</TranslatableText></h2>
           <button className="modal-close" onClick={handleCloseButton} aria-label={loading ? '작업 취소하고 닫기' : '닫기'}>
             ✕
           </button>
@@ -443,14 +569,9 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
             disabled={loading}
             onClick={() => setActiveTab('link')}
           >
-            링크 (YouTube / 웹)
+            <TranslatableText textKey="addSource.pasteLink">Paste a Link</TranslatableText>
           </button>
         </div>
-
-        {error && <div className="error-message">{error}</div>}
-        {warning && (
-          <div className="file-hint" style={{ color: 'var(--color-warning)', padding: '0 4px' }}>{warning}</div>
-        )}
 
         <div className="modal-body">
           {loading && (() => {
@@ -468,25 +589,14 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                   {percent != null && <span>{percent}%</span>}
                 </div>
                 <button type="button" className="prepare-cancel-button" onClick={() => cancelImport()} disabled={cancelling}>
-                  {cancelling ? '취소 중...' : '작업 취소'}
+                  {cancelling ? '취소하는 중…' : '작업 취소'}
                 </button>
               </div>
             );
           })()}
 
-          <div className="input-group">
-            <label htmlFor="title">
-              <TranslatableText textKey="addSource.titleOptional">Title (optional)</TranslatableText>
-            </label>
-            <input
-              id="title"
-              type="text"
-              disabled={loading}
-              value={title}
-              onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }}
-              placeholder="Enter a title"
-            />
-          </div>
+          {/* A file import starts the moment a file is picked, so its title comes first. */}
+          {activeTab === 'file' && titleField('제목 (선택, 비워두면 파일 이름)')}
 
           {activeTab === 'file' && (
             <div className="file-upload-area">
@@ -501,9 +611,11 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                 className="file-select-button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={loading}
+                aria-describedby={error ? 'file-error' : undefined}
               >
-                {loading ? (loadingStatus || 'Uploading...') : <TranslatableText textKey="addSource.selectFile">Select PDF or Image</TranslatableText>}
+                {loading ? '준비 중…' : <TranslatableText textKey="addSource.selectFile">Select PDF or Image</TranslatableText>}
               </button>
+              {fieldFeedback('file-error')}
               <p className="file-hint">
                 <TranslatableText textKey="addSource.supportedFormats">Supports PDF, PNG, JPG</TranslatableText>
               </p>
@@ -513,10 +625,16 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
           {activeTab === 'link' && (
             <form onSubmit={handleLinkSubmit}>
               <div className="input-group">
-                <label htmlFor="link-url">링크</label>
+                <label htmlFor="link-url"><TranslatableText textKey="addSource.linkLabel">Link</TranslatableText></label>
+                {/* Text, not type="url": pasted share text and scheme-less links ("youtu.be/…")
+                    are valid input here, and the browser's URL check would refuse them. */}
                 <input
                   id="link-url"
-                  type="url"
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   disabled={loading}
                   value={url}
                   onChange={(e) => {
@@ -525,67 +643,67 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     forcedTitleRef.current = null;
                     handleLinkChange(e.target.value);
                   }}
-                  placeholder="YouTube 또는 웹페이지 주소 붙여넣기"
+                  placeholder="유튜브·인스타그램·PDF·웹페이지 주소"
                   required
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? 'link-error' : undefined}
                 />
+                {fieldFeedback('link-error')}
               </div>
 
               {/* 링크 종류 자동 안내 */}
-              <p className="file-hint" style={{ color: isYoutube ? 'var(--color-success)' : 'var(--color-text-sub)' }}>
+              <p className={`file-hint link-kind-hint${isYoutube ? ' is-recognized' : ''}`}>
                 {url.trim()
                   ? (linkKind === 'youtube'
-                    ? '유튜브 영상으로 인식했어요 — 자막과 함께 저장돼요.'
-                    : linkKind === 'pdf'
-                      ? 'PDF 자료로 인식했어요 — 문서로 저장돼요.'
-                      : '웹페이지로 인식했어요 — 화면을 캡처해 단어와 문장을 학습할 수 있어요.')
-                  : '유튜브·PDF·웹 링크를 붙여넣으면 종류에 맞게 저장돼요.'}
+                    ? '유튜브 영상이에요. 자막과 함께 저장해요.'
+                    : linkKind === 'embed'
+                      ? `${media.label} 영상이에요. 영상을 그대로 담아 두고, 자막과 단어 학습은 아직 안 돼요.`
+                      : linkKind === 'pdf'
+                        ? 'PDF 문서예요. 페이지를 담아 문서로 저장해요.'
+                        : '웹페이지예요. 화면을 담아 두면 단어와 문장을 눌러 익힐 수 있어요.')
+                  : '유튜브·인스타그램·PDF·웹 링크를 붙여넣으면 종류에 맞게 저장돼요.'}
               </p>
 
               {/* YouTube 링크: 미리보기 + 자막 상태 */}
               {isYoutube && youtubePreview && (
-                <div className="youtube-preview" style={{ display: 'flex', gap: '12px', margin: '12px 0', padding: '12px', background: 'var(--color-base-sub-light)', borderRadius: '8px' }}>
-                  <img
-                    src={youtubePreview.thumbnail}
-                    alt=""
-                    style={{ width: '120px', height: '68px', objectFit: 'cover', borderRadius: '6px' }}
-                    onError={(e) => { e.target.style.display = 'none'; }}
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '14px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {youtubePreview.title}
-                    </div>
-                    <div style={{ fontSize: '12px', color: 'var(--color-text-sub)', marginTop: '4px' }}>
-                      {youtubePreview.author}
-                    </div>
-                    <div style={{ fontSize: '12px', marginTop: '4px' }}>
-                      {captionStatus === 'loading' && <span style={{ color: 'var(--color-text-sub)' }}>캡션 확인 중...</span>}
-                      {captionStatus === 'found' && <span style={{ color: 'var(--color-success)' }}>캡션 {youtubeCaptions?.segments?.length}개 발견</span>}
-                      {captionStatus === 'not_found' && <span style={{ color: 'var(--color-warning)' }}>캡션 없음</span>}
-                      {captionStatus === 'error' && <span style={{ color: 'var(--color-error)' }}>자막 불러오기 실패</span>}
-                    </div>
+                <div className="youtube-preview">
+                  <span className="youtube-preview-thumb">
+                    <SkeletonImage src={youtubePreview.thumbnail} alt="" />
+                  </span>
+                  <div className="youtube-preview-meta">
+                    <p className="youtube-preview-title">{youtubePreview.title}</p>
+                    <p className="youtube-preview-author">{youtubePreview.author}</p>
+                    <p className="youtube-preview-status" data-status={captionStatus} role="status">
+                      {captionStatus === 'loading' && '자막 확인 중…'}
+                      {captionStatus === 'found' && `자막 ${youtubeCaptions?.segments?.length}줄을 찾았어요`}
+                      {captionStatus === 'not_found' && '자막 없음'}
+                      {captionStatus === 'error' && '자막을 불러오지 못했어요'}
+                    </p>
                   </div>
                 </div>
               )}
 
               {isYoutube && captionStatus === 'not_found' && (
-                <p className="file-hint" style={{ color: 'var(--color-warning)', margin: '4px 0 16px', lineHeight: 1.5 }}>
+                <p className="file-hint add-source-note is-warning">
                   이 영상에는 사용할 수 있는 자막이 없어요. 음성 인식으로 자막을 만들거나, 자막 없이 먼저 저장할 수 있어요.
                 </p>
               )}
 
+              {/* Optional, and prefilled from the video's own title, so it follows the link. */}
+              {titleField('제목 (선택)')}
+
               {/* 액션 버튼 */}
               {isYoutube ? (
                 captionStatus === 'loading' ? (
-                  <button type="button" className="submit-button" disabled>캡션 확인중...</button>
+                  <button type="button" className="submit-button" disabled>자막 확인 중…</button>
                 ) : (
                   <>
                     {captionStatus === 'error' && (
                       <button
                         type="button"
-                        className="submit-button"
+                        className="submit-button is-secondary"
                         onClick={() => handleLinkChange(url)}
                         disabled={loading}
-                        style={{ background: 'transparent', border: '1px solid var(--color-accent)', marginBottom: '8px' }}
                       >
                         자막 다시 불러오기
                       </button>
@@ -593,18 +711,17 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     {(captionStatus === 'not_found' || captionStatus === 'error') && isWhisperAvailable() && (
                       <>
                         {videoDuration > 25 * 60 && (
-                          <p className="file-hint" style={{ color: 'var(--color-text-sub)', margin: '4px 0 8px', lineHeight: 1.5 }}>
-                            긴 영상({Math.round(videoDuration / 60)}분)은 여러 조각으로 나눠 전사돼요 — 시간이 좀 걸릴 수 있어요.
+                          <p className="file-hint add-source-note">
+                            긴 영상({Math.round(videoDuration / 60)}분)은 여러 조각으로 나눠 자막을 만들어요. 시간이 조금 걸릴 수 있어요.
                           </p>
                         )}
                         <button
                           type="button"
-                          className="submit-button"
+                          className="submit-button is-ai"
                           onClick={handleWhisperTranscribe}
                           disabled={loading}
-                          style={{ background: 'var(--color-ai)', marginBottom: '8px' }}
                         >
-                          {loading ? (loadingStatus || 'Transcribing...') : '음성 인식으로 자막 만들기 (Whisper)'}
+                          {loading && loadingKind === 'transcribe' ? '자막 만드는 중…' : '음성 인식으로 자막 만들기'}
                         </button>
                       </>
                     )}
@@ -613,9 +730,9 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                       className="submit-button"
                       disabled={loading || !youtubePreview}
                     >
-                      {loading
-                        ? (loadingStatus || 'Saving...')
-                        : ((captionStatus === 'not_found' || captionStatus === 'error') ? '자막 없이 저장' : 'Save')}
+                      {loading && loadingKind === 'save'
+                        ? '저장 중…'
+                        : ((captionStatus === 'not_found' || captionStatus === 'error') ? '자막 없이 저장' : '저장')}
                     </button>
                   </>
                 )
@@ -626,10 +743,12 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                   disabled={loading || !url.trim()}
                 >
                   {loading
-                    ? (loadingStatus || 'Saving...')
-                    : (linkKind === 'pdf'
-                      ? 'PDF 저장'
-                      : <TranslatableText textKey="addSource.capture">Capture</TranslatableText>)}
+                    ? '저장 중…'
+                    : linkKind === 'embed'
+                      ? '영상 저장'
+                      : linkKind === 'pdf'
+                        ? 'PDF 저장'
+                        : <TranslatableText textKey="addSource.capture">Capture</TranslatableText>}
                 </button>
               )}
             </form>

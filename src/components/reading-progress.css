@@ -1,0 +1,51 @@
+/* Glanceable reading progress on library cards: a hairline that fills with the
+   accent. No motion; it is simply drawn at the remembered spot. */
+.reading-progress {
+  display: block;
+  height: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-text) 12%, transparent);
+  pointer-events: none;
+}
+
+.reading-progress-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--color-highlight);
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left center;
+}
+
+/* On a card's artwork: pinned to its bottom edge, over a darker track so it reads
+   on any image in either theme. */
+.reading-progress.on-thumbnail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--color-base) 45%, transparent);
+}
+
+.reading-progress.on-continue {
+  width: 100%;
+  margin-top: 6px;
+}
+
+@media (prefers-contrast: more) {
+  .reading-progress {
+    height: 4px;
+  }
+}
+
+.reading-progress-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}

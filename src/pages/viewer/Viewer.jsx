@@ -1,19 +1,48 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { deleteSource } from '../../services/source';
-import { deleteAnnotation } from '../../services/annotation';
+import { deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
 import WordQuickMenu from '../../components/modals/WordQuickMenu';
+import { useUndoableDelete, withoutRow, withRow } from '../../components/modals/useUndoableDelete';
 import ChatPanel from '../../components/ChatPanel';
 import BuddyLoader from '../../components/BuddyLoader';
 import { TranslatableText } from '../../components/translatable';
-import { PenModeToggle, ColorPalette, usePenStrokes } from '../../components/pen-mode';
+import { useToast, useConfirm } from '../../components/feedback';
 import { useChat } from '../../hooks';
-import { extractOcrText } from '../../services/ai/chat';
+import { buildPageContext, pageCitationStyle } from '../../services/ai/sourceContext';
 import { useSourceData, useOcrWords, useSentenceFinder, useMinimap, useAnnotationHelpers, useModalState, useVocabularyPanel, usePageNavigation, useDesktopGestures, useTouchStateMachine } from './hooks';
 import { ImageContentView, VocabPanel } from './components';
 import WebCaptureRecovery from './components/WebCaptureRecovery';
+import EmbedVideoView from './components/EmbedVideoView';
+import LegacyVideoNotice from './components/LegacyVideoNotice';
+import ImportNotices from './components/ImportNotices';
+import { classifyMediaUrl } from '../../lib/mediaUrl';
 import { getMobileSafeAreaBottom } from '../../utils/positioning';
 import useDocumentBookmark from './hooks/useDocumentBookmark';
+import { annotationSpot, FOCUS_HIGHLIGHT_MS } from './hooks/annotationFocus';
+import { useViewTransform, MIN_ZOOM, MAX_ZOOM } from './hooks/useViewTransform';
+import { lineRects } from './components/selectionLines';
+import { userFacingMessage } from '../../i18n/userMessage';
+import { useDismissable, hasOpenLayer } from '../../hooks/useDismissable';
+import useFirstHint, { prefersPointerHints } from '../../hooks/useFirstHint';
+import FirstHint from '../../components/FirstHint';
+import { HINT_IDS, readerHintLines } from '../../services/firstHints';
+import { mayTakeShortcut } from '../../utils/keyTargets';
+import { createWheelPager, wheelDeltaPx, canScrollToward } from '../../utils/wheelPaging';
+
+// ↑/↓ scroll a long page by this much before they turn it.
+const KEY_SCROLL_PX = 64;
+const scrollBehavior = () => (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+
+// The nearest box from `node` up that can still scroll toward `delta` (a long page,
+// the viewer's own scroll area), or null: then a wheel or arrow key may turn the page.
+function scrollableToward(node, delta) {
+  for (let el = node instanceof Element ? node : null; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    const { overflowY } = getComputedStyle(el);
+    if ((overflowY === 'auto' || overflowY === 'scroll') && canScrollToward(el, delta)) return el;
+  }
+  return null;
+}
 
 export default function Viewer() {
   const { id } = useParams();
@@ -26,16 +55,14 @@ function SourceViewer({ id }) {
   // Source data (from custom hook)
   const {
     source, annotations, vocabulary, sentencePatterns, loading, error,
-    loadData, refreshAnnotations, pages, getPages,
-    setSource, setAnnotations,
+    loadData, loadArticleHighlights, pages, getPages,
+    setSource, setSourceState, setAnnotations, setVocabulary,
   } = useSourceData(id);
+  const removeUndoably = useUndoableDelete();
 
-  // Chat integration - memoize OCR text extraction (avoid re-parsing pages/OCR
-  // on every render / keystroke).
-  const sourceContext = useMemo(() => (source ? extractOcrText(source) : ''), [source]);
-  const chatHook = useChat({ sourceId: id, sourceContext, topicTitle: source?.title || '' });
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const toast = useToast();
+  const confirm = useConfirm();
   const contentRef = useRef(null);
   const imageContainerRef = useRef(null);
   // The .screenshot-container mounts only AFTER the source finishes loading (the
@@ -66,7 +93,22 @@ const zoomOrigin = { x: 0, y: 0 };
     currentPage, setCurrentPage,
     handlePrevPage, handleNextPage,
     mobileNavRef,
-  } = usePageNavigation(totalPages, id);
+  } = usePageNavigation(totalPages);
+
+  // Chat integration. The material is built when a message is sent, around the
+  // page being read and the spot scrolled to on it (a long web screenshot is
+  // one page), instead of re-parsing every page on each render.
+  const getChatContext = useCallback(() => {
+    const el = scrollContainerRef.current;
+    const y = el?.scrollHeight ? ((el.scrollTop + el.clientHeight / 2) / el.scrollHeight) * 100 : undefined;
+    return buildPageContext(source, { page: currentPage, y });
+  }, [source, currentPage]);
+  const chatHook = useChat({
+    sourceId: id,
+    sourceContext: getChatContext,
+    topicTitle: source?.title || '',
+    citationStyle: pageCitationStyle(source),
+  });
 
   // Minimap navigation (from custom hook)
   const {
@@ -88,14 +130,20 @@ const zoomOrigin = { x: 0, y: 0 };
   const twoFingerPanRef = useRef(null); // { centerX, centerY, startPanX, startPanY }
   const singleFingerPanRef = useRef(null); // For single finger panning when zoomed
 
+  // What is on screen now, its limits, and the glide/spring back to rest.
+  const {
+    transformRef, gestureTransform, setGestureTransform,
+    showTransform, clampPanOffset, getPanBounds,
+    cancelMotion, releasePan, zoomTo, settle,
+  } = useViewTransform({ imageContainerRef, zoomWrapperRef, zoomScale, setZoomScale, panOffset, setPanOffset });
+
   // Sidebar toggle state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  // Pen mode state
+  // Pen mode is switched off; saved strokes are still drawn (from the loaded annotations).
   const penModeActive = false;
   const penColor = '#0A84FF';
   const penStrokeWidth = 1;
-  const { strokes: penStrokes, addStroke: addPenStroke, removeStrokes: removePenStrokes } = usePenStrokes(id);
 
   // Note: Drawing mode removed - using tap/long-press for word selection instead
 
@@ -107,11 +155,12 @@ const zoomOrigin = { x: 0, y: 0 };
     closeModal,
     highlightVocab,
   } = useModalState();
+  // Escape closes a saved pattern's note like a tap outside does.
+  useDismissable(activeModal.type === 'patternTooltip', closeModal);
 
   // Vocabulary panel state (from custom hook)
   const {
     showVocabPanel, setShowVocabPanel,
-    deletingVocab, setDeletingVocab,
     showVocabWord,
     highlightAllContent,
   } = useVocabularyPanel(openModal, vocabulary, sentencePatterns);
@@ -119,38 +168,67 @@ const zoomOrigin = { x: 0, y: 0 };
   // OCR word data (from custom hook)
   const { ocrWords, findWordAtPoint } = useOcrWords(source, currentPage);
   const { findSentenceFromWord } = useSentenceFinder(ocrWords);
+
+  // Press feedback: the word under a finger that is still down, and the
+  // sentence a long-press would pick (drawn by PressHighlight).
+  const pressHighlightRef = useRef(null);
+  const getPressPreview = useCallback((clientX, clientY) => {
+    const target = zoomWrapperRef.current || imageContainerRef.current;
+    if (!target) return null;
+    const rect = target.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const word = findWordAtPoint(((clientX - rect.left) / rect.width) * 100, ((clientY - rect.top) / rect.height) * 100);
+    if (!word?.bbox) return null;
+    return { word: word.bbox, sentence: lineRects(findSentenceFromWord(word)?.words) };
+  }, [findWordAtPoint, findSentenceFromWord]);
+  // Opened on one saved word ('원문에서 다시 살펴보기' in review, ?focus=<annotation id>):
+  // open its page at it and let it glow, instead of the remembered reading spot.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusId = searchParams.get('focus');
+  const focus = useMemo(() => {
+    const annotation = focusId ? annotations.find(item => String(item.id) === focusId) : null;
+    const spot = annotation && annotationSpot(annotation);
+    if (!spot) return null;
+    return { ...spot, onArrive: () => {
+      highlightVocab(annotation.id, FOCUS_HIGHLIGHT_MS);
+      setSearchParams(params => { params.delete('focus'); return params; }, { replace: true });
+    } };
+  }, [focusId, annotations, highlightVocab, setSearchParams]);
   const readingBookmark = useDocumentBookmark({
     sourceId: id, source, containerNode, zoomWrapperRef, scrollContainerRef,
-    zoomScale, currentPage, setCurrentPage, totalPages,
+    zoomScale, currentPage, setCurrentPage, totalPages, focus,
   });
+
+  // The first document opened: one note beside the page on what its gestures do,
+  // shown until it is closed or one of them is used.
+  const readerHint = useFirstHint(HINT_IDS.READER, !loading && !!source);
+  const { done: finishReaderHint } = readerHint;
+  const openWordMenu = useCallback((data) => {
+    finishReaderHint();
+    openModal('wordMenu', data);
+  }, [finishReaderHint, openModal]);
+  const { saveAtPoint: saveBookmarkAt, saveAtView: saveBookmarkHere } = readingBookmark;
+  const saveBookmarkAtPoint = useCallback((x, y) => {
+    finishReaderHint();
+    saveBookmarkAt(x, y);
+  }, [finishReaderHint, saveBookmarkAt]);
+  const saveBookmarkAtView = useCallback(() => {
+    finishReaderHint();
+    saveBookmarkHere();
+  }, [finishReaderHint, saveBookmarkHere]);
 
   // Annotation helpers (from custom hook)
   const {
     isVocabularyAnnotation,
     isGrammarAnnotation,
     getVocabularyAnnotations,
-    getGrammarAnnotations,
     findAnnotationAtPoint,
+    pageAnnotations,
+    penStrokes,
   } = useAnnotationHelpers(annotations, currentPage);
 
   const menuJustOpened = useRef(false); // Prevent menu from closing immediately
   const menuJustClosed = useRef(false); // Prevent new lookup when closing menu
-
-  // Delete vocabulary annotation
-  async function handleDeleteVocabAnnotation() {
-    if (activeModal.type !== 'vocabDeleteConfirm' || !activeModal.data.annotation || deletingVocab) return;
-
-    setDeletingVocab(true);
-    try {
-      await deleteAnnotation(activeModal.data.annotation.id);
-      closeModal();
-      loadData(); // Reload to refresh annotations
-    } catch (err) {
-      console.error('Failed to delete vocabulary:', err);
-    } finally {
-      setDeletingVocab(false);
-    }
-  }
 
   useEffect(() => {
     // 페이지 진입 시 스크롤 상단으로 이동
@@ -162,6 +240,11 @@ const zoomOrigin = { x: 0, y: 0 };
     loadData(source);
   }, [id]);
 
+
+  function handleHighlightClick(e) {
+    e.stopPropagation();
+    // Pen mode disabled - no action needed
+  }
 
   // Handle vocabulary highlight click
   function handleVocabHighlightClick(e) {
@@ -238,10 +321,6 @@ const zoomOrigin = { x: 0, y: 0 };
 
 
 
-  function handleHighlightClick(e) {
-    e.stopPropagation();
-    // Pen mode disabled - no action needed
-  }
 
 
   // Handle word tap (short tap = vocabulary, long press = grammar/sentence)
@@ -254,7 +333,7 @@ const zoomOrigin = { x: 0, y: 0 };
     }
 
     // 모달이 열려있으면 닫기만 하고 return
-    if (activeModal.type === 'wordMenu' || activeModal.type === 'grammarTooltip') {
+    if (activeModal.type === 'wordMenu') {
       closeModal();
       menuJustClosed.current = true;
       setTimeout(() => { menuJustClosed.current = false; }, 150);
@@ -304,7 +383,7 @@ const zoomOrigin = { x: 0, y: 0 };
             ? Math.min(markerBottomPx + 12, viewportHeight - safeAreaBottom - 50)
             : Math.max(markerTopPx - 12, 50);
 
-          openModal('wordMenu', {
+          openWordMenu({
             word: existingAnnotation.selected_text,
             existingAnnotation,
             isGrammarMode: false,
@@ -362,7 +441,7 @@ const zoomOrigin = { x: 0, y: 0 };
             ? lines.map((line, i) => ({ text: `line-${i}`, bbox: line }))
             : null;
 
-          openModal('wordMenu', {
+          openWordMenu({
             word: existingAnnotation.selected_text,
             existingAnnotation: existingAnnotation,
             isGrammarMode: true,
@@ -416,7 +495,7 @@ const zoomOrigin = { x: 0, y: 0 };
           ? Math.min(markerBottomPx + 12, viewportHeight - safeAreaBottom - 50)
           : Math.max(markerTopPx - 12, 50);
 
-        openModal('wordMenu', {
+        openWordMenu({
           position: { x: posX, y: posY },
           placement,
           word: sentence.text,
@@ -452,7 +531,7 @@ const zoomOrigin = { x: 0, y: 0 };
       ? Math.min(markerBottomPx + 12, viewportHeight - safeAreaBottom2 - 50)
       : Math.max(markerTopPx - 12, 50);
 
-    openModal('wordMenu', {
+    openWordMenu({
       position: { x: posX, y: posY },
       placement,
       word: word.text,
@@ -462,7 +541,7 @@ const zoomOrigin = { x: 0, y: 0 };
       existingAnnotation: null,
       isGrammarMode: false,
     });
-  }, [penModeActive, findWordAtPoint, findAnnotationAtPoint, findSentenceFromWord, openModal, activeModal, closeModal]);
+  }, [penModeActive, findWordAtPoint, findAnnotationAtPoint, findSentenceFromWord, openWordMenu, activeModal, closeModal, isVocabularyAnnotation, isGrammarAnnotation, showVocabWord]);
 
   // Close word menu (with protection against immediate close)
   const closeWordMenu = useCallback((force = false) => {
@@ -476,54 +555,52 @@ const zoomOrigin = { x: 0, y: 0 };
     setTimeout(() => { menuJustClosed.current = false; }, 150);
   }, [closeModal]);
 
-  // Handle word menu saved (with optimistic update)
-  const handleWordMenuSaved = useCallback((tempAnnotation) => {
-    // 낙관적 업데이트: 임시 어노테이션을 즉시 로컬 상태에 추가
-    if (tempAnnotation) {
-      setAnnotations(prev => [...prev, tempAnnotation]);
-    }
+  // The menu hands over the already-persisted row: show it at once. Articles
+  // also refresh their library-wide highlight list in the background.
+  const handleWordMenuSaved = useCallback((saved) => {
+    if (saved) setAnnotations(prev => [...prev, saved]);
+    loadArticleHighlights();
+  }, [setAnnotations, loadArticleHighlights]);
 
-    // 고정 지연(500ms) 대신, background insert가 실제로 반영될 때까지
-    // 재시도하며 병합한다. refreshAnnotations는 아직 서버에 없는 temp를
-    // 유지하므로, 방금 저장한 단어가 화면에서 사라지지 않는다.
-    const temps = tempAnnotation ? [tempAnnotation] : [];
-    let attempts = 0;
-    const reconcile = async () => {
-      attempts += 1;
-      const res = await refreshAnnotations(temps);
-      // 실제 행이 아직 없으면(=temp가 여전히 pending) 잠시 후 다시 시도
-      if (res && res.stillPending.length > 0 && attempts < 5) {
-        setTimeout(reconcile, 500);
-      }
-    };
-    // insert가 시작될 여유를 준 뒤 첫 동기화
-    setTimeout(reconcile, 300);
-  }, [refreshAnnotations, setAnnotations]);
-
-  // Handle word menu delete
-  const handleWordMenuDelete = useCallback(async () => {
-    if (activeModal.type !== 'wordMenu' || !activeModal.data.existingAnnotation) return;
-    try {
-      await deleteAnnotation(activeModal.data.existingAnnotation.id);
-      refreshAnnotations();
-      closeWordMenu();
-    } catch (err) {
-      console.error('Failed to delete annotation:', err);
-    }
-  }, [activeModal, closeWordMenu]);
+  // Deleting a saved word or expression from its menu: it disappears at once and
+  // "되돌리기" brings it back; the server delete runs once that window closes.
+  const handleWordMenuDelete = useCallback(() => {
+    const target = activeModal.type === 'wordMenu' ? activeModal.data.existingAnnotation : null;
+    if (!target) return;
+    const what = isGrammarAnnotation(target) ? '표현을' : '단어를';
+    closeWordMenu(true);
+    removeUndoably({
+      key: `annotation:${target.id}`,
+      message: `${what} 삭제했어요`,
+      failMessage: `${what} 지우지 못했어요. 다시 시도해 주세요.`,
+      hide: () => {
+        // Saving the word again meanwhile is a new entry, not this row on its way out.
+        markAnnotationDeletesPending([target.id], true);
+        setAnnotations(prev => withoutRow(prev, target.id));
+        setVocabulary(prev => withoutRow(prev, target.id));
+      },
+      restore: () => {
+        markAnnotationDeletesPending([target.id], false);
+        setAnnotations(prev => withRow(prev, target));
+        loadArticleHighlights();
+      },
+      commit: async () => {
+        await deleteAnnotation(target.id);
+        loadArticleHighlights();
+      },
+    });
+  }, [activeModal, closeWordMenu, isGrammarAnnotation, removeUndoably, setAnnotations, setVocabulary, loadArticleHighlights]);
 
   // Desktop gesture handlers (from custom hook)
   const {
     handleImagePointerDown,
     handleImagePointerMove,
     handleImagePointerUp,
-    clampPanOffset,
     triggerShake: _triggerShake,
   } = useDesktopGestures({
     imageContainerRef,
-    zoomScale, setZoomScale,
-    panOffset, setPanOffset,
     handleWordTap,
+    clampPanOffset, transformRef, showTransform, cancelMotion,
     isPanning, spacebarHeld, panStartRef,
     pinchStartRef, twoFingerPanRef, touchStartRef,
   });
@@ -531,8 +608,10 @@ const zoomOrigin = { x: 0, y: 0 };
   // Dragging outside the word menu while zoomed pans the page (the menu
   // follows its word via panOffset).
   const handleWordMenuPan = useCallback((dx, dy) => {
-    setPanOffset((prev) => clampPanOffset(prev.x + dx, prev.y + dy, zoomScale));
-  }, [clampPanOffset, zoomScale]);
+    cancelMotion();
+    const { s, x, y } = transformRef.current;
+    showTransform({ s, ...clampPanOffset(x + dx, y + dy, s) });
+  }, [cancelMotion, clampPanOffset, showTransform, transformRef]);
 
   const triggerShake = useCallback(() => _triggerShake(setIsShaking), [_triggerShake]);
 
@@ -547,34 +626,56 @@ const zoomOrigin = { x: 0, y: 0 };
     return null;
   }
 
-  // Keyboard navigation + Spacebar for panning
+  // One page turn, or a shake at either end (nothing more that way).
+  const turnPage = useCallback((dir) => {
+    const count = pages ? pages.length : 0;
+    if (currentPage + dir < 0 || currentPage + dir >= count) {
+      triggerShake();
+      return;
+    }
+    if (dir > 0) handleNextPage(); else handlePrevPage();
+  }, [pages, currentPage, handleNextPage, handlePrevPage, triggerShake]);
+
+  // Desktop keys: ←/→ turn pages, ↑/↓ scroll a long page and turn it at its end,
+  // B bookmarks this view, holding Space lets a drag pan the zoomed page. They never
+  // take a key meant for something else: typing in a field, Space/Enter on a focused
+  // button, or any key while a menu, panel or dialog is open over the page.
   useEffect(() => {
     function handleKeyDown(e) {
-      // Don't hijack keys while typing in the chat / any editable field.
-      const t = e.target;
-      if (t && typeof t.closest === 'function' && t.closest('input, textarea, [contenteditable]')) {
-        return;
-      }
+      if (!mayTakeShortcut(e, { covered: hasOpenLayer() })) return;
 
-      // Spacebar for pan mode
-      if (e.code === 'Space' && !e.repeat) {
+      // Spacebar for pan mode (held, so its repeats are taken too)
+      if (e.code === 'Space') {
         e.preventDefault();
+        if (e.repeat) return;
         spacebarHeld.current = true;
-        // Change cursor to grab
         if (imageContainerRef.current) {
           imageContainerRef.current.style.cursor = 'grab';
         }
         return;
       }
 
-      if (!pages || pages.length <= 1) return;
+      // e.code, so the key works whatever the keyboard layout or input language (ㅠ).
+      if (e.code === 'KeyB' && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) saveBookmarkAtView();
+        return;
+      }
 
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      const multiPage = pages && pages.length > 1;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const dir = e.key === 'ArrowDown' ? 1 : -1;
+        const scroller = scrollableToward(imageContainerRef.current, dir);
+        if (scroller) {
+          e.preventDefault();
+          scroller.scrollBy({ top: dir * KEY_SCROLL_PX, behavior: scrollBehavior() });
+        } else if (multiPage) {
+          e.preventDefault();
+          if (!e.repeat) turnPage(dir);
+        }
+      } else if (multiPage && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
-        handlePrevPage();
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        handleNextPage();
+        turnPage(e.key === 'ArrowRight' ? 1 : -1);
       }
     }
 
@@ -596,11 +697,16 @@ const zoomOrigin = { x: 0, y: 0 };
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [currentPage, pages, handlePrevPage, handleNextPage]);
+  }, [pages, turnPage, saveBookmarkAtView]);
+
+  // One wheel or trackpad gesture turns at most one page, and never while the page
+  // itself can still scroll that way (utils/wheelPaging). Kept across renders, so a
+  // flick's inertia arriving after the page turned is still the same gesture.
+  const [wheelPager] = useState(createWheelPager);
 
   // Wheel handler: trackpad pinch zoom + page navigation (combined to prevent conflicts)
   useEffect(() => {
-    const container = imageContainerRef.current;
+    const container = containerNode;
     if (!container) return;
 
     const isMultiPage = pages && pages.length > 1;
@@ -611,19 +717,21 @@ const zoomOrigin = { x: 0, y: 0 };
       if (e.ctrlKey) {
         e.preventDefault();
         lastPinchTime = Date.now();
+        cancelMotion();
 
-        const delta = -e.deltaY * 0.01;
-        const newScale = Math.min(6, Math.max(1, zoomScale * (1 + delta)));
-        if (newScale === zoomScale) return;
+        // Exponential, so a large wheel step zooms by a ratio instead of
+        // collapsing to 1x; the page follows each event 1:1.
+        const live = transformRef.current;
+        const newScale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, live.s * Math.exp(-e.deltaY * 0.01)));
+        if (newScale === live.s) return;
 
         const rect = container.getBoundingClientRect();
         const cx = e.clientX - rect.left;
         const cy = e.clientY - rect.top;
-        const imageX = (cx - panOffset.x) / zoomScale;
-        const imageY = (cy - panOffset.y) / zoomScale;
+        const imageX = (cx - live.x) / live.s;
+        const imageY = (cy - live.y) / live.s;
 
-        setZoomScale(newScale);
-        setPanOffset(clampPanOffset(cx - imageX * newScale, cy - imageY * newScale, newScale));
+        showTransform({ s: newScale, ...clampPanOffset(cx - imageX * newScale, cy - imageY * newScale, newScale) });
         return;
       }
 
@@ -636,32 +744,33 @@ const zoomOrigin = { x: 0, y: 0 };
         return;
       }
 
+      const dy = wheelDeltaPx(e.deltaY, e.deltaMode, container.clientHeight);
+      const dx = wheelDeltaPx(e.deltaX, e.deltaMode, container.clientWidth);
+      // Mostly sideways is not a page turn (and may be the browser's back swipe).
+      if (Math.abs(dx) >= Math.abs(dy)) return;
+      const step = wheelPager({ delta: dy, time: e.timeStamp, scrollable: !!scrollableToward(e.target, dy) });
+      if (step === 'scroll') return;
       e.preventDefault();
-
-      if (e.deltaY > 0) {
-        if (currentPage < pages.length - 1) {
-          handleNextPage();
-        } else {
-          triggerShake();
-        }
-      } else if (e.deltaY < 0) {
-        if (currentPage > 0) {
-          handlePrevPage();
-        } else {
-          triggerShake();
-        }
-      }
+      if (step === 'next') turnPage(1);
+      else if (step === 'prev') turnPage(-1);
     };
 
     container.addEventListener('wheel', handleWheel, { passive: false });
     return () => container.removeEventListener('wheel', handleWheel);
-  }, [pages, currentPage, handleNextPage, handlePrevPage, triggerShake, zoomScale, panOffset, clampPanOffset, setZoomScale, setPanOffset]);
+  }, [containerNode, pages, turnPage, wheelPager, zoomScale, clampPanOffset, cancelMotion, showTransform, transformRef]);
 
-  // Reset zoom and pan when page changes
-  useEffect(() => {
+  // Reset zoom and pan when the page changes — during render, so the new page
+  // never paints one frame at the old page's zoom.
+  const [zoomPage, setZoomPage] = useState(currentPage);
+  if (zoomPage !== currentPage) {
+    setZoomPage(currentPage);
     setZoomScale(1);
     setPanOffset({ x: 0, y: 0 });
-  }, [currentPage]);
+    setGestureTransform(null);
+  }
+  // ...and stop any glide/settle before it can paint the old page's
+  // transform over the new page.
+  useLayoutEffect(() => { cancelMotion(); }, [currentPage, cancelMotion]);
 
   // Minimap viewport indicator + minimap-content sync now live entirely in
   // useMinimap (rAF-throttled, written straight to the DOM). Keeping a second
@@ -672,12 +781,14 @@ const zoomOrigin = { x: 0, y: 0 };
   useTouchStateMachine({
     imageContainerRef,
     containerNode, // re-binds touch listeners when the container mounts / swaps
-    zoomScale, setZoomScale,
-    panOffset, setPanOffset,
-    clampPanOffset,
+    zoomScale,
+    transformRef, showTransform, getPanBounds,
+    cancelMotion, releasePan, zoomTo, settle,
     activeModal,
+    penModeActive,
     handleWordTap,
-    onBookmarkSwipe: readingBookmark.saveAtPoint,
+    getPressPreview, pressHighlightRef,
+    onBookmarkSwipe: saveBookmarkAtPoint,
     handleImagePointerDown,
     handleImagePointerMove,
     singleFingerPanRef,
@@ -703,29 +814,49 @@ const zoomOrigin = { x: 0, y: 0 };
     return (
       <div className="viewer-screen">
         <div className="viewer-error">
-          <p>{error || <TranslatableText textKey="viewer.sourceNotFound">Source not found</TranslatableText>}</p>
+          <p>{error || <TranslatableText textKey="viewer.sourceNotFound">자료를 찾지 못했어요</TranslatableText>}</p>
           <button onClick={() => navigate('/')}>
-            <TranslatableText textKey="viewer.goHome">Go Home</TranslatableText>
+            <TranslatableText textKey="viewer.goHome">홈으로</TranslatableText>
           </button>
         </div>
       </div>
     );
   }
 
-  async function handleDeleteSource() {
+  // Deleting a source cannot be undone: ask once in the app's own sheet. A retry after a
+  // failure (from the status line) does not ask again.
+  async function handleDeleteSource({ confirmed = false } = {}) {
+    if (deleting) return;
+    if (!confirmed && !(await confirm({
+      title: '이 자료를 삭제할까요?',
+      message: '저장한 단어와 표현, 그 복습 기록도 함께 사라지고 되돌릴 수 없어요.',
+      confirmLabel: '삭제',
+      tone: 'danger',
+    }))) return;
     setDeleting(true);
     try {
       await deleteSource(id);
       navigate('/');
     } catch (err) {
       console.error('Failed to delete source:', err);
-      alert(err?.message || '삭제하지 못했어요. 다시 시도해 주세요.');
       setDeleting(false);
-      setShowDeleteConfirm(false);
+      toast.show({
+        tone: 'error',
+        message: userFacingMessage(err, { fallback: '삭제하지 못했어요. 다시 시도해 주세요.' }),
+        action: { label: '다시 시도', onClick: () => handleDeleteSource({ confirmed: true }) },
+      });
     }
   }
 
   const hasPages = pages && pages.length > 1;
+  // A stored link that is really a video: an Instagram post saved as 'url', or a
+  // video captured as a screenshot before link detection was fixed.
+  const media = source.type === 'url' || source.type === 'screenshot' ? classifyMediaUrl(source.file_path) : null;
+  const embedMedia = media && media.provider !== 'youtube' ? media : null;
+  // A page image (not an article or an embedded video) is where tap, long-press and the
+  // bookmark live, so that is where the bookmark button and the first-time hint appear.
+  const displayImage = (embedMedia || (source.type === 'url' && source.content)) ? null : getDisplayImage();
+  const bookmarkHere = readingBookmark.bookmark?.kind === 'document' && readingBookmark.bookmark.page === currentPage;
 
   return (
     <div className="viewer-screen">
@@ -734,90 +865,127 @@ const zoomOrigin = { x: 0, y: 0 };
           className="back-button"
           onClick={() => navigate('/')}
         >
-          <TranslatableText textKey="nav.back">Back</TranslatableText>
+          <TranslatableText textKey="nav.back">뒤로</TranslatableText>
         </button>
         <h1 className="viewer-title">{source.title}</h1>
         <div className="viewer-actions">
-          {source.file_path && (
+          {/* The gesture's visible twin: a sideways swipe on the page does the same. */}
+          {displayImage && (
+            <button
+              type="button"
+              className={`viewer-bookmark-btn${bookmarkHere ? ' is-set' : ''}`}
+              onClick={saveBookmarkAtView}
+              disabled={!readingBookmark.ready || zoomScale > 1}
+              aria-label="지금 보는 곳 북마크"
+              aria-keyshortcuts="B"
+              title="지금 보는 곳 북마크 (B)"
+            >
+              <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true">
+                <path d="M1 1h10v14l-5-3-5 3z" fill={bookmarkHere ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+              </svg>
+              <span className="viewer-bookmark-label">북마크</span>
+            </button>
+          )}
+          {/* The embedded video view has its own full-width "open" button. */}
+          {source.file_path && !embedMedia && (
             <a
               href={source.file_path}
               target="_blank"
               rel="noopener noreferrer"
               className="viewer-open-original-btn"
             >
-              <TranslatableText textKey="viewer.openOriginal">Open Original</TranslatableText>
+              <TranslatableText textKey="viewer.openOriginal">원본 열기</TranslatableText>
             </a>
           )}
           <button
             className="viewer-delete-btn"
-            onClick={() => setShowDeleteConfirm(true)}
+            onClick={() => handleDeleteSource()}
+            disabled={deleting}
           >
-            <TranslatableText textKey="common.delete">Delete</TranslatableText>
+            <TranslatableText textKey="common.delete">삭제</TranslatableText>
           </button>
         </div>
       </header>
 
       <main className="viewer-content">
-        {source.type === 'url' && source.file_path && (
+        {media?.provider === 'youtube' && <LegacyVideoNotice media={media} />}
+        {source.type === 'url' && source.file_path && !media && (
           <WebCaptureRecovery
             key={source.id}
             source={source}
             onRecovered={(updated) => {
-              setSource(current => current?.id === updated.id ? updated : current);
+              setSource(updated);
               setCurrentPage(0);
-              setZoomScale(1);
-              setPanOffset({ x: 0, y: 0 });
+              cancelMotion();
+              showTransform({ s: 1, x: 0, y: 0 });
             }}
           />
         )}
-        <ImageContentView
-          source={source}
-          ocrWords={ocrWords}
-          readingBookmark={readingBookmark.bookmark}
-          onRemoveBookmark={readingBookmark.remove}
-          annotations={annotations}
-          currentPage={currentPage}
-          setCurrentPage={setCurrentPage}
-          setImageContainer={setImageContainer}
-          zoomWrapperRef={zoomWrapperRef}
-          scrollContainerRef={scrollContainerRef}
-          contentRef={contentRef}
-          mobileNavRef={mobileNavRef}
-          zoomScale={zoomScale}
-          zoomOrigin={zoomOrigin}
-          panOffset={panOffset}
-          isShaking={isShaking}
-          handleImagePointerDown={handleImagePointerDown}
-          handleImagePointerMove={handleImagePointerMove}
-          handleImagePointerUp={handleImagePointerUp}
-          penModeActive={penModeActive}
-          penColor={penColor}
-          penStrokeWidth={penStrokeWidth}
-          penStrokes={penStrokes}
-          onStrokeComplete={addPenStroke}
-          onStrokesDelete={removePenStrokes}
-          activeModal={activeModal}
-          highlightedVocabId={highlightedVocabId}
-          isVocabularyAnnotation={isVocabularyAnnotation}
-          isGrammarAnnotation={isGrammarAnnotation}
-          getVocabularyAnnotations={getVocabularyAnnotations}
-          getGrammarAnnotations={getGrammarAnnotations}
-          highlightVocabularyWords={highlightAllContent}
-          minimapViewportRef={minimapViewportRef}
-          minimapRef={minimapRef}
-          handleMinimapMouseDown={handleMinimapMouseDown}
-          handleMinimapMouseMove={handleMinimapMouseMove}
-          handleMinimapMouseUp={handleMinimapMouseUp}
-          handleMinimapTouchStart={handleMinimapTouchStart}
-          handleMinimapTouchMove={handleMinimapTouchMove}
-          handleMinimapTouchEnd={handleMinimapTouchEnd}
-          pages={pages}
-          hasPages={hasPages}
-          displayImage={getDisplayImage()}
-          sidebarCollapsed={sidebarCollapsed}
-          setSidebarCollapsed={setSidebarCollapsed}
-        />
-        {readingBookmark.message && <div className="reading-bookmark-message" role="status">{readingBookmark.message}</div>}
+        {!embedMedia && (
+          <ImportNotices
+            source={source}
+            pages={pages}
+            onOcrUpdated={ocrData => setSourceState(current => (current ? { ...current, ocr_data: ocrData } : current))}
+          />
+        )}
+        {/* After the notices above (they share the top of the reading area), so it only
+            ever floats over the page itself, never over a notice or its button. */}
+        {displayImage && readerHint.shown && (
+          <div className="first-hint-anchor">
+            <FirstHint
+              className="over-reader"
+              lines={readerHintLines({ pointer: prefersPointerHints(), pages: hasPages, bookmark: true })}
+              onClose={finishReaderHint}
+            />
+          </div>
+        )}
+        {embedMedia ? (
+          <EmbedVideoView media={embedMedia} title={source.title} />
+        ) : (
+          <ImageContentView
+            source={source}
+            ocrWords={ocrWords}
+            readingBookmark={readingBookmark.bookmark}
+            onRemoveBookmark={readingBookmark.remove}
+            currentPage={currentPage}
+            setCurrentPage={setCurrentPage}
+            setImageContainer={setImageContainer}
+            zoomWrapperRef={zoomWrapperRef}
+            scrollContainerRef={scrollContainerRef}
+            contentRef={contentRef}
+            mobileNavRef={mobileNavRef}
+            zoomScale={zoomScale}
+            zoomOrigin={zoomOrigin}
+            panOffset={panOffset}
+            gestureTransform={gestureTransform}
+            pressHighlightRef={pressHighlightRef}
+            isShaking={isShaking}
+            handleImagePointerDown={handleImagePointerDown}
+            handleImagePointerMove={handleImagePointerMove}
+            handleImagePointerUp={handleImagePointerUp}
+            penModeActive={penModeActive}
+            penColor={penColor}
+            penStrokeWidth={penStrokeWidth}
+            penStrokes={penStrokes}
+            activeModal={activeModal}
+            highlightedVocabId={highlightedVocabId}
+            pageAnnotations={pageAnnotations}
+            highlightVocabularyWords={highlightAllContent}
+            minimapViewportRef={minimapViewportRef}
+            minimapRef={minimapRef}
+            handleMinimapMouseDown={handleMinimapMouseDown}
+            handleMinimapMouseMove={handleMinimapMouseMove}
+            handleMinimapMouseUp={handleMinimapMouseUp}
+            handleMinimapTouchStart={handleMinimapTouchStart}
+            handleMinimapTouchMove={handleMinimapTouchMove}
+            handleMinimapTouchEnd={handleMinimapTouchEnd}
+            pages={pages}
+            hasPages={hasPages}
+            displayImage={displayImage}
+            sidebarCollapsed={sidebarCollapsed}
+            setSidebarCollapsed={setSidebarCollapsed}
+          />
+        )}
 
         {/* Memo markers displayed as floating indicators */}
         {annotations
@@ -837,7 +1005,8 @@ const zoomOrigin = { x: 0, y: 0 };
       {zoomScale > 1 && (
         <button
           className="zoom-reset-btn"
-          onClick={() => { setZoomScale(1); setPanOffset({ x: 0, y: 0 }); }}
+          onClick={() => zoomTo(1)}
+          aria-label="원래 크기로"
         >
           1:1
         </button>
@@ -852,71 +1021,11 @@ const zoomOrigin = { x: 0, y: 0 };
         closeModal={closeModal}
         highlightVocab={highlightVocab}
         scrollContainerRef={scrollContainerRef}
+        zoomWrapperRef={zoomWrapperRef}
       />
 
       <ChatPanel chat={chatHook} sourceTitle={source?.title} />
 
-
-      {/* Delete confirmation modal */}
-      {showDeleteConfirm && (
-        <div className="modal-overlay" onClick={() => setShowDeleteConfirm(false)}>
-          <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
-            <h3><TranslatableText textKey="source.deleteTitle">Delete Source</TranslatableText></h3>
-            <p><TranslatableText textKey="source.deleteMessage">Are you sure you want to delete this source? This action cannot be undone.</TranslatableText></p>
-            <div className="delete-modal-actions">
-              <button
-                className="cancel-btn"
-                onClick={() => setShowDeleteConfirm(false)}
-                disabled={deleting}
-              >
-                <TranslatableText textKey="common.cancel">Cancel</TranslatableText>
-              </button>
-              <button
-                className="confirm-delete-btn"
-                onClick={handleDeleteSource}
-                disabled={deleting}
-              >
-                {deleting ? '...' : <TranslatableText textKey="common.delete">Delete</TranslatableText>}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Vocabulary Delete Confirmation */}
-      {activeModal.type === 'vocabDeleteConfirm' && activeModal.data.annotation && (
-        <div
-          className="vocab-delete-confirm"
-          style={{
-            position: 'fixed',
-            top: activeModal.data.position.y,
-            left: activeModal.data.position.x,
-            transform: 'translate(-50%, -50%)',
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="vocab-delete-content">
-            <p>"{activeModal.data.annotation.selected_text}"</p>
-            <p className="vocab-delete-question"><TranslatableText textKey="viewer.confirmDeleteVocab">Delete this word?</TranslatableText></p>
-            <div className="vocab-delete-actions">
-              <button
-                className="cancel-btn"
-                onClick={closeModal}
-                disabled={deletingVocab}
-              >
-                Cancel
-              </button>
-              <button
-                className="delete-btn"
-                onClick={handleDeleteVocabAnnotation}
-                disabled={deletingVocab}
-              >
-                {deletingVocab ? '...' : 'Delete'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Pattern Tooltip */}
       {activeModal.type === 'patternTooltip' && activeModal.data.pattern && (
@@ -942,7 +1051,7 @@ const zoomOrigin = { x: 0, y: 0 };
               <div className="pattern-tooltip-explanation">{activeModal.data.explanation}</div>
             )}
             {activeModal.data.example && (
-              <div className="pattern-tooltip-example">e.g. "{activeModal.data.example}"</div>
+              <div className="pattern-tooltip-example">예: "{activeModal.data.example}"</div>
             )}
           </div>
         </>

@@ -1,27 +1,47 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { getSources, updateSource } from '../../services/source';
-import { getReviewOverview } from '../../services/review';
-import SourceGrid from '../../containers/source-grid/SourceGrid';
-import ReviewCard from '../../components/cards/ReviewCard';
+import SourceGrid, { pressToWarm, sourceKindLabel } from '../../containers/source-grid/SourceGrid';
+import ReviewCard, { warmReviewStart } from '../../components/cards/ReviewCard';
+import { SkeletonBlock, SkeletonImage } from '../../components/Skeleton';
 import AddSourceModal from '../../components/modals/AddSourceModal';
 import { TranslatableText } from '../../components/translatable';
 import useDecodeShelf from '../../hooks/useDecodeShelf';
 import { shelfRelativeTime } from '../../services/shelf';
 import useDiscoveryShelf from '../../hooks/useDiscoveryShelf';
-import DiscoverShelf from '../../components/discover/DiscoverShelf';
+import DiscoverShelf, { ShelfSkeletonRow } from '../../components/discover/DiscoverShelf';
+import useHomeLibrary from './useHomeLibrary';
+import useReadingProgress from '../../hooks/useReadingProgress';
+import ReadingProgressBar from '../../components/ReadingProgressBar';
+import HomeReveal from './HomeReveal';
 import Brand from '../../components/Brand';
 import Buddy from '../../components/Buddy';
+import { useToast } from '../../components/feedback';
+
+// Fetch the review screen's code ahead of the tap (the module cache shares it with the route's lazy()).
+const prefetchReview = () => { import('../review/Review').catch(() => {}); };
+
+// Work that must never compete with Home's first paint.
+function onIdle(work, timeout = 2000) {
+  if (typeof requestIdleCallback === 'function') {
+    const handle = requestIdleCallback(work, { timeout });
+    return () => cancelIdleCallback(handle);
+  }
+  const handle = setTimeout(work, 1200);
+  return () => clearTimeout(handle);
+}
 
 export default function Home() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [sources, setSources] = useState([]);
-  const [reviewCount, setReviewCount] = useState(0);
-  const [reviewOverview, setReviewOverview] = useState({ due: 0, total: 0, lastReviewed: null });
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  // Paints from the per-account cache, then revalidates quietly. Review has its
+  // own state: its entry must not wait on (or vanish with) the source list.
+  const library = useHomeLibrary(user?.id);
+  // Remembered reading/watching spots, drawn as thin progress bars on the cards.
+  const positions = useReadingProgress(user?.id);
+  const { sources, loading, loadError, review, reviewLoading, reviewError, patchSource, revalidate } = library;
+  const reviewCount = review?.due || 0;
+  const toast = useToast();
   const [showAddModal, setShowAddModal] = useState(false);
   // 추천 줄에서 카드를 누르면 이 URL로 추가 모달을 프리필한다(동의 흐름 보존).
   const [addInitialUrl, setAddInitialUrl] = useState(null);
@@ -72,27 +92,19 @@ export default function Home() {
     return result;
   }, [sources, searchQuery, statusFilter]);
 
-  // 소스 상태 업데이트 핸들러 (낙관적 업데이트 + 실패 시 스냅샷 복원)
-  const handleSourceUpdated = useCallback(async (sourceId, updates) => {
-    let snapshot = null;
-    setSources(prev => {
-      snapshot = prev.find(source => source.id === sourceId) || null;
-      return prev.map(source =>
-        source.id === sourceId ? { ...source, ...updates } : source
-      );
+  // 소스 상태 업데이트 핸들러 (낙관적 업데이트 + 실패 시 스냅샷 복원; 캐시도 함께).
+  // 되돌아갔다면 조용히 한 줄로 알리고, 같은 변경을 다시 보낼 수 있게 한다.
+  const handleSourceUpdated = useCallback(async function update(sourceId, updates) {
+    if (await patchSource(sourceId, updates)) return;
+    toast.show({
+      tone: 'error',
+      key: `source-update:${sourceId}`,
+      message: '변경 내용을 저장하지 못해 원래대로 돌려놨어요.',
+      action: { label: '다시 시도', onClick: () => update(sourceId, updates) },
     });
+  }, [patchSource, toast]);
 
-    try {
-      await updateSource(sourceId, updates);
-    } catch {
-      // 이전 값의 부정(negation)이 아니라 실제 스냅샷으로 복원
-      if (snapshot) {
-        setSources(prev => prev.map(source =>
-          source.id === sourceId ? snapshot : source
-        ));
-      }
-    }
-  }, []);
+  const hasVideoSources = useMemo(() => sources.some(source => source.type === 'youtube'), [sources]);
 
   // 가장 최근에 학습한 소스 (이어서 학습하기 카드용)
   const recentSource = useMemo(() => {
@@ -110,6 +122,9 @@ export default function Home() {
       navigate(`/viewer/${source.id}`);
     }
   }
+
+  // Deleting a source also removes its saved words' review items.
+  const handleSourceDeleted = useCallback(() => { revalidate(); }, [revalidate]);
 
   // 해독 선반(유튜브) 카드 탭 → 기존 추가 모달을 해당 영상 URL로 프리필해 연다.
   function openShelfCard(item) {
@@ -143,37 +158,26 @@ export default function Home() {
   useEffect(() => {
     // 페이지 진입 시 스크롤 상단으로 이동
     window.scrollTo(0, 0);
-    loadData();
-    checkOnboarding();
+    return onIdle(prefetchReview);
   }, []);
 
-  function checkOnboarding() {
-    // 계정에 저장된 플래그(user_metadata)를 우선 사용하고, 없으면 로컬 캐시로 폴백.
-    const seenOnAccount = user?.user_metadata?.onboarding_completed === true;
-    const seenLocally = localStorage.getItem('onboarding_completed') === 'true';
-    if (!seenOnAccount && !seenLocally) {
-      navigate('/onboarding');
-    }
-  }
+  // With cards due, read today's first batch while Home is idle, so 'n개 복습 시작' opens on a card.
+  const userId = user?.id;
+  const hasDue = reviewCount > 0;
+  useEffect(() => (userId && hasDue ? onIdle(() => warmReviewStart(userId)) : undefined), [userId, hasDue]);
 
-  async function loadData() {
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const [sourcesData, count] = await Promise.all([
-        getSources(),
-        getReviewOverview(),
-      ]);
-      setSources(sourcesData || []);
-      setReviewCount(count.due || 0);
-      setReviewOverview(count);
-    } catch {
-      // 네트워크/서버 오류를 '소스 없음'으로 위장하지 않고 명시적 오류 상태로 표시
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  }
+  // Once the list has been revalidated, move a few inline previews to Storage, off the paint path.
+  const { listSettled } = library;
+  useEffect(() => {
+    if (!listSettled || !userId) return undefined;
+    const controller = new AbortController();
+    const cancel = onIdle(() => {
+      import('./thumbnailBackfill')
+        .then(module => module.runThumbnailBackfill(userId, controller.signal))
+        .catch(() => {});
+    }, 4000);
+    return () => { cancel(); controller.abort(); };
+  }, [listSettled, userId]);
 
   function handleAddSuccess() {
     // 발견 피드에서 시작한 추가면 그 후보에 긍정 선호도를 학습하고 카드를 뺀다.
@@ -181,7 +185,7 @@ export default function Home() {
       discover.choose(pendingDiscoverIdRef.current);
       pendingDiscoverIdRef.current = null;
     }
-    loadData();
+    revalidate();
   }
 
 
@@ -189,15 +193,15 @@ export default function Home() {
     <div className="home-screen">
       <header className="home-header">
         <Brand />
-        <nav className="header-nav" aria-label="Main navigation">
+        <nav className="header-nav" aria-label="주요 메뉴">
           <Link to="/" className="header-nav-link active" aria-current="page"><TranslatableText textKey="home.myLibrary">My Library</TranslatableText></Link>
-          <Link to="/review" className="header-nav-link"><TranslatableText textKey="nav.review">Review</TranslatableText>{!loading && reviewCount > 0 && <span className="nav-review-count">{reviewCount}</span>}</Link>
+          <Link to="/review" className="header-nav-link" onPointerEnter={prefetchReview} onTouchStart={prefetchReview} onFocus={prefetchReview}><TranslatableText textKey="nav.review">Review</TranslatableText>{!reviewLoading && reviewCount > 0 && <span className="nav-review-count">{reviewCount}</span>}</Link>
         </nav>
         <div className="header-buttons">
           <button
             className="mypage-button"
             onClick={() => navigate('/mypage')}
-            aria-label="My profile"
+            aria-label="마이페이지"
           >
             <span className="profile-initial">{(user?.user_metadata?.nickname || 'My').slice(0, 2)}</span>
           </button>
@@ -207,12 +211,16 @@ export default function Home() {
       <main className="home-content">
         <section className="home-hero" aria-labelledby="home-title">
           <div className="hero-copy">
-            <span className="eyebrow"><span className="orange-dot" aria-hidden="true" />YOUR WORDS, A LITTLE MORE YOURS</span>
+            <span className="eyebrow" lang="en"><span className="orange-dot" aria-hidden="true" />YOUR WORDS, A LITTLE MORE YOURS</span>
             <h1 id="home-title">작게 시작해도,<br /><span>기억은 남아요.</span></h1>
-            {!loadError && <ReviewCard count={reviewCount} overview={reviewOverview} loading={loading} />}
+            {/* Without counts the card would claim "first visit" or "all done"; say what happened instead. */}
+            {reviewError ? <section className="practice-home" aria-label="오늘의 복습">
+              <p className="practice-home-hint">오늘의 복습을 불러오지 못했어요. 연결을 확인해 주세요.</p>
+              <button className="practice-text-button" onClick={library.retryReview}>다시 불러오기</button>
+            </section> : <ReviewCard count={reviewCount} overview={review || {}} loading={reviewLoading} />}
             <button className="practice-add-source" onClick={() => setShowAddModal(true)}>+ 내 자료 추가하기</button>
           </div>
-          <div className="hero-art">
+          <div className="hero-art" aria-hidden="true">
             <span className="hero-hello" aria-hidden="true">hello, you<span>!</span></span>
             <Buddy className="hero-buddy" />
             <span className="hero-sticker"><span aria-hidden="true">✳</span> stay curious</span>
@@ -230,7 +238,7 @@ export default function Home() {
                 Your data is safe. This looks like a temporary connection problem.
               </TranslatableText>
             </p>
-            <button className="retry-button" onClick={loadData}>
+            <button className="retry-button" onClick={library.retryList}>
               <TranslatableText textKey="home.retry">Try Again</TranslatableText>
             </button>
           </section>
@@ -238,20 +246,36 @@ export default function Home() {
         <>
         <div className="learning-overview">
 
-        {!loading && recentSource && statusFilter === 'all' && !searchQuery.trim() && (
+        {loading && (
+          <section className="continue-section" aria-hidden="true">
+            <div className="section-header">
+              <span className="overview-symbol">↗</span>
+              <h2><SkeletonBlock text width="120px" /></h2>
+            </div>
+            <div className="continue-card continue-card-skeleton">
+              <span className="continue-type"><SkeletonBlock text width="48px" /></span>
+              <span className="continue-title"><SkeletonBlock text width="85%" /></span>
+              <span className="continue-cta"><SkeletonBlock text width="60%" /></span>
+            </div>
+          </section>
+        )}
+        {/* Search and filters narrow only the grid below. Everything above the toolbar stays
+            put, so the field being typed in (keyboard open) and the tapped tab never move. */}
+        {!loading && recentSource && (
           <section className="continue-section">
             <div className="section-header">
               <span className="overview-symbol" aria-hidden="true">↗</span>
               <h2><TranslatableText textKey="home.continueLearning">Continue Learning</TranslatableText></h2>
             </div>
-            <button className="continue-card" onClick={() => openSource(recentSource)}>
-              <span className="continue-type">{recentSource.type?.toUpperCase()}</span>
-              <span className="continue-title">{recentSource.title || 'Untitled'}</span>
+            <button className="continue-card" {...pressToWarm(recentSource)} onClick={() => openSource(recentSource)}>
+              <span className="continue-type">{sourceKindLabel(recentSource)}</span>
+              <span className="continue-title">{recentSource.title || '제목 없음'}</span>
+              <ReadingProgressBar position={positions[String(recentSource.id)]} className="on-continue" announce />
               <span className="continue-cta"><TranslatableText textKey="home.pickUp">Pick up where you left off</TranslatableText><span aria-hidden="true">→</span></span>
             </button>
           </section>
         )}
-          {(!recentSource || statusFilter !== 'all' || searchQuery.trim()) && (
+          {!loading && !recentSource && (
             <section className="curiosity-card">
               <span className="overview-symbol" aria-hidden="true">✳</span>
               <div><h2><TranslatableText textKey="home.curiosityTitle">Follow your curiosity.</TranslatableText></h2><p><TranslatableText textKey="home.curiosityHint">A video you love. A story that stays.<br />Good English starts with good interests.</TranslatableText></p></div>
@@ -260,94 +284,87 @@ export default function Home() {
         </div>
 
         {/* 다음 해독거리 추천 줄 — 이미 추가한 유튜브 채널의 새 업로드. 보여줄 게
-            없으면 섹션 자체가 사라진다(빈 상태 문구도, 추가 유도도 없음). */}
-        {!loading && statusFilter === 'all' && !searchQuery.trim() && shelf.items.length > 0 && (
+            없으면 섹션 자체가 사라진다(빈 상태 문구도, 추가 유도도 없음). The skeleton
+            holds the row while the first feed loads, as long as the library may still
+            have videos to draw from; either way the section opens and closes by sliding
+            (HomeReveal), so the library below never jumps. */}
+        <HomeReveal open={shelf.items.length > 0 || (shelf.loading && (loading || hasVideoSources))}>
           <section className="shelf-section">
             <div className="section-header">
               <h2><TranslatableText textKey="home.shelfTitle">Next to Decode</TranslatableText></h2>
-              <button className="shelf-refresh" onClick={shelf.refresh}>
+              <button className="shelf-refresh" onClick={shelf.refresh} disabled={shelf.items.length === 0}>
                 <TranslatableText textKey="home.shelfRefresh">Refresh</TranslatableText>
               </button>
             </div>
-            <div className="shelf-row">
+            {shelf.items.length === 0 ? <ShelfSkeletonRow label="다음에 풀어볼 영상을 불러오는 중" /> : <div className="shelf-row">
               {shelf.items.map((item) => (
-                <div
-                  key={item.videoId}
-                  className="shelf-card"
-                  onClick={() => openShelfCard(item)}
-                >
-                  <div className="shelf-thumb">
-                    <img
-                      src={item.thumbnail}
-                      alt=""
-                      loading="lazy"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                    <button
-                      className="shelf-dismiss"
-                      aria-label="Skip this video"
-                      onClick={(e) => { e.stopPropagation(); shelf.dismiss(item.videoId); }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="shelf-title">{item.title}</div>
-                  <div className="shelf-meta">
-                    {item.channelName}
-                    {item.published ? ` · ${shelfRelativeTime(item.published)}` : ''}
-                  </div>
+                <div key={item.videoId} className="shelf-card">
+                  <button type="button" className="shelf-card-open" onClick={() => openShelfCard(item)} aria-label={`${item.title} 추가하기`}>
+                    <span className="shelf-thumb">
+                      <SkeletonImage src={item.thumbnail} alt="" />
+                    </span>
+                    <span className="shelf-title">{item.title}</span>
+                    <span className="shelf-meta">
+                      {item.channelName}
+                      {item.published ? ` · ${shelfRelativeTime(item.published)}` : ''}
+                    </span>
+                  </button>
+                  <button type="button" className="shelf-dismiss" aria-label="이 추천 건너뛰기" onClick={() => shelf.dismiss(item.videoId)}>
+                    ✕
+                  </button>
                 </div>
               ))}
-            </div>
+            </div>}
           </section>
-        )}
+        </HomeReveal>
 
-        {/* 관심사 발견 피드 — 유튜브/PDF/웹 타입별 한 장씩. 보여줄 게 없으면 섹션 자체가 사라진다. */}
-        {!loading && statusFilter === 'all' && !searchQuery.trim() && discover.items.length > 0 && (
+        {/* 관심사 발견 피드 — 유튜브/PDF/웹 타입별 한 장씩. 보여줄 게 없으면 섹션이 접혀 사라진다. */}
+        <HomeReveal open={discover.items.length > 0 || discover.loading}>
           <DiscoverShelf
             items={discover.items}
+            loading={discover.loading}
             onOpen={openDiscoverCard}
             onDismiss={discover.dismiss}
             onRefresh={discover.refresh}
           />
-        )}
+        </HomeReveal>
 
         <section className="source-section">
           <div className="section-header library-heading">
-            <div><span className="eyebrow">COLLECT. EXPLORE. MAKE IT YOURS.</span><h2><TranslatableText textKey="home.learningSources">Your little library</TranslatableText><span className="source-count">{filteredSources.length}</span></h2></div>
+            <div><span className="eyebrow" lang="en">COLLECT. EXPLORE. MAKE IT YOURS.</span><h2><TranslatableText textKey="home.learningSources">Your little library</TranslatableText><span className="source-count">{filteredSources.length}</span></h2></div>
             <button className="dust-text-button" onClick={() => setShowAddModal(true)}><TranslatableText textKey="home.addSource">Add a source</TranslatableText> <span aria-hidden="true">↗</span></button>
           </div>
           <div className="library-toolbar">
           {/* 필터 탭 */}
-          <div className="filter-tabs" role="group" aria-label="Filter sources">
+          <div className="filter-tabs" role="group" aria-label="자료 거르기">
             <button
               className={`filter-tab ${statusFilter === 'all' ? 'active' : ''}`}
               onClick={() => setStatusFilter('all')}
               aria-pressed={statusFilter === 'all'}
             >
-              All
+              전체
             </button>
             <button
               className={`filter-tab ${statusFilter === 'pinned' ? 'active' : ''}`}
               onClick={() => setStatusFilter('pinned')}
               aria-pressed={statusFilter === 'pinned'}
             >
-              <span aria-hidden="true">✦</span> Favorites
+              <span aria-hidden="true">✦</span> 즐겨찾기
             </button>
 
           </div>
           <div className="library-tools">
             <div className="search-bar">
               <span className="search-glyph" aria-hidden="true">⌕</span>
-              <input type="search" className="search-input" aria-label="Search your library" placeholder="Find something good..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
-              {searchQuery && <button className="search-clear-btn" aria-label="Clear search" onClick={() => setSearchQuery('')}>×</button>}
+              <input type="search" className="search-input" aria-label="서재에서 찾기" placeholder="제목으로 찾기" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+              {searchQuery && <button className="search-clear-btn" aria-label="검색어 지우기" onClick={() => setSearchQuery('')}>×</button>}
             </div>
             <div className="column-control">
               <button
                 className="column-btn"
                 onClick={() => handleColumnChange(-1)}
                 disabled={columnCount <= 2}
-                aria-label="Fewer columns"
+                aria-label="한 줄에 적게 보기"
               >
                 −
               </button>
@@ -356,7 +373,7 @@ export default function Home() {
                 className="column-btn"
                 onClick={() => handleColumnChange(1)}
                 disabled={columnCount >= 6}
-                aria-label="More columns"
+                aria-label="한 줄에 많이 보기"
               >
                 +
               </button>
@@ -367,24 +384,26 @@ export default function Home() {
             sources={filteredSources}
             loading={loading}
             columnCount={columnCount}
-            onSourceDeleted={loadData}
+            onSourceDeleted={handleSourceDeleted}
             onSourceUpdated={handleSourceUpdated}
             onAdd={() => setShowAddModal(true)}
+            onClearSearch={() => setSearchQuery('')}
+            positions={positions}
             emptyKind={searchQuery.trim() ? 'search' : statusFilter === 'pinned' ? 'favorites' : 'library'}
           />
         </section>
         </>
         )}
-        <footer className="home-footer"><span>little by little, a world opens up.</span><span>orange dust <span aria-hidden="true">✳</span></span></footer>
+        <footer className="home-footer"><span lang="en">little by little, a world opens up.</span><span lang="en">orange dust <span aria-hidden="true">✳</span></span></footer>
       </main>
 
-      <nav className="bottom-nav" aria-label="Quick add">
+      <nav className="bottom-nav" aria-label="빠른 추가">
         <button
           className="nav-button add-button"
           onClick={() => setShowAddModal(true)}
-          aria-label="Add a source"
+          aria-label="자료 추가하기"
         >
-          <span aria-hidden="true">+</span><span className="floating-add-label">Add a source</span>
+          <span aria-hidden="true">+</span><span className="floating-add-label">자료 추가하기</span>
         </button>
       </nav>
 

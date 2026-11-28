@@ -19,7 +19,20 @@ const DEFAULTS = {
   marginSec: 3.5,        // fetch a little before/after so any capped span (≤3s) + lead-in is fully contained
   maxDecoded: 2,
   maxCompressedBytes: 12 * 1024 * 1024,
+  // Abort a window request the server never answers, so its yt-dlp job (killed
+  // server-side when we hang up) frees its slot.
+  fetchTimeoutMs: 60000,
+  // A failed window is retried after 2s, 4s, 8s… (capped), and given up on
+  // after maxAttempts or a refusal that won't change on retry.
+  retryBaseMs: 2000,
+  retryMaxMs: 30000,
+  maxAttempts: 4,
 };
+
+// 4xx means the request itself is refused (bad id, auth); retrying the same
+// request can't help — except timeouts and rate limits, which pass.
+const isPermanentStatus = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
+const staleError = () => new DOMException('stale', 'AbortError');
 
 // atob → Uint8Array without blowing the call stack on large payloads.
 function base64ToBytes(b64) {
@@ -56,8 +69,8 @@ export class AudioWindowCache {
     this.compressed = new Map(); // windowIndex -> ArrayBuffer (raw mp3), LRU
     this.compressedOrder = [];
     this.compressedBytes = 0;
-    this.inflight = new Map();   // windowIndex -> Promise
-    this.generation = 0;         // bumped on seek/rate-off to cancel stale work
+    this.inflight = new Map();   // windowIndex -> { promise, controller }
+    this.failures = new Map();   // windowIndex -> { attempts, retryAt, permanent }
   }
 
   windowIndexFor(contentTime) {
@@ -69,13 +82,49 @@ export class AudioWindowCache {
     return index * this.opts.windowSec;
   }
 
-  bumpGeneration() {
-    this.generation += 1;
-    for (const c of this.inflight.values()) c.controller?.abort?.();
-    this.inflight.clear();
+  // Abort in-flight windows that are no longer wanted (after a seek: all but the
+  // target and the one after it). A kept request carries on, so seeking within
+  // a window that is already loading doesn't start a second download.
+  cancelExcept(keep = []) {
+    for (const [index, c] of this.inflight) {
+      if (keep.includes(index)) continue;
+      c.controller.abort();
+      this.inflight.delete(index);
+    }
   }
 
-  async _fetchCompressed(index, gen, signal) {
+  // Whether a failed window may be requested again yet (backoff), or ever.
+  canRequest(index, now = Date.now()) {
+    const f = this.failures.get(index);
+    return !f || (!f.permanent && now >= f.retryAt);
+  }
+
+  isPermanentFailure(index) {
+    return !!this.failures.get(index)?.permanent;
+  }
+
+  _recordFailure(index, err) {
+    const attempts = (this.failures.get(index)?.attempts || 0) + 1;
+    const backoff = Math.min(this.opts.retryBaseMs * 2 ** (attempts - 1), this.opts.retryMaxMs);
+    const refused = isPermanentStatus(err.status);
+    this.failures.set(index, {
+      attempts,
+      retryAt: Date.now() + Math.max(backoff, err.retryAfterMs || 0),
+      refused,
+      permanent: attempts >= this.opts.maxAttempts || refused,
+    });
+  }
+
+  // A give-up after repeated busy/timeout errors holds for this run of slow mode only:
+  // the server may have recovered by the next time the learner turns it on. Refusals
+  // (4xx other than 408/429) won't change on retry and stay for the session.
+  resetTransientFailures() {
+    for (const [index, failure] of this.failures) {
+      if (!failure.refused) this.failures.delete(index);
+    }
+  }
+
+  async _fetchCompressed(index, signal) {
     if (this.compressed.has(index)) return this.compressed.get(index);
     const nominalStart = this.windowContentStart(index);
     const startSec = Math.max(0, nominalStart - this.opts.marginSec);
@@ -88,10 +137,14 @@ export class AudioWindowCache {
       body: JSON.stringify({ videoId: this.videoId, startSec, durationSec }),
       signal,
     });
-    if (gen !== this.generation) throw new DOMException('stale', 'AbortError');
+    if (signal.aborted) throw staleError();
     if (!res.ok) {
       const e = await res.json().catch(() => ({}));
-      throw new Error(e.error || `Audio window fetch failed (${res.status})`);
+      const retryAfterSec = Number(res.headers.get('Retry-After'));
+      throw Object.assign(new Error(e.error || `Audio window fetch failed (${res.status})`), {
+        status: res.status,
+        retryAfterMs: retryAfterSec > 0 ? retryAfterSec * 1000 : 0,
+      });
     }
     const data = await res.json();
     if (!data.audioBase64) throw new Error('No audio data returned');
@@ -122,15 +175,25 @@ export class AudioWindowCache {
     }
     if (this.inflight.has(index)) return this.inflight.get(index).promise;
 
-    const gen = this.generation;
     const controller = new AbortController();
+    const { signal } = controller;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.opts.fetchTimeoutMs);
     const promise = (async () => {
-      const mp3 = await this._fetchCompressed(index, gen, controller.signal);
-      if (gen !== this.generation) throw new DOMException('stale', 'AbortError');
+      let mp3;
+      try {
+        mp3 = await this._fetchCompressed(index, signal);
+      } catch (err) {
+        // Our own deadline is a real failure, not a superseded request.
+        if (timedOut) throw new Error('Audio window fetch timed out');
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
       // decodeAudioData DETACHES its input ArrayBuffer, which would corrupt the
       // cached mp3 for a later re-decode (backward seek). Decode a copy.
       const decodedRaw = await this.ctx.decodeAudioData(mp3.slice(0));
-      if (gen !== this.generation) throw new DOMException('stale', 'AbortError');
+      if (signal.aborted) throw staleError();
       const mono = downmixToMono(decodedRaw, this.ctx);
       const nominalStart = this.windowContentStart(index);
       const contentStart = Math.max(0, nominalStart - this.opts.marginSec); // window-local t=0 maps to this content time
@@ -147,10 +210,15 @@ export class AudioWindowCache {
     const entry = { promise, controller };
     this.inflight.set(index, entry);
     try {
-      return await promise;
+      const decoded = await promise;
+      this.failures.delete(index);
+      return decoded;
+    } catch (err) {
+      if (err?.name !== 'AbortError') this._recordFailure(index, err);
+      throw err;
     } finally {
-      // Only clear if OUR entry is still current — a stale promise settling after
-      // a bumpGeneration + re-request must not erase the new inflight request.
+      // Only clear if OUR entry is still current — a cancelled promise settling
+      // after a re-request must not erase the new inflight request.
       if (this.inflight.get(index) === entry) this.inflight.delete(index);
     }
   }
@@ -170,16 +238,20 @@ export class AudioWindowCache {
     this.decodedOrder.push(index);
   }
 
-  // Kick off a background fetch+decode for a window (prefetch); errors ignored.
+  // Kick off a background fetch+decode for a window (prefetch). Errors are
+  // recorded for backoff rather than thrown; the playback tick calls this every
+  // 100ms, so without the backoff a failing window would be re-requested ~10×/s.
   prefetch(index) {
     if (index < 0) return;
     if (this.windowContentStart(index) >= this.videoDuration) return;
     if (this.decoded.has(index) || this.inflight.has(index)) return;
+    if (!this.canRequest(index)) return;
     this.getDecoded(index).catch(() => {});
   }
 
   dispose() {
-    this.bumpGeneration();
+    this.cancelExcept([]);
+    this.failures.clear();
     this.decoded.clear();
     this.decodedOrder = [];
     this.compressed.clear();

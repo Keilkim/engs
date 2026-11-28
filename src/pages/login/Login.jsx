@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { signIn, signInWithKakao, signInWithGoogle } from '../../services/auth';
+import { authErrorKind, authErrorMessage } from '../../services/authMessages';
 import { supabase } from '../../services/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { TranslatableText } from '../../components/translatable';
@@ -48,19 +49,9 @@ export default function Login() {
       await signIn(email, password);
       navigate(from, { replace: true });
     } catch (err) {
-      const msg = (err?.message || '').toLowerCase();
-      if (msg.includes('email not confirmed') || msg.includes('not confirmed') || msg.includes('confirm')) {
-        setNeedsConfirm(true);
-        setError('Please verify your email before signing in.');
-      } else if (msg.includes('invalid login') || msg.includes('invalid credentials') || msg.includes('invalid email or password')) {
-        setError('Invalid email or password.');
-      } else if (msg.includes('network') || msg.includes('fetch') || msg.includes('failed to fetch')) {
-        setError('Network error. Please check your connection and try again.');
-      } else if (msg.includes('rate') || msg.includes('too many')) {
-        setError('Too many attempts. Please wait a moment and try again.');
-      } else {
-        setError(err?.message || 'Sign in failed. Please try again.');
-      }
+      const online = navigator.onLine !== false;
+      if (authErrorKind(err, { online }) === 'unconfirmed') setNeedsConfirm(true);
+      setError(authErrorMessage(err, { online, fallback: '로그인하지 못했어요. 잠시 후 다시 시도해 주세요.' }));
     } finally {
       setLoading(false);
     }
@@ -75,9 +66,9 @@ export default function Login() {
         email,
       });
       if (resendError) throw resendError;
-      setInfo('Verification email resent. Please check your inbox.');
+      setInfo('인증 메일을 다시 보냈어요. 메일함을 확인해 주세요.');
     } catch (err) {
-      setError(err?.message || 'Failed to resend verification email.');
+      setError(authErrorMessage(err, { fallback: '인증 메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.' }));
     }
   }
 
@@ -85,7 +76,7 @@ export default function Login() {
     try {
       await signInWithKakao();
     } catch {
-      setError('Kakao sign in failed');
+      setError('카카오로 로그인하지 못했어요. 다시 시도해 주세요.');
     }
   }
 
@@ -93,7 +84,7 @@ export default function Login() {
     try {
       await signInWithGoogle();
     } catch {
-      setError('Google sign in failed');
+      setError('Google로 로그인하지 못했어요. 다시 시도해 주세요.');
     }
   }
 
@@ -102,14 +93,14 @@ export default function Login() {
       <AuthStory />
       <div className="login-container">
         <div className="auth-heading">
-          <span className="eyebrow">YOUR NEXT CHAPTER</span>
+          <span className="eyebrow" lang="en">YOUR NEXT CHAPTER</span>
           <h1><TranslatableText textKey="login.welcomeBack">Good to see you.</TranslatableText><span className="heading-dot" aria-hidden="true">✳</span></h1>
           <p><TranslatableText textKey="login.welcomeHint">A little learning. A little closer to your world.</TranslatableText></p>
         </div>
 
         <form onSubmit={handleSubmit} className="login-form">
-          {error && <div className="error-message">{error}</div>}
-          {info && <div className="info-message">{info}</div>}
+          {error && <div className="error-message" role="alert">{error}</div>}
+          {info && <div className="info-message" role="status">{info}</div>}
           {needsConfirm && (
             <button
               type="button"
@@ -129,7 +120,7 @@ export default function Login() {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="Enter your email"
+              placeholder="이메일을 입력해 주세요"
               autoComplete="email"
               required
             />
@@ -144,7 +135,7 @@ export default function Login() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your password"
+              placeholder="비밀번호를 입력해 주세요"
               autoComplete="current-password"
               required
             />
@@ -164,7 +155,7 @@ export default function Login() {
             className="login-button"
             disabled={loading}
           >
-            {loading ? 'Signing in...' : <><TranslatableText textKey="login.signIn">Sign In</TranslatableText><span aria-hidden="true">↗</span></>}
+            {loading ? <TranslatableText textKey="login.signingIn" /> : <><TranslatableText textKey="login.signIn">Sign In</TranslatableText><span aria-hidden="true">↗</span></>}
           </button>
         </form>
 
@@ -194,7 +185,7 @@ export default function Login() {
           <span><TranslatableText textKey="login.newHere">New around here?</TranslatableText> <Link to="/register"><TranslatableText textKey="login.signUp">Sign Up</TranslatableText> <span aria-hidden="true">↗</span></Link></span>
           <Link to="/forgot-password"><TranslatableText textKey="login.forgotPassword">Forgot Password</TranslatableText></Link>
         </div>
-        <p className="auth-footnote">Orange Dust — little by little, a world opens up.</p>
+        <p className="auth-footnote" lang="en">Orange Dust — little by little, a world opens up.</p>
       </div>
     </div>
   );

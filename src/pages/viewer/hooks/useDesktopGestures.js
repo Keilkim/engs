@@ -1,4 +1,6 @@
 import { useCallback, useRef, useEffect } from 'react';
+import { resistScale, unresistScale } from './gesturePhysics';
+import { MIN_ZOOM, MAX_ZOOM } from './useViewTransform';
 
 // Get coordinates from mouse or touch event
 function getEventCoords(e) {
@@ -25,9 +27,9 @@ function getTouchDistance(touches) {
  */
 export function useDesktopGestures({
   imageContainerRef,
-  zoomScale, setZoomScale,
-  panOffset, setPanOffset,
   handleWordTap,
+  // From useViewTransform
+  clampPanOffset, transformRef, showTransform, cancelMotion,
   // Shared refs (owned by Viewer.jsx)
   isPanning: isPanningRef, spacebarHeld, panStartRef,
   pinchStartRef, twoFingerPanRef, touchStartRef,
@@ -51,46 +53,6 @@ export function useDesktopGestures({
     };
   }, []);
 
-  // Clamp pan offset so the zoomed image fills the visible viewport.
-  // Accounts for container being centered within screenshot-main.
-  const clampPanOffset = useCallback((offsetX, offsetY, scale) => {
-    if (scale <= 1) return { x: 0, y: 0 };
-
-    const container = imageContainerRef.current;
-    if (!container) return { x: offsetX, y: offsetY };
-
-    const w = container.offsetWidth;
-    const h = container.offsetHeight;
-
-    // Find the visible viewport (screenshot-main) and container's offset within it
-    const parent = container.closest('.screenshot-main');
-    if (!parent) {
-      // Fallback: simple clamp
-      return {
-        x: Math.max(w - w * scale, Math.min(0, offsetX)),
-        y: Math.max(h - h * scale, Math.min(0, offsetY)),
-      };
-    }
-
-    const containerRect = container.getBoundingClientRect();
-    const parentRect = parent.getBoundingClientRect();
-    const offsetLeft = containerRect.left - parentRect.left;
-    const offsetTop = containerRect.top - parentRect.top;
-
-    // Image left edge in parent coords: offsetLeft + panX
-    // Image right edge: offsetLeft + panX + w * scale
-    // Constraints: left edge <= 0, right edge >= parentWidth
-    const maxX = -offsetLeft;
-    const minX = parentRect.width - offsetLeft - w * scale;
-    const maxY = -offsetTop;
-    const minY = parentRect.height - offsetTop - h * scale;
-
-    return {
-      x: minX > maxX ? 0 : Math.max(minX, Math.min(maxX, offsetX)),
-      y: minY > maxY ? 0 : Math.max(minY, Math.min(maxY, offsetY)),
-    };
-  }, [imageContainerRef]);
-
   // Trigger shake animation for boundary feedback
   const triggerShake = useCallback((setIsShaking) => {
     setIsShaking(true);
@@ -105,12 +67,13 @@ export function useDesktopGestures({
     // Middle mouse button - start panning
     if (e.button === 1) {
       e.preventDefault();
+      cancelMotion();
       isPanningRef.current = true;
       panStartRef.current = {
         clientX: e.clientX,
         clientY: e.clientY,
-        startPanX: panOffset.x,
-        startPanY: panOffset.y,
+        startPanX: transformRef.current.x,
+        startPanY: transformRef.current.y,
       };
       return;
     }
@@ -118,12 +81,13 @@ export function useDesktopGestures({
     // Spacebar held + left click - start panning
     if (spacebarHeld.current && e.button === 0) {
       e.preventDefault();
+      cancelMotion();
       isPanningRef.current = true;
       panStartRef.current = {
         clientX: e.clientX,
         clientY: e.clientY,
-        startPanX: panOffset.x,
-        startPanY: panOffset.y,
+        startPanX: transformRef.current.x,
+        startPanY: transformRef.current.y,
       };
       return;
     }
@@ -135,23 +99,25 @@ export function useDesktopGestures({
       const rect = imageContainerRef.current.getBoundingClientRect();
       const centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
       const centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-
-      const imageX = (centerX - rect.left - panOffset.x) / zoomScale;
-      const imageY = (centerY - rect.top - panOffset.y) / zoomScale;
+      // Start from what is on screen (a settle the fingers just caught may be
+      // past the zoom limits), not from the last rendered state.
+      const live = transformRef.current;
 
       pinchStartRef.current = {
         distance: getTouchDistance(e.touches),
-        scale: zoomScale,
-        imageX,
-        imageY,
-        panX: panOffset.x,
-        panY: panOffset.y,
+        // The unresisted scale the fingers have asked for; `scale` is shown.
+        rawScale: unresistScale(live.s, MIN_ZOOM, MAX_ZOOM),
+        scale: live.s,
+        imageX: (centerX - rect.left - live.x) / live.s,
+        imageY: (centerY - rect.top - live.y) / live.s,
+        focalX: centerX - rect.left,
+        focalY: centerY - rect.top,
       };
       twoFingerPanRef.current = {
         centerX,
         centerY,
-        startPanX: panOffset.x,
-        startPanY: panOffset.y,
+        startPanX: live.x,
+        startPanY: live.y,
       };
       return;
     }
@@ -179,7 +145,7 @@ export function useDesktopGestures({
         }
       }, 500);
     }
-  }, [imageContainerRef, zoomScale, panOffset, handleWordTap, isPanningRef, spacebarHeld, panStartRef, pinchStartRef, twoFingerPanRef, touchStartRef]);
+  }, [imageContainerRef, transformRef, cancelMotion, handleWordTap, isPanningRef, spacebarHeld, panStartRef, pinchStartRef, twoFingerPanRef, touchStartRef]);
 
   // Mouse/Touch pointer move
   const handleImagePointerMove = useCallback((e) => {
@@ -188,12 +154,13 @@ export function useDesktopGestures({
       const { clientX, clientY } = getEventCoords(e);
       const deltaX = clientX - panStartRef.current.clientX;
       const deltaY = clientY - panStartRef.current.clientY;
+      const scale = transformRef.current.s;
       const newOffset = clampPanOffset(
         panStartRef.current.startPanX + deltaX,
         panStartRef.current.startPanY + deltaY,
-        zoomScale
+        scale
       );
-      setPanOffset(newOffset);
+      showTransform({ s: scale, x: newOffset.x, y: newOffset.y });
       return;
     }
 
@@ -206,23 +173,31 @@ export function useDesktopGestures({
       const centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
       const centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
 
-      if (pinchStartRef.current) {
-        const scaleFactor = currentDistance / pinchStartRef.current.distance;
-        const newScale = Math.min(6, Math.max(1, pinchStartRef.current.scale * scaleFactor));
+      const pinch = pinchStartRef.current;
+      if (pinch && pinch.distance > 0) {
+        // Past 1x or 6x the page keeps following the fingers with growing
+        // resistance and springs back on release, instead of freezing.
+        const rawScale = pinch.rawScale * (currentDistance / pinch.distance);
+        const newScale = resistScale(rawScale, MIN_ZOOM, MAX_ZOOM);
+        const focalX = centerX - rect.left;
+        const focalY = centerY - rect.top;
 
-        const newPanX = centerX - rect.left - pinchStartRef.current.imageX * newScale;
-        const newPanY = centerY - rect.top - pinchStartRef.current.imageY * newScale;
+        const newPanX = focalX - pinch.imageX * newScale;
+        const newPanY = focalY - pinch.imageY * newScale;
+        // Below the fitted size the page is only shown smaller (never stored),
+        // so there is nothing to clamp against.
+        const newOffset = newScale >= MIN_ZOOM
+          ? clampPanOffset(newPanX, newPanY, newScale)
+          : { x: newPanX, y: newPanY };
+        showTransform({ s: newScale, x: newOffset.x, y: newOffset.y });
 
-        const newOffset = clampPanOffset(newPanX, newPanY, newScale);
-        setZoomScale(newScale);
-        setPanOffset(newOffset);
-
-        pinchStartRef.current.distance = currentDistance;
-        pinchStartRef.current.scale = newScale;
-        pinchStartRef.current.panX = newOffset.x;
-        pinchStartRef.current.panY = newOffset.y;
-        pinchStartRef.current.imageX = (centerX - rect.left - newOffset.x) / newScale;
-        pinchStartRef.current.imageY = (centerY - rect.top - newOffset.y) / newScale;
+        pinch.distance = currentDistance;
+        pinch.rawScale = rawScale;
+        pinch.scale = newScale;
+        pinch.focalX = focalX;
+        pinch.focalY = focalY;
+        pinch.imageX = (focalX - newOffset.x) / newScale;
+        pinch.imageY = (focalY - newOffset.y) / newScale;
       }
       return;
     }
@@ -241,7 +216,7 @@ export function useDesktopGestures({
         }
       }
     }
-  }, [imageContainerRef, clampPanOffset, zoomScale, setZoomScale, setPanOffset, isPanningRef, panStartRef, pinchStartRef, touchStartRef]);
+  }, [imageContainerRef, clampPanOffset, showTransform, transformRef, isPanningRef, panStartRef, pinchStartRef, touchStartRef]);
 
   // Mouse/Touch pointer up
   const handleImagePointerUp = useCallback((e) => {
@@ -283,7 +258,6 @@ export function useDesktopGestures({
     handleImagePointerDown,
     handleImagePointerMove,
     handleImagePointerUp,
-    clampPanOffset,
     triggerShake,
     getEventCoords,
     getTouchDistance,

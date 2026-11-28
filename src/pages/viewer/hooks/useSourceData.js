@@ -1,86 +1,82 @@
-import { useState, useCallback, useMemo } from 'react';
-import { getSource } from '../../../services/source';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { getSource, touchSource } from '../../../services/source';
 import { getAnnotations, getVocabulary, getSentencePatterns } from '../../../services/annotation';
 import { safeJsonParse } from '../../../utils/errors';
 
+// Everything the document viewer reads; captions/youtube data belong to the video viewer.
+const VIEWER_COLUMNS = 'id, user_id, title, type, file_path, screenshot, thumbnail, pages, ocr_data, content, source_language, pinned, to_read, created_at, last_accessed';
+
+// Only an article (url + content) highlights the library-wide vocabulary in its HTML.
+const isArticle = source => source?.type === 'url' && !!source.content;
+
 /**
- * Hook for managing source data, annotations, and vocabulary
+ * Hook for managing source data, annotations, and (for articles) vocabulary.
+ * The heavy `pages` JSON is parsed once and kept only as the parsed array; the
+ * source in state carries `pages: null` so the strings are never held twice.
  */
 export function useSourceData(sourceId) {
-  const [source, setSource] = useState(null);
+  const [source, setSourceState] = useState(null);
+  const [pages, setPages] = useState(null);
   const [annotations, setAnnotations] = useState([]);
   const [vocabulary, setVocabulary] = useState([]);
   const [sentencePatterns, setSentencePatterns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const articleRef = useRef(false);
 
-  // Load all data (conditional loading to prevent flicker on reload)
-  const loadData = useCallback(async (currentSource = null) => {
-    // Only show loading spinner on initial load (flicker prevention)
-    if (!currentSource) {
-      setLoading(true);
+  // Accept a full row (initial load, recovery): split off and parse its pages.
+  const setSource = useCallback(row => {
+    if (!row) {
+      setSourceState(null);
+      setPages(null);
+      return;
     }
+    const { pages: rawPages, ...rest } = row;
+    if (rawPages !== undefined) setPages(rawPages ? safeJsonParse(rawPages, null) : null);
+    setSourceState({ ...rest, pages: null });
+  }, []);
 
+  // Library-wide highlights for article HTML, fetched off the first-paint path.
+  const loadArticleHighlights = useCallback(async () => {
+    if (!articleRef.current) return;
     try {
-      const [sourceData, annotationsData, vocabData, patternsData] = await Promise.all([
-        getSource(sourceId),
-        getAnnotations(sourceId),
-        getVocabulary(),
-        getSentencePatterns(),
-      ]);
-      setSource(sourceData);
-      setAnnotations(annotationsData || []);
+      const [vocabData, patternsData] = await Promise.all([getVocabulary(), getSentencePatterns()]);
       setVocabulary(vocabData || []);
       setSentencePatterns(patternsData || []);
-      return { source: sourceData, annotations: annotationsData, vocabulary: vocabData, sentencePatterns: patternsData };
     } catch (err) {
-      setError('Unable to load source');
+      console.error('[useSourceData] highlight load error:', err);
+    }
+  }, []);
+
+  const loadData = useCallback(async (currentSource = null) => {
+    // Only show loading spinner on initial load (flicker prevention)
+    if (!currentSource) setLoading(true);
+    try {
+      const [sourceData, annotationsData] = await Promise.all([
+        getSource(sourceId, VIEWER_COLUMNS),
+        getAnnotations(sourceId),
+      ]);
+      articleRef.current = isArticle(sourceData);
+      setSource(sourceData);
+      setAnnotations(annotationsData || []);
+      return sourceData;
+    } catch (err) {
+      setError('자료를 불러오지 못했어요.');
       console.error('[useSourceData] loadData error:', err);
       return null;
     } finally {
       setLoading(false);
     }
-  }, [sourceId]);
+  }, [sourceId, setSource]);
 
-  // Refresh annotations only (without resetting page position).
-  // `pendingTemps` are optimistic annotations that may not yet be persisted;
-  // any whose real (non-temp) row is still missing on the server is kept so a
-  // just-saved word never disappears mid-flight. Returns which temps are still
-  // pending so callers can decide whether to poll again.
-  const refreshAnnotations = useCallback(async (pendingTemps = []) => {
-    try {
-      const [annotationsData, vocabData, patternsData] = await Promise.all([
-        getAnnotations(sourceId),
-        getVocabulary(),
-        getSentencePatterns(),
-      ]);
-      const server = annotationsData || [];
-      const stillPending = pendingTemps.filter(temp =>
-        !server.some(a =>
-          !String(a.id).startsWith('temp-') &&
-          a.selected_text === temp.selected_text &&
-          a.selection_rect === temp.selection_rect
-        )
-      );
-      setAnnotations(stillPending.length > 0 ? [...server, ...stillPending] : server);
-      setVocabulary(vocabData || []);
-      setSentencePatterns(patternsData || []);
-      return { annotations: server, stillPending };
-    } catch (err) {
-      console.error('Failed to refresh annotations:', err);
-      return null;
-    }
-  }, [sourceId]);
+  // After the first paint: stamp "last opened" and load article highlights.
+  useEffect(() => {
+    if (!source?.id) return;
+    touchSource(source.id);
+    loadArticleHighlights();
+  }, [source?.id, loadArticleHighlights]);
 
-  // Parse pages from source ONCE (pages JSON can be tens of MB of base64 image
-  // data). Everything shares this memoized value instead of re-parsing on every
-  // render / keydown / gesture frame.
-  const pages = useMemo(
-    () => (source?.pages ? safeJsonParse(source.pages, null) : null),
-    [source?.pages]
-  );
-
-  // Backwards-compatible accessor returning the memoized pages (no re-parse).
+  // Backwards-compatible accessor returning the parsed pages (no re-parse).
   const getPages = useCallback(() => pages, [pages]);
 
   return {
@@ -91,8 +87,9 @@ export function useSourceData(sourceId) {
     loading,
     error,
     loadData,
-    refreshAnnotations,
+    loadArticleHighlights,
     setSource,
+    setSourceState,
     setAnnotations,
     setVocabulary,
     pages,

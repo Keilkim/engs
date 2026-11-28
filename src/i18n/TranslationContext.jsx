@@ -1,6 +1,6 @@
-import { useState, useCallback } from 'react';
 import uiTranslations from './translations/ui.json';
 import onboardingTranslations from './translations/onboarding.json';
+import { translate } from './translate';
 
 import TranslationContext from './context';
 
@@ -9,57 +9,14 @@ const allTranslations = {
   onboarding: onboardingTranslations
 };
 
-function getNestedValue(obj, path) {
-  return path.split('.').reduce((current, key) => {
-    return current && current[key] !== undefined ? current[key] : null;
-  }, obj);
-}
+// t() renders in the interface language (Korean, see translate.js); ko() asks for
+// Korean explicitly. Both fall back to English, then to `fallback`.
+const value = {
+  t: (key, fallback = '') => translate(allTranslations, key, { fallback }),
+  ko: (key, fallback = '') => translate(allTranslations, key, { language: 'ko', fallback }),
+};
 
 export function TranslationProvider({ children }) {
-  const [activeTooltip, setActiveTooltip] = useState(null);
-
-  const getTranslation = useCallback((key) => {
-    const translation = getNestedValue(allTranslations, key);
-    if (translation && translation.en && translation.ko) {
-      return translation;
-    }
-    return null;
-  }, []);
-
-  const t = useCallback((key, fallback = '') => {
-    const translation = getTranslation(key);
-    return translation ? translation.en : fallback;
-  }, [getTranslation]);
-
-  const ko = useCallback((key, fallback = '') => {
-    const translation = getTranslation(key);
-    return translation ? translation.ko : fallback;
-  }, [getTranslation]);
-
-  const showTooltip = useCallback((key, rect) => {
-    const translation = getTranslation(key);
-    if (translation) {
-      setActiveTooltip({
-        key,
-        korean: translation.ko,
-        rect
-      });
-    }
-  }, [getTranslation]);
-
-  const hideTooltip = useCallback(() => {
-    setActiveTooltip(null);
-  }, []);
-
-  const value = {
-    t,
-    ko,
-    getTranslation,
-    activeTooltip,
-    showTooltip,
-    hideTooltip
-  };
-
   return (
     <TranslationContext.Provider value={value}>
       {children}

@@ -10,6 +10,7 @@
 .dust-puffs img:nth-child(3) { --puff-scale: 1.083333; animation-delay: 310ms; }
 .dust-puffs img:nth-child(4) { --puff-scale: 1.25; animation-delay: 490ms; }
 .chat-send-btn .dust-puffs { --puff-size: 8px; gap: 0; }
+.chat-conversation-bar .dust-puffs { --puff-size: 10px; gap: 0; margin-left: 4px; }
 .buddy-loader-art > .dust-puffs { position: absolute; left: -35px; bottom: 8px; flex-direction: row-reverse; align-items: flex-end; }
 .buddy-loader-art > .dust-puffs img { animation-name: dust-puff-ground; transform-origin: 50% 100%; }
 .buddy-loader--compact { flex-direction: row; gap: 12px; padding: 12px 4px; }

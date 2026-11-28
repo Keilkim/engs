@@ -1,4 +1,4 @@
-// Interest-discovery feed — client orchestration (Phase 1, all localStorage).
+// Interest-discovery feed — client orchestration (Phase 1, per-account browser storage).
 //
 // Mirrors src/services/shelf.js patterns: readJson/writeJson, TTL cache, 90-day
 // dismissed map, single-flight + manual throttle, deterministic ranking, self-hiding.
@@ -9,6 +9,9 @@ import { getSources, getSavedExternalKeys } from './source';
 import { apiFetch } from './apiFetch';
 import { getVocabulary } from './annotation';
 import { getSetting, SETTINGS_KEYS } from './settings';
+import {
+  captureSessionScope, assertSessionScope, getSessionScopeSnapshot, subscribeSessionScope, userCache,
+} from './sessionScope';
 import { buildInterestProfile } from '../lib/discover-core/keywords';
 import { buildQueries } from '../lib/discover-core/query';
 import { rankPool, candidateId, canonicalUrl } from '../lib/discover-core/rank';
@@ -24,11 +27,11 @@ import {
   NEW_TERM_SEED_BASE,
 } from '../lib/discover-core/constants';
 
-const INTERESTS_KEY = 'discovery_interests_v1';
-const CACHE_KEY = 'discovery_cache_v1';
-const DISMISSED_KEY = 'discovery_dismissed_v1';
-const PREFS_KEY = 'discovery_prefs_v1';
-const QUERY_CACHE_KEY = 'discovery_query_cache_v1';
+const INTERESTS_KEY = 'discovery:interests';
+const CACHE_KEY = 'discovery:cache';
+const DISMISSED_KEY = 'discovery:dismissed';
+const PREFS_KEY = 'discovery:prefs';
+const QUERY_CACHE_KEY = 'discovery:query-cache';
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const INTEREST_TTL_MS = 24 * 60 * 60 * 1000;
@@ -36,26 +39,26 @@ const QUERY_TTL_MS = 6 * 60 * 60 * 1000;
 const DISMISS_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const MANUAL_THROTTLE_MS = 10 * 60 * 1000;
 
-// --- localStorage helpers (private-mode / quota safe; duplicated from shelf.js) ---
-function readJson(key, fallback) {
-  try {
-    const v = localStorage.getItem(key);
-    return v ? JSON.parse(v) : fallback;
-  } catch {
-    return fallback;
-  }
+// The old keys were shared by every account on the browser and cannot be
+// attributed to one, so they are dropped instead of migrated.
+try {
+  ['interests', 'cache', 'dismissed', 'prefs', 'query_cache']
+    .forEach((name) => localStorage.removeItem(`discovery_${name}_v1`));
+} catch { /* storage unavailable */ }
+
+// --- per-account storage. A refresh passes the account it started under, so a
+// late response is never written into the next account's cache. ---
+const currentUserId = () => getSessionScopeSnapshot().userId;
+function readJson(key, fallback, userId = currentUserId()) {
+  return userCache.read(userId, key, fallback);
 }
-function writeJson(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* ignore quota / private-mode */
-  }
+function writeJson(key, value, userId = currentUserId()) {
+  userCache.write(userId, key, value);
 }
 
 // --- dismissed map (90-day resurface, pruned on read) ---
-function readDismissed() {
-  const raw = readJson(DISMISSED_KEY, {});
+function readDismissed(userId) {
+  const raw = readJson(DISMISSED_KEY, {}, userId);
   const now = Date.now();
   let changed = false;
   const kept = {};
@@ -63,7 +66,7 @@ function readDismissed() {
     if (now - new Date(ts).getTime() < DISMISS_TTL_MS) kept[id] = ts;
     else changed = true;
   }
-  if (changed) writeJson(DISMISSED_KEY, kept);
+  if (changed) writeJson(DISMISSED_KEY, kept, userId);
   return kept;
 }
 
@@ -129,8 +132,8 @@ export function readInterestProfile() {
 
 // Rebuild from the user's own titles + saved vocab when stale or when the library
 // changed (cheap sig check). 100% client-side, no cost. Preserves learned `pref`.
-async function ensureInterestProfile() {
-  const cached = readInterestProfile();
+async function ensureInterestProfile(save, userId) {
+  const cached = readJson(INTERESTS_KEY, null, userId);
   const [sources, vocab] = await Promise.all([
     getSources().catch(() => []),
     getVocabulary().catch(() => []),
@@ -148,29 +151,29 @@ async function ensureInterestProfile() {
     cached // preserve pref
   );
   const profile = { builtAt: new Date().toISOString(), sig, keywords: built.keywords };
-  writeJson(INTERESTS_KEY, profile);
+  save(INTERESTS_KEY, profile);
   return profile;
 }
 
 // --- query-response cache (shared quota lever: re-rank spends ZERO quota) ---
-function readRawForQuery(kind, q) {
-  const all = readJson(QUERY_CACHE_KEY, {});
+function readRawForQuery(kind, q, userId) {
+  const all = readJson(QUERY_CACHE_KEY, {}, userId);
   const entry = all[`${kind}:${q}`];
   if (entry && Date.now() - new Date(entry.fetchedAt).getTime() < QUERY_TTL_MS) {
     return entry.items;
   }
   return null;
 }
-function writeRawForQuery(kind, q, items) {
-  const all = readJson(QUERY_CACHE_KEY, {});
+function writeRawForQuery(kind, q, items, save, userId) {
+  const all = readJson(QUERY_CACHE_KEY, {}, userId);
   all[`${kind}:${q}`] = { fetchedAt: new Date().toISOString(), items };
-  writeJson(QUERY_CACHE_KEY, all);
+  save(QUERY_CACHE_KEY, all);
 }
 
 const ROUTE = { youtube: '/api/discover-youtube', web: '/api/discover-web', pdf: '/api/discover-pdf' };
 
-async function fetchPoolRaw(kind, q) {
-  const cached = readRawForQuery(kind, q);
+async function fetchPoolRaw(kind, q, save, userId) {
+  const cached = readRawForQuery(kind, q, userId);
   if (cached) return cached;
   const res = await apiFetch(ROUTE[kind], {
     method: 'POST',
@@ -180,7 +183,7 @@ async function fetchPoolRaw(kind, q) {
   if (!res.ok) throw new Error(`${kind} discovery ${res.status}`);
   const data = await res.json();
   const items = data.items || [];
-  writeRawForQuery(kind, q, items);
+  writeRawForQuery(kind, q, items, save, userId);
   return items;
 }
 
@@ -200,6 +203,11 @@ export function isCacheFresh(cache) {
 
 let refreshInFlight = null;
 let lastManualRefresh = 0;
+// Single-flight and throttle belong to one account; the next one starts fresh.
+subscribeSessionScope(() => {
+  refreshInFlight = null;
+  lastManualRefresh = 0;
+});
 
 // Fetch → rank → cache. Single-flight; force=manual refresh (10-min throttled).
 export async function refreshDiscover({ force = false } = {}) {
@@ -211,26 +219,33 @@ export async function refreshDiscover({ force = false } = {}) {
   }
   if (refreshInFlight) return refreshInFlight;
 
-  refreshInFlight = (async () => {
+  const flight = (async () => {
     try {
+      const scope = await captureSessionScope();
+      const { userId } = scope;
+      // Throws once the account changed, so nothing lands in the next account's cache.
+      const save = (key, value) => {
+        assertSessionScope(scope);
+        writeJson(key, value, userId);
+      };
       if (getSetting(SETTINGS_KEYS.DISCOVER_ENABLED, 'true') === 'false') {
         const empty = emptyPools();
-        writeJson(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools: empty });
+        save(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools: empty });
         return empty;
       }
-      const profile = await ensureInterestProfile();
+      const profile = await ensureInterestProfile(save, userId);
       const queries = buildQueries(profile);
       if (!queries.youtube && !queries.web && !queries.pdf) {
         const empty = emptyPools();
-        writeJson(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools: empty });
+        save(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools: empty });
         return empty;
       }
 
-      const dismissed = readDismissed();
+      const dismissed = readDismissed(userId);
       const savedKeys = await getSavedExternalKeys().catch(() => new Set());
 
       const rawResults = await Promise.allSettled(
-        KINDS.map((k) => fetchPoolRaw(k, queries[k]))
+        KINDS.map((k) => fetchPoolRaw(k, queries[k], save, userId))
       );
 
       const pools = emptyPools();
@@ -248,13 +263,14 @@ export async function refreshDiscover({ force = false } = {}) {
         pools[k] = rankPool(normd, profile, { dismissed, savedKeys });
       });
 
-      writeJson(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools });
+      save(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools });
       return pools;
     } finally {
-      refreshInFlight = null;
+      if (refreshInFlight === flight) refreshInFlight = null;
     }
   })();
-  return refreshInFlight;
+  refreshInFlight = flight;
+  return flight;
 }
 
 function emptyPools() {

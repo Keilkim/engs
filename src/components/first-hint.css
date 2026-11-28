@@ -1,0 +1,96 @@
+/* First-time gesture hint (FirstHint.jsx): a quiet card beside the content it explains.
+   Opaque so its text holds over any page; theme tokens keep it right in light and dark. */
+.first-hint {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  background: var(--color-base-sub);
+  color: var(--color-text);
+  box-shadow: var(--shadow-md);
+  font-size: var(--font-sm);
+  line-height: 1.5;
+  animation: first-hint-in 220ms ease-out both;
+}
+
+.first-hint-lines {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.first-hint-lines li + li {
+  margin-top: 2px;
+}
+
+.first-hint-close {
+  flex: none;
+  min-height: 36px;
+  padding: 0 var(--spacing-md);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.first-hint-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Over the document viewer: floats at the top of the reading area without moving the
+   page. The anchor is a zero-height strip that stays at the top of the scroll area. */
+.first-hint-anchor {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  height: 0;
+}
+
+.first-hint.over-reader {
+  position: absolute;
+  top: var(--spacing-sm);
+  left: 50%;
+  z-index: var(--z-sticky);
+  transform: translateX(-50%);
+  animation-name: first-hint-in-centered;
+}
+
+/* Above the caption list: part of the panel's flow, like the other notices there. */
+.first-hint.above-captions {
+  flex: none;
+  width: auto;
+  margin: var(--spacing-xs) var(--spacing-sm);
+}
+
+@keyframes first-hint-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes first-hint-in-centered {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to { opacity: 1; transform: translateX(-50%); }
+}
+
+@keyframes first-hint-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .first-hint,
+  .first-hint.over-reader {
+    animation-name: first-hint-fade;
+  }
+}

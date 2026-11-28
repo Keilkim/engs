@@ -29,6 +29,7 @@ test('cancel during the final insert removes the committed row and upload', asyn
   finish({ id: 42 });
   await rejected;
   await task.rollback();
+  assert.equal(task.saved, null);
   await task.rollback(); // repeated cancellation never deletes twice
   assert.deepEqual(removed, [['source', 42], ['file', 'user/file.pdf']]);
 });
@@ -45,6 +46,7 @@ test('normal completion retains both the source and its file', async () => {
   const { task, removed } = fixture();
   task.trackUpload('user/file.pdf');
   assert.deepEqual(await task.save(async () => ({ id: 43 })), { id: 43 });
+  assert.deepEqual(task.saved, { id: 43 });
   assert.deepEqual(removed, []);
 });
 

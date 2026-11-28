@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { resetPassword, updatePassword } from '../../services/auth';
+import { authErrorKind, authErrorMessage } from '../../services/authMessages';
 import { supabase } from '../../services/supabase';
 import { TranslatableText } from '../../components/translatable';
 import AuthStory from '../../components/AuthStory';
+
+const RESET_SENT = '가입된 이메일이라면 재설정 링크를 보냈어요. 메일함(스팸함 포함)을 확인해 주세요.';
 
 export default function ForgotPassword() {
   const navigate = useNavigate();
@@ -35,18 +38,14 @@ export default function ForgotPassword() {
     try {
       await resetPassword(email);
       setSent(true);
-      setInfo(
-        "If an account exists for this email, we've sent a password reset link. Please check your inbox (and spam folder)."
-      );
+      setInfo(RESET_SENT);
     } catch (err) {
       // Avoid leaking which emails exist; only surface network-type failures.
-      if (err?.message?.toLowerCase().includes('network') || err?.message?.toLowerCase().includes('fetch')) {
-        setError('Network error. Please check your connection and try again.');
+      if (authErrorKind(err, { online: navigator.onLine !== false }) === 'network') {
+        setError(authErrorMessage(err, { online: navigator.onLine !== false }));
       } else {
         setSent(true);
-        setInfo(
-          "If an account exists for this email, we've sent a password reset link. Please check your inbox (and spam folder)."
-        );
+        setInfo(RESET_SENT);
       }
     } finally {
       setLoading(false);
@@ -59,21 +58,21 @@ export default function ForgotPassword() {
     setInfo('');
 
     if (password.length < 8) {
-      setError('Password must be at least 8 characters');
+      setError('비밀번호는 8자 이상이어야 해요.');
       return;
     }
     if (password !== confirm) {
-      setError("Passwords don't match");
+      setError('비밀번호가 서로 달라요.');
       return;
     }
 
     setLoading(true);
     try {
       await updatePassword(password);
-      setInfo('Password updated. Redirecting to login...');
+      setInfo('비밀번호를 바꿨어요. 로그인 화면으로 이동할게요.');
       setTimeout(() => navigate('/login'), 1500);
     } catch (err) {
-      setError(err?.message || 'Failed to update password. Please try the reset link again.');
+      setError(authErrorMessage(err, { fallback: '비밀번호를 바꾸지 못했어요. 재설정 링크로 다시 시도해 주세요.' }));
     } finally {
       setLoading(false);
     }
@@ -84,7 +83,7 @@ export default function ForgotPassword() {
       <AuthStory />
       <div className="login-container">
         <div className="auth-heading">
-          <span className="eyebrow">LET'S GET YOU BACK IN</span>
+          <span className="eyebrow" lang="en">LET'S GET YOU BACK IN</span>
           <h1>
             {recoveryMode ? (
               <TranslatableText textKey="forgotPassword.setNewTitle">Set New Password</TranslatableText>
@@ -96,8 +95,8 @@ export default function ForgotPassword() {
 
         {recoveryMode ? (
           <form onSubmit={handleUpdate} className="login-form">
-            {error && <div className="error-message">{error}</div>}
-            {info && <div className="info-message">{info}</div>}
+            {error && <div className="error-message" role="alert">{error}</div>}
+            {info && <div className="info-message" role="status">{info}</div>}
 
             <div className="input-group">
               <label htmlFor="new-password">
@@ -108,7 +107,7 @@ export default function ForgotPassword() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="8+ characters"
+                placeholder="8자 이상"
                 required
               />
             </div>
@@ -122,19 +121,19 @@ export default function ForgotPassword() {
                 type="password"
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
-                placeholder="Re-enter your password"
+                placeholder="비밀번호를 한 번 더 입력해 주세요"
                 required
               />
             </div>
 
             <button type="submit" className="login-button" disabled={loading}>
-              {loading ? 'Updating...' : <TranslatableText textKey="forgotPassword.updateButton">Update Password</TranslatableText>}
+              {loading ? '바꾸는 중…' : <TranslatableText textKey="forgotPassword.updateButton">Update Password</TranslatableText>}
             </button>
           </form>
         ) : (
           <form onSubmit={handleRequest} className="login-form">
-            {error && <div className="error-message">{error}</div>}
-            {info && <div className="info-message">{info}</div>}
+            {error && <div className="error-message" role="alert">{error}</div>}
+            {info && <div className="info-message" role="status">{info}</div>}
 
             <p className="form-hint">
               <TranslatableText textKey="forgotPassword.instructions">
@@ -151,13 +150,13 @@ export default function ForgotPassword() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your email"
+                placeholder="이메일을 입력해 주세요"
                 required
               />
             </div>
 
             <button type="submit" className="login-button" disabled={loading || sent}>
-              {loading ? 'Sending...' : <TranslatableText textKey="forgotPassword.sendButton">Send Reset Link</TranslatableText>}
+              {loading ? '보내는 중…' : <TranslatableText textKey="forgotPassword.sendButton">Send Reset Link</TranslatableText>}
             </button>
           </form>
         )}

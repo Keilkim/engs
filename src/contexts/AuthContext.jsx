@@ -1,5 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useState } from 'react';
 import { supabase } from '../services/supabase';
+import { sessionScopeReady } from '../services/sessionScope';
+import { retainHomeCache } from '../services/homeCache';
 import BuddyLoader from '../components/BuddyLoader';
 
 const AuthContext = createContext({});
@@ -24,24 +26,33 @@ export function AuthProvider({ children }) {
       }
     );
     const initialVersion = authEvents;
-    // 현재 세션 확인 — 실패(예: env 미설정)해도 로딩이 멈추지 않도록 catch/finally
-    supabase.auth
+    // 현재 세션 확인 — 실패(예: env 미설정)해도 로딩이 멈추지 않도록 catch/finally.
+    // 세션 스코프도 준비된 뒤에 화면을 열어야 계정별 캐시를 첫 렌더부터 읽는다.
+    const sessionRead = supabase.auth
       .getSession()
       .then(({ data: { session } }) => {
         if (active && authEvents === initialVersion) setUser(session?.user ?? null);
       })
       .catch(() => {
         if (active && authEvents === initialVersion) setUser(null);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
+    Promise.all([sessionRead, sessionScopeReady]).finally(() => {
+      if (active) setLoading(false);
+    });
 
     return () => {
       active = false;
       subscription.unsubscribe();
     };
   }, []);
+
+  // Home's IndexedDB cache follows the signed-in account like the Web Storage
+  // caches do (sessionScope): sign-out, account deletion, account switches and
+  // sign-outs in other tabs all end up here and drop every other account's copy.
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    if (!loading) retainHomeCache(userId);
+  }, [loading, userId]);
 
   const value = {
     user,

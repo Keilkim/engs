@@ -2,18 +2,22 @@
 //
 // Candidates are the newest uploads from channels the user ALREADY added
 // (revealed preference), fetched via the keyless /api/youtube-feed RSS proxy and
-// ranked by channel affinity + freshness. State lives in localStorage (no table);
-// the shelf never spends money — adding a card routes through AddSourceModal.
+// ranked by channel affinity + freshness. State lives in per-account browser
+// storage (no table); the shelf never spends money — adding a card routes
+// through AddSourceModal.
 //
 // North star = "reduce friction to the next thing worth decoding", NOT clicks.
 
 import { getYouTubeSourceMeta, backfillYoutubeChannelId } from './source';
 import { getSetting, SETTINGS_KEYS } from './settings';
 import { apiFetch } from './apiFetch';
+import {
+  captureSessionScope, assertSessionScope, getSessionScopeSnapshot, subscribeSessionScope, userCache,
+} from './sessionScope';
 
-const CACHE_KEY = 'decode_shelf_cache_v1';
-const DISMISSED_KEY = 'decode_shelf_dismissed_v1';
-const RESOLVED_KEY = 'decode_shelf_resolved_v1';
+const CACHE_KEY = 'decode-shelf:cache';
+const DISMISSED_KEY = 'decode-shelf:dismissed';
+const RESOLVED_KEY = 'decode-shelf:resolved';
 
 const TTL_MS = 12 * 60 * 60 * 1000;          // cache freshness
 const DISMISS_TTL_MS = 90 * 24 * 60 * 60 * 1000; // dismissed videos resurface after 90 days
@@ -25,21 +29,20 @@ const FRESHNESS_WINDOW_DAYS = 30;
 const AFFINITY_WEIGHT = 2.0;
 const FRESHNESS_WEIGHT = 1.0;
 
-// --- localStorage helpers (private-mode / quota safe) ---
-function readJson(key, fallback) {
-  try {
-    const v = localStorage.getItem(key);
-    return v ? JSON.parse(v) : fallback;
-  } catch {
-    return fallback;
-  }
+// The old keys were shared by every account on the browser and cannot be
+// attributed to one, so they are dropped instead of migrated.
+try {
+  ['cache', 'dismissed', 'resolved'].forEach((name) => localStorage.removeItem(`decode_shelf_${name}_v1`));
+} catch { /* storage unavailable */ }
+
+// --- per-account storage. A refresh passes the account it started under, so a
+// late response is never written into the next account's cache. ---
+const currentUserId = () => getSessionScopeSnapshot().userId;
+function readJson(key, fallback, userId = currentUserId()) {
+  return userCache.read(userId, key, fallback);
 }
-function writeJson(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* ignore quota / private-mode failures */
-  }
+function writeJson(key, value, userId = currentUserId()) {
+  userCache.write(userId, key, value);
 }
 
 function includeShorts() {
@@ -55,8 +58,8 @@ export function isCacheFresh(cache) {
 }
 
 // --- dismissed map (pruned to 90 days on read) ---
-function readDismissed() {
-  const raw = readJson(DISMISSED_KEY, {});
+function readDismissed(userId) {
+  const raw = readJson(DISMISSED_KEY, {}, userId);
   const now = Date.now();
   let changed = false;
   const kept = {};
@@ -64,7 +67,7 @@ function readDismissed() {
     if (now - new Date(ts).getTime() < DISMISS_TTL_MS) kept[vid] = ts;
     else changed = true;
   }
-  if (changed) writeJson(DISMISSED_KEY, kept);
+  if (changed) writeJson(DISMISSED_KEY, kept, userId);
   return kept;
 }
 
@@ -106,8 +109,8 @@ async function resolveVideoMeta(videoId) {
 // Turn the user's youtube sources into { channelId -> {count, pinned} }, resolving
 // (and caching + writing back) the UC... id for any source that lacks one.
 // retryFailed re-attempts channels previously cached as null (manual refresh only).
-async function buildChannelProfile(sources, retryFailed) {
-  const resolved = readJson(RESOLVED_KEY, {});
+async function buildChannelProfile(sources, retryFailed, save, userId) {
+  const resolved = readJson(RESOLVED_KEY, {}, userId);
   let resolvedChanged = false;
 
   const perChannel = new Map();
@@ -151,14 +154,14 @@ async function buildChannelProfile(sources, retryFailed) {
     }
   }
 
-  if (resolvedChanged) writeJson(RESOLVED_KEY, resolved);
+  if (resolvedChanged) save(RESOLVED_KEY, resolved);
   return { perChannel, addedVideoIds };
 }
 
 // Pure-ish ranking: hard filters, affinity+freshness score, per-channel diversity,
 // deterministic order so cards never reshuffle to manufacture novelty.
-function rankShelf(channels, perChannel, addedVideoIds) {
-  const dismissed = readDismissed();
+function rankShelf(channels, perChannel, addedVideoIds, userId) {
+  const dismissed = readDismissed(userId);
   const allowShorts = includeShorts();
   const now = Date.now();
 
@@ -217,6 +220,11 @@ function rankShelf(channels, perChannel, addedVideoIds) {
 
 let refreshInFlight = null;
 let lastManualRefresh = 0;
+// Single-flight and throttle belong to one account; the next one starts fresh.
+subscribeSessionScope(() => {
+  refreshInFlight = null;
+  lastManualRefresh = 0;
+});
 
 // Fetch → rank → cache. Single-flight; force=manual refresh (10-min throttled).
 export async function refreshShelf({ force = false } = {}) {
@@ -228,24 +236,32 @@ export async function refreshShelf({ force = false } = {}) {
   }
   if (refreshInFlight) return refreshInFlight;
 
-  refreshInFlight = (async () => {
+  const flight = (async () => {
     try {
+      const scope = await captureSessionScope();
+      const { userId } = scope;
+      // Throws once the account changed, so nothing lands in the next account's cache.
+      const save = (key, value) => {
+        assertSessionScope(scope);
+        writeJson(key, value, userId);
+      };
       const sources = await getYouTubeSourceMeta();
-      const { perChannel, addedVideoIds } = await buildChannelProfile(sources, force);
+      const { perChannel, addedVideoIds } = await buildChannelProfile(sources, force, save, userId);
       const channelIds = [...perChannel.keys()];
 
       let items = [];
       if (channelIds.length > 0) {
         const channels = await fetchFeeds(channelIds);
-        items = rankShelf(channels, perChannel, addedVideoIds);
+        items = rankShelf(channels, perChannel, addedVideoIds, userId);
       }
-      writeJson(CACHE_KEY, { fetchedAt: new Date().toISOString(), items });
+      save(CACHE_KEY, { fetchedAt: new Date().toISOString(), items });
       return items;
     } finally {
-      refreshInFlight = null;
+      if (refreshInFlight === flight) refreshInFlight = null;
     }
   })();
-  return refreshInFlight;
+  refreshInFlight = flight;
+  return flight;
 }
 
 // Neutral relative time for card meta — a bare fact, never "missed"/urgency framing.

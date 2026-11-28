@@ -31,9 +31,17 @@ export const GRAMMAR_COLORS = {
   Determiner: '#94a3b8',   // 회색 - 관사/한정사
 };
 
-// Statuses worth retrying: rate limit (429) and temporary unavailable (503)
-const RETRYABLE_STATUSES = [429, 503];
 const MAX_RETRIES = 2;
+// Set by our proxy on errors that came from Gemini itself (api/_lib/gemini.js).
+const UPSTREAM_ERROR_HEADER = 'X-Gemini-Upstream';
+
+// Worth retrying: a temporary outage (503), or Gemini's own short rate limit.
+// Our daily quota also answers 429, but it lasts until tomorrow, so retrying it
+// only repeats the auth and quota checks.
+function isRetryable(response) {
+  if (response.status === 503) return true;
+  return response.status === 429 && response.headers.get(UPSTREAM_ERROR_HEADER) === '1';
+}
 
 function sleep(ms, signal) {
   let timeout;
@@ -59,6 +67,8 @@ async function buildGeminiError(response, fallbackLabel) {
   }
   const err = new Error(message);
   err.status = response.status;
+  // The app's daily usage limit (our server's message is already user-facing).
+  err.quotaExceeded = response.status === 429 && response.headers.get(UPSTREAM_ERROR_HEADER) !== '1';
   return err;
 }
 
@@ -80,7 +90,7 @@ export async function fetchGemini(body, { signal, sessionScope } = {}) {
     if (response.ok) return response.json();
 
     lastError = await buildGeminiError(response, 'Gemini API request failed');
-    if (RETRYABLE_STATUSES.includes(response.status) && attempt < MAX_RETRIES) {
+    if (isRetryable(response) && attempt < MAX_RETRIES) {
       await sleep(400 * 2 ** attempt, signal); // 400ms, 800ms
       continue;
     }
@@ -107,7 +117,7 @@ export async function fetchGeminiStream(body, { signal, sessionScope } = {}) {
     if (response.ok) return response;
 
     lastError = await buildGeminiError(response, 'Gemini streaming request failed');
-    if (RETRYABLE_STATUSES.includes(response.status) && attempt < MAX_RETRIES) {
+    if (isRetryable(response) && attempt < MAX_RETRIES) {
       await sleep(400 * 2 ** attempt, signal); // 400ms, 800ms
       continue;
     }

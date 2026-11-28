@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { apiFetch } from './apiFetch';
 import { captureSessionScope, assertSessionScope } from './sessionScope';
+import { flushDeferredCommits } from './deferredCommit.js';
 
 export async function signUp(email: string, password: string, nickname: string) {
   const { data, error } = await supabase.auth.signUp({
@@ -31,6 +32,9 @@ export async function signInWithKakao() {
 }
 
 export async function signOut(): Promise<void> {
+  // Whatever the learner deleted just now (a word, a chat; its undo window still open) is
+  // deleted while the login is still valid; signing out ends the session those deletes run in.
+  await flushDeferredCommits();
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
 }

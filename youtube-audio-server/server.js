@@ -1,11 +1,12 @@
 const express = require('express');
 const cors = require('cors');
-const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { extractionFailure } = require('./extractionErrors');
 const { createRequireUser, USER_CACHE_MS } = require('./auth');
+const { createJobSlots } = require('./jobSlots');
+const { runProcess } = require('./runProcess');
 
 const app = express();
 // Every API route requires a Supabase bearer token, so CORS is not the security
@@ -99,26 +100,21 @@ const rateCleanup = setInterval(() => {
 }, RATE_WINDOW_MS);
 if (rateCleanup.unref) rateCleanup.unref();
 
-// Global cap on concurrent yt-dlp work across all users. Requests beyond the
-// queue limit get 503 instead of piling up processes until the box falls over.
-const MAX_CONCURRENT = Number(process.env.YTDLP_MAX_CONCURRENT || 6);
-const MAX_QUEUE = Number(process.env.YTDLP_MAX_QUEUE || 16);
-let activeJobs = 0;
-const waiting = [];
+// Global cap on concurrent yt-dlp work across all users (see jobSlots).
+const slots = createJobSlots({
+  maxConcurrent: Number(process.env.YTDLP_MAX_CONCURRENT || 6),
+  maxQueue: Number(process.env.YTDLP_MAX_QUEUE || 16),
+});
 
-function acquireSlot() {
-  if (activeJobs < MAX_CONCURRENT) {
-    activeJobs++;
-    return Promise.resolve(true);
-  }
-  if (waiting.length >= MAX_QUEUE) return Promise.resolve(false);
-  return new Promise((resolve) => waiting.push(() => resolve(true)));
-}
-
-function releaseSlot() {
-  const next = waiting.shift();
-  if (next) next(); // hand the slot straight to the next waiter
-  else activeJobs--;
+// Aborts when the caller hangs up before we answer. The player cancels a window
+// it no longer needs (seek, exit), and the yt-dlp job behind it must stop with
+// it instead of running out its timeout in one of the few global slots.
+function clientGone(res) {
+  const controller = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+  // It may already have hung up while auth ran, before 'close' was watched.
+  if (!res.socket || res.socket.destroyed) controller.abort();
+  return controller.signal;
 }
 
 function validVideoId(videoId) {
@@ -138,58 +134,34 @@ function playerClients() {
  * reliable way around "Requested format is not available" and YouTube's
  * bot/format gating, which change frequently.
  */
-function runYtDlp(youtubeUrl, outputPath, playerClient, section) {
-  return new Promise((resolve, reject) => {
-    const args = [
-      '-x',                          // extract audio
-      '--audio-format', 'mp3',
-      '--audio-quality', '128K',
-      // Fallback chain: prefer a standalone audio stream, else best available.
-      '-f', 'bestaudio/best',
-      '-o', outputPath,
-      '--no-playlist',
-      '--max-filesize', '25M',
-      '--no-warnings',
-      '--force-ipv4',                // datacenter IPv6 is often blocked by YouTube
-      '--extractor-args', `youtube:player_client=${playerClient}`,
-    ];
+async function runYtDlp(youtubeUrl, outputPath, playerClient, section, signal) {
+  const args = [
+    '-x',                          // extract audio
+    '--audio-format', 'mp3',
+    '--audio-quality', '128K',
+    // Fallback chain: prefer a standalone audio stream, else best available.
+    '-f', 'bestaudio/best',
+    '-o', outputPath,
+    '--no-playlist',
+    '--max-filesize', '25M',
+    '--no-warnings',
+    '--force-ipv4',                // datacenter IPv6 is often blocked by YouTube
+    '--extractor-args', `youtube:player_client=${playerClient}`,
+  ];
 
-    // Only download a time range (for chunked transcription of long videos).
-    if (section && section.durationSec > 0) {
-      const end = section.startSec + section.durationSec;
-      args.push('--download-sections', `*${section.startSec}-${end}`, '--force-keyframes-at-cuts');
-    }
+  // Only download a time range (for chunked transcription of long videos).
+  if (section && section.durationSec > 0) {
+    const end = section.startSec + section.durationSec;
+    args.push('--download-sections', `*${section.startSec}-${end}`, '--force-keyframes-at-cuts');
+  }
 
-    // Use cookies if provided (helps with bot-detection / restricted formats).
-    if (fs.existsSync(COOKIES_PATH)) {
-      args.push('--cookies', COOKIES_PATH);
-    }
+  // Use cookies if provided (helps with bot-detection / restricted formats).
+  if (fs.existsSync(COOKIES_PATH)) {
+    args.push('--cookies', COOKIES_PATH);
+  }
 
-    args.push(youtubeUrl);
-
-    const ytdlp = spawn('yt-dlp', args);
-    let stderr = '';
-
-    ytdlp.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
-
-    const timer = setTimeout(() => {
-      ytdlp.kill('SIGKILL');
-      reject(new Error('Timeout: extraction took too long'));
-    }, 4 * 60 * 1000);
-
-    ytdlp.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(stderr.trim() || `yt-dlp exited with code ${code}`));
-    });
-
-    ytdlp.on('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-  });
+  args.push(youtubeUrl);
+  await runProcess('yt-dlp', args, { timeoutMs: 4 * 60 * 1000, signal });
 }
 
 // Extract audio for a time section of a YouTube video. Both callers (Whisper
@@ -212,7 +184,9 @@ app.post('/api/extract-audio', requireUser, rateLimitPerUser, async (req, res) =
   const outputId = crypto.randomBytes(8).toString('hex');
   const outputPath = path.join(TEMP_DIR, `${outputId}.mp3`);
 
-  if (!(await acquireSlot())) {
+  const signal = clientGone(res);
+  if (!(await slots.acquire(signal))) {
+    if (signal.aborted) return; // caller left while queued; nobody to answer
     return res.status(503).json({ error: '서버가 바빠요. 잠시 후 다시 시도해 주세요.' });
   }
 
@@ -227,8 +201,9 @@ app.post('/api/extract-audio', requireUser, rateLimitPerUser, async (req, res) =
 
   try {
     for (const client of clients) {
+      if (signal.aborted) break; // superseded: don't rotate through more clients
       try {
-        await runYtDlp(youtubeUrl, outputPath, client, section);
+        await runYtDlp(youtubeUrl, outputPath, client, section, signal);
         if (fs.existsSync(outputPath)) {
           lastError = null;
           break; // success
@@ -244,6 +219,11 @@ app.post('/api/extract-audio', requireUser, rateLimitPerUser, async (req, res) =
       }
     }
 
+    if (signal.aborted) {
+      console.log(`[Server] Client left; dropped extraction for: ${videoId}`);
+      try { fs.unlinkSync(outputPath); } catch { /* never written */ }
+      return;
+    }
     if (!fs.existsSync(outputPath)) {
       throw lastError || new Error('All extraction attempts failed');
     }
@@ -269,7 +249,7 @@ app.post('/api/extract-audio', requireUser, rateLimitPerUser, async (req, res) =
     const failure = extractionFailure([...failures, error]);
     res.status(failure.status).json({ error: failure.error, code: failure.code });
   } finally {
-    releaseSlot();
+    slots.release();
   }
 });
 
@@ -281,40 +261,35 @@ app.post('/api/info', requireUser, rateLimitPerUser, async (req, res) => {
   const url = `https://www.youtube.com/watch?v=${videoId}`;
   const clients = playerClients();
 
-  if (!(await acquireSlot())) {
+  const signal = clientGone(res);
+  if (!(await slots.acquire(signal))) {
+    if (signal.aborted) return;
     return res.status(503).json({ error: '서버가 바빠요. 잠시 후 다시 시도해 주세요.' });
   }
   try {
-    const duration = await probeDuration(url, clients);
+    const duration = await probeDuration(url, clients, signal);
+    if (signal.aborted) return;
     if (duration > 0) return res.json({ duration });
     res.status(502).json({ error: 'Could not determine duration' });
   } finally {
-    releaseSlot();
+    slots.release();
   }
 });
 
-async function probeDuration(url, clients) {
+async function probeDuration(url, clients, signal) {
   for (const client of clients) {
+    if (signal?.aborted) return 0;
     try {
-      const out = await new Promise((resolve, reject) => {
-        const args = [
-          '--skip-download', '--no-warnings', '--no-playlist',
-          '--print', '%(duration)s',
-          '--force-ipv4',
-          '--extractor-args', `youtube:player_client=${client}`,
-        ];
-        if (fs.existsSync(COOKIES_PATH)) args.push('--cookies', COOKIES_PATH);
-        args.push(url);
-
-        const p = spawn('yt-dlp', args);
-        let stdout = '', stderr = '';
-        p.stdout.on('data', (d) => { stdout += d.toString(); });
-        p.stderr.on('data', (d) => { stderr += d.toString(); });
-        const timer = setTimeout(() => { p.kill('SIGKILL'); reject(new Error('timeout')); }, 30000);
-        p.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.trim() || `code ${code}`)); });
-        p.on('error', (e) => { clearTimeout(timer); reject(e); });
-      });
-      const dur = Math.round(parseFloat(out));
+      const args = [
+        '--skip-download', '--no-warnings', '--no-playlist',
+        '--print', '%(duration)s',
+        '--force-ipv4',
+        '--extractor-args', `youtube:player_client=${client}`,
+      ];
+      if (fs.existsSync(COOKIES_PATH)) args.push('--cookies', COOKIES_PATH);
+      args.push(url);
+      const { stdout } = await runProcess('yt-dlp', args, { timeoutMs: 30000, signal });
+      const dur = Math.round(parseFloat(stdout.trim()));
       if (dur > 0) return dur;
     } catch {
       // try next client

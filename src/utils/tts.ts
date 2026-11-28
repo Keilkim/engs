@@ -19,11 +19,13 @@ const PREFERRED_VOICES = [
   'Microsoft Zira', 'Microsoft David', // Windows
 ];
 
+const synth = (): SpeechSynthesis | null => (typeof window !== 'undefined' && window.speechSynthesis) || null;
+
 /**
  * Find the best available English voice.
  */
 function findBestVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis.getVoices();
+  const voices = synth()?.getVoices() || [];
 
   // Try preferred voices first
   for (const name of PREFERRED_VOICES) {
@@ -37,14 +39,39 @@ function findBestVoice(): SpeechSynthesisVoice | null {
          null;
 }
 
+// Browsers fill the voice list asynchronously; choose once it is known so every
+// utterance of a session uses the same voice instead of "default first, then another".
+let bestVoice: SpeechSynthesisVoice | null = null;
+let voicesWatched = false;
+function watchVoices(): void {
+  const engine = synth();
+  if (voicesWatched || !engine) return;
+  voicesWatched = true;
+  bestVoice = findBestVoice();
+  engine.addEventListener?.('voiceschanged', () => { bestVoice = findBestVoice(); });
+}
+watchVoices();
+
+// The engine only reports events for utterances that stay referenced; Chrome can
+// garbage-collect a local-only utterance and never fire its onend.
+let current: SpeechSynthesisUtterance | null = null;
+
+const busy = (engine: SpeechSynthesis) => engine.speaking || engine.pending;
+
 /**
  * Speak text using Web Speech API with natural English pronunciation.
+ * Returns false when nothing could be queued (no text or no engine).
  */
-export function speakText(text: string, options: SpeakOptions = {}): void {
-  if (!text || !window.speechSynthesis) return;
+export function speakText(text: string, options: SpeakOptions = {}): boolean {
+  const engine = synth();
+  if (!text || !engine) return false;
+  watchVoices();
 
-  // Cancel any ongoing speech
-  window.speechSynthesis.cancel();
+  // Cancel only real playback: a cancel() right before speak() on an idle engine
+  // is what some engines answer by dropping the new utterance.
+  if (busy(engine)) engine.cancel();
+  // A paused engine accepts speak() but stays silent until resumed.
+  if (engine.paused) engine.resume();
 
   const {
     rate = 1.0,
@@ -61,32 +88,36 @@ export function speakText(text: string, options: SpeakOptions = {}): void {
   utterance.pitch = pitch;
   utterance.volume = volume;
 
-  const voice = findBestVoice();
+  const voice = bestVoice || findBestVoice();
   if (voice) {
     utterance.voice = voice;
   }
 
-  if (onStart) utterance.onstart = onStart;
-  if (onEnd) utterance.onend = onEnd;
-  if (onError) utterance.onerror = onError;
+  const release = () => { if (current === utterance) current = null; };
+  utterance.onstart = () => onStart?.();
+  utterance.onend = () => { release(); onEnd?.(); };
+  utterance.onerror = event => { release(); onError?.(event); };
 
-  window.speechSynthesis.speak(utterance);
+  current = utterance;
+  engine.speak(utterance);
+  return true;
 }
 
 /**
  * Stop any ongoing speech.
  */
 export function stopSpeaking(): void {
-  if (window.speechSynthesis) {
-    window.speechSynthesis.cancel();
-  }
+  const engine = synth();
+  if (engine && busy(engine)) engine.cancel();
+  current = null;
 }
 
 /**
- * Check if speech synthesis is currently speaking.
+ * Whether the engine is actually speaking or about to (queued).
  */
 export function isSpeaking(): boolean {
-  return window.speechSynthesis?.speaking || false;
+  const engine = synth();
+  return Boolean(engine && busy(engine));
 }
 
 /**
@@ -94,18 +125,19 @@ export function isSpeaking(): boolean {
  */
 export function preloadVoices(): Promise<void> {
   return new Promise((resolve) => {
-    const synth = window.speechSynthesis;
-    if (!synth) {
+    const engine = synth();
+    if (!engine) {
       resolve();
       return;
     }
-    const voices = synth.getVoices();
+    watchVoices();
+    const voices = engine.getVoices();
     if (voices && voices.length > 0) {
       resolve();
     } else {
       // Use an event listener (not onvoiceschanged assignment) so we never
       // clobber a handler another part of the app may have registered.
-      synth.addEventListener('voiceschanged', () => resolve(), { once: true });
+      engine.addEventListener('voiceschanged', () => resolve(), { once: true });
     }
   });
 }

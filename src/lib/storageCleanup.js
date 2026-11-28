@@ -1,6 +1,10 @@
 const USER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Remove every object in this account's folder, including uploads with no source row. */
+/**
+ * Remove every object in this account's folder, including uploads with no source
+ * row. Storage list() returns one level only, so subfolders (e.g. thumbnails/)
+ * are walked explicitly.
+ */
 export async function removeUserStorageFiles(client, userId, {
   maxRequests = 100,
   deadline = Date.now() + 20_000,

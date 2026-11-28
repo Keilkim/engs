@@ -72,34 +72,34 @@ function isBig(r, words, p) {
 }
 
 // Merge chunks that are too small into a neighbour across the SMALLER original
-// gap (tie → merge left). Loops to a fixpoint; bounded against pathological input.
-function minMerge(ranges, words, gapAfter, p) {
-  const out = ranges.slice();
-  let guard = 0;
-  let changed = true;
-  while (changed && guard++ < 100000) {
-    changed = false;
-    if (out.length <= 1) break;
-    for (let i = 0; i < out.length; i++) {
-      if (!isSmall(out[i], words, p)) continue;
-      const leftGap = i > 0 ? gapAfter(out[i - 1][1]) : Infinity;
-      const rightGap = i < out.length - 1 ? gapAfter(out[i][1]) : Infinity;
-      if (leftGap === Infinity && rightGap === Infinity) break; // only one chunk left
-      // Don't fuse across a long silence — an isolated word stays isolated.
-      if (Math.min(leftGap, rightGap) > p.maxMergeGap) continue;
-      const mergeLeft = rightGap === Infinity ? true : leftGap === Infinity ? false : leftGap <= rightGap;
-      if (mergeLeft) {
-        out[i - 1] = [out[i - 1][0], out[i][1]];
-        out.splice(i, 1);
-      } else {
-        out[i] = [out[i][0], out[i + 1][1]];
-        out.splice(i + 1, 1);
-      }
-      changed = true;
-      break;
+// gap (tie → merge left), to a fixpoint. A merge never changes the ranges
+// before the merged one or the gaps around them, so a scan restarted from 0
+// would skip them again; re-inspecting just the merged range gives the same
+// fixpoint in linear time. `out` is the settled prefix; rest[k] is the range
+// under inspection and rest[k+1..] the unscanned tail.
+export function minMerge(ranges, words, gapAfter, p) {
+  const out = [];
+  const rest = ranges.slice();
+  let k = 0;
+  while (k < rest.length && out.length + rest.length - k > 1) {
+    const cur = rest[k];
+    const leftGap = out.length ? gapAfter(out[out.length - 1][1]) : Infinity;
+    const rightGap = k < rest.length - 1 ? gapAfter(cur[1]) : Infinity;
+    // Don't fuse across a long silence — an isolated word stays isolated.
+    if (!isSmall(cur, words, p) || Math.min(leftGap, rightGap) > p.maxMergeGap) {
+      out.push(cur);
+      k++;
+      continue;
+    }
+    const mergeLeft = rightGap === Infinity ? true : leftGap === Infinity ? false : leftGap <= rightGap;
+    if (mergeLeft) {
+      rest[k] = [out.pop()[0], cur[1]];
+    } else {
+      k += 1;
+      rest[k] = [cur[0], rest[k][1]];
     }
   }
-  return out;
+  return out.concat(rest.slice(k));
 }
 
 // Recursively split chunks that are too big at the largest SOFT gap. Ties (within

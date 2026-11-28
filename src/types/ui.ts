@@ -2,7 +2,7 @@ import type { Annotation, BBox } from './database';
 
 // Modal state types
 
-export type ModalType = 'wordMenu' | 'vocabTooltip' | 'vocabDeleteConfirm' | 'grammarTooltip' | null;
+export type ModalType = 'wordMenu' | 'vocabTooltip' | null;
 
 export interface ModalState {
   type: ModalType;

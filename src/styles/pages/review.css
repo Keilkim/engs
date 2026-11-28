@@ -62,8 +62,10 @@
   text-align: center;
 }
 
-.flashcard:hover {
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .flashcard:hover {
+    border-color: var(--color-accent-light);
+  }
 }
 
 .flashcard.flipped {
@@ -106,8 +108,10 @@
   color: var(--color-text);
 }
 
-.btn-dont-know:hover {
-  background-color: color-mix(in srgb, var(--color-error) 82%, white);
+@media (hover: hover) and (pointer: fine) {
+  .btn-dont-know:hover {
+    background-color: color-mix(in srgb, var(--color-error) 82%, white);
+  }
 }
 
 .btn-know {
@@ -115,8 +119,10 @@
   color: var(--color-text-inverse);
 }
 
-.btn-know:hover {
-  background-color: color-mix(in srgb, var(--color-success) 85%, white);
+@media (hover: hover) and (pointer: fine) {
+  .btn-know:hover {
+    background-color: color-mix(in srgb, var(--color-success) 85%, white);
+  }
 }
 
 .review-progress {
@@ -239,8 +245,10 @@
   transition: all var(--transition-normal);
 }
 
-.home-button:hover {
-  background-color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .home-button:hover {
+    background-color: var(--color-highlight-light);
+  }
 }
 
 /* View source button */
@@ -256,9 +264,11 @@
   transition: all var(--transition-fast);
 }
 
-.view-source-button:hover {
-  background-color: var(--color-accent);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .view-source-button:hover {
+    background-color: var(--color-accent);
+    color: var(--color-text);
+  }
 }
 
 /* Evaluation buttons */
@@ -286,8 +296,10 @@
   color: var(--color-text);
 }
 
-.eval-button.incorrect:hover {
-  background-color: color-mix(in srgb, var(--color-error) 82%, white);
+@media (hover: hover) and (pointer: fine) {
+  .eval-button.incorrect:hover {
+    background-color: color-mix(in srgb, var(--color-error) 82%, white);
+  }
 }
 
 .eval-button.correct {
@@ -295,8 +307,10 @@
   color: var(--color-text-inverse);
 }
 
-.eval-button.correct:hover {
-  background-color: color-mix(in srgb, var(--color-success) 85%, white);
+@media (hover: hover) and (pointer: fine) {
+  .eval-button.correct:hover {
+    background-color: color-mix(in srgb, var(--color-success) 85%, white);
+  }
 }
 
 /* 앞면 액션: '알아요'(정답, 답 안 봄). 카드 탭은 '몰라요'(=답 공개)로 예약 */
@@ -335,8 +349,10 @@
   border: 1px solid var(--color-accent);
 }
 
-.eval-button.next:hover {
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .eval-button.next:hover {
+    border-color: var(--color-accent-light);
+  }
 }
 
 /*
@@ -363,9 +379,11 @@
   transition: all var(--transition-fast);
 }
 
-.scene-play-button:hover {
-  border-color: var(--color-highlight);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .scene-play-button:hover {
+    border-color: var(--color-highlight);
+    color: var(--color-text);
+  }
 }
 
 .scene-play-icon {
@@ -421,8 +439,10 @@
   transition: all var(--transition-fast);
 }
 
-.scene-replay-button:hover {
-  background-color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .scene-replay-button:hover {
+    background-color: var(--color-highlight-light);
+  }
 }
 
 .scene-speed-buttons {
@@ -442,9 +462,11 @@
   transition: all var(--transition-fast);
 }
 
-.scene-speed-button:hover {
-  border-color: var(--color-highlight);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .scene-speed-button:hover {
+    border-color: var(--color-highlight);
+    color: var(--color-text);
+  }
 }
 
 .scene-speed-button.active {

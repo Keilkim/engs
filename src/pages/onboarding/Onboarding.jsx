@@ -1,78 +1,28 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { updateProfile } from '../../services/auth';
+import { useAuth } from '../../contexts/AuthContext';
+import { markIntroSeen } from '../../services/intro';
 import { TranslatableText } from '../../components/translatable';
 import Brand from '../../components/Brand';
 import Buddy from '../../components/Buddy';
 
+// Three short steps that mirror what the app actually does: bring a source, press
+// a word while reading, review a few at a time. Copy lives in onboarding.json.
 const STEPS = [
-  {
-    id: 'welcome',
-    step: 1,
-    titleKey: 'onboarding.welcome.title',
-    titleFallback: 'Hello, Orange Dust!',
-    subtitleKey: 'onboarding.welcome.subtitle',
-    subtitleFallback: 'Your personal English learning companion',
-    descriptionKey: 'onboarding.welcome.description',
-    descriptionFallback: 'Learn English naturally from any content you love.'
-  },
-  {
-    id: 'addSources',
-    step: 2,
-    titleKey: 'onboarding.addSources.title',
-    titleFallback: 'Add Learning Materials',
-    subtitleKey: 'onboarding.addSources.subtitle',
-    subtitleFallback: 'Start learning from any content',
-    tips: [
-      { key: 'onboarding.addSources.tip1', fallback: 'Tap the + button to add new sources' },
-      { key: 'onboarding.addSources.tip2', fallback: 'PDFs and images are automatically processed' },
-      { key: 'onboarding.addSources.tip3', fallback: 'URLs are scraped for text content' }
-    ]
-  },
-  {
-    id: 'highlight',
-    step: 3,
-    titleKey: 'onboarding.highlight.title',
-    titleFallback: 'Learn While Reading',
-    subtitleKey: 'onboarding.highlight.subtitle',
-    subtitleFallback: 'Select any text to unlock features',
-    tips: [
-      { key: 'onboarding.highlight.tip1', fallback: 'Look up word meanings instantly' },
-      { key: 'onboarding.highlight.tip2', fallback: 'Analyze grammar structures' },
-      { key: 'onboarding.highlight.tip3', fallback: 'Save words to flashcards' },
-      { key: 'onboarding.highlight.tip4', fallback: 'Ask AI questions about the text' }
-    ]
-  },
-  {
-    id: 'review',
-    step: 4,
-    titleKey: 'onboarding.review.title',
-    titleFallback: 'Spaced Repetition Review',
-    subtitleKey: 'onboarding.review.subtitle',
-    subtitleFallback: 'Master vocabulary with science',
-    tips: [
-      { key: 'onboarding.review.tip1', fallback: 'Daily review cards based on memory science' },
-      { key: 'onboarding.review.tip2', fallback: 'Track your learning progress' },
-      { key: 'onboarding.review.tip3', fallback: 'Adaptive scheduling for optimal retention' }
-    ]
-  },
-  {
-    id: 'aiChat',
-    step: 5,
-    titleKey: 'onboarding.aiChat.title',
-    titleFallback: 'Chat with AI',
-    subtitleKey: 'onboarding.aiChat.subtitle',
-    subtitleFallback: 'Practice and learn naturally',
-    tips: [
-      { key: 'onboarding.aiChat.tip1', fallback: 'Ask questions about your materials' },
-      { key: 'onboarding.aiChat.tip2', fallback: 'Get context-aware explanations' },
-      { key: 'onboarding.aiChat.tip3', fallback: 'Practice English conversations' }
-    ]
-  }
-];
+  { id: 'sources', tips: 1 },
+  { id: 'read', tips: 3 },
+  { id: 'review', tips: 1 },
+].map(({ id, tips }) => ({
+  id,
+  titleKey: `onboarding.${id}.title`,
+  subtitleKey: `onboarding.${id}.subtitle`,
+  tipKeys: Array.from({ length: tips }, (_, index) => `onboarding.${id}.tip${index + 1}`),
+}));
 
 export default function Onboarding() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [currentStep, setCurrentStep] = useState(0);
 
   const step = STEPS[currentStep];
@@ -98,18 +48,24 @@ export default function Onboarding() {
   }
 
   function completeOnboarding() {
-    // 로컬 캐시(즉시 반영) + 계정 저장(기기/브라우저 간 일관성).
-    localStorage.setItem('onboarding_completed', 'true');
-    // 계정에 저장. 실패해도 온보딩 진행을 막지 않음(로컬 캐시로 폴백).
-    updateProfile({ onboarding_completed: true }).catch(() => {});
-    navigate('/');
+    markIntroSeen(user, updateProfile);
+    // Replace, so system Back from Home never lands on onboarding again.
+    navigate('/', { replace: true });
   }
 
   return (
     <div className="onboarding-screen">
       <div className="onboarding-header">
         <Brand />
-        <div className="step-indicator">
+        <div
+          className="step-indicator"
+          role="progressbar"
+          aria-label="사용법 단계"
+          aria-valuemin={1}
+          aria-valuemax={STEPS.length}
+          aria-valuenow={currentStep + 1}
+          aria-valuetext={`${STEPS.length}단계 중 ${currentStep + 1}단계`}
+        >
           {STEPS.map((_, index) => (
             <div
               key={index}
@@ -117,53 +73,47 @@ export default function Onboarding() {
             />
           ))}
         </div>
+        {/* Skippable from any step; on the last one the main button already finishes, and
+            an invisible twin holds the slot so the step dots do not shift. */}
+        {isLast ? <span className="dust-text-button onboarding-skip-placeholder" aria-hidden="true">건너뛰기</span> : (
+          <button type="button" className="dust-text-button" onClick={handleSkip}><TranslatableText textKey="onboarding.buttons.skip" /></button>
+        )}
       </div>
 
       <main className="onboarding-content">
         {isFirst && <Buddy className="onboarding-buddy" />}
-        <div className="step-number">{step.step}</div>
+        <div className="step-number">{currentStep + 1}</div>
 
         <h1 className="step-title">
-          <TranslatableText textKey={step.titleKey}>{step.titleFallback}</TranslatableText>
+          <TranslatableText textKey={step.titleKey} />
         </h1>
 
         <p className="step-subtitle">
-          <TranslatableText textKey={step.subtitleKey}>{step.subtitleFallback}</TranslatableText>
+          <TranslatableText textKey={step.subtitleKey} />
         </p>
 
-        {step.descriptionKey && (
-          <p className="step-description">
-            <TranslatableText textKey={step.descriptionKey}>{step.descriptionFallback}</TranslatableText>
-          </p>
-        )}
-
-        {step.tips && (
-          <ul className="step-tips">
-            {step.tips.map((tip, index) => (
-              <li key={index}>
-                <TranslatableText textKey={tip.key}>{tip.fallback}</TranslatableText>
-              </li>
-            ))}
-          </ul>
-        )}
+        <ul className="step-tips">
+          {step.tipKeys.map((key) => (
+            <li key={key}>
+              <TranslatableText textKey={key} />
+            </li>
+          ))}
+        </ul>
       </main>
 
       <footer className="onboarding-footer">
-        {isFirst ? (
-          <button className="skip-button" onClick={handleSkip}>
-            <TranslatableText textKey="onboarding.buttons.skip">Skip</TranslatableText>
-          </button>
-        ) : (
+        {/* Skip lives in the header now; the empty slot keeps Next in the same place on every step. */}
+        {isFirst ? <span className="back-button" aria-hidden="true" /> : (
           <button className="back-button" onClick={handleBack}>
-            <TranslatableText textKey="onboarding.buttons.back">Back</TranslatableText>
+            <TranslatableText textKey="onboarding.buttons.back" />
           </button>
         )}
 
         <button className="next-button" onClick={handleNext}>
           {isLast ? (
-            <TranslatableText textKey="onboarding.buttons.getStarted">Get Started</TranslatableText>
+            <TranslatableText textKey="onboarding.buttons.getStarted" />
           ) : (
-            <TranslatableText textKey="onboarding.buttons.next">Next</TranslatableText>
+            <TranslatableText textKey="onboarding.buttons.next" />
           )}
         </button>
       </footer>

@@ -105,6 +105,18 @@ test('storage cleanup traverses multiple pages and nested orphan files without t
   }
 });
 
+test('account deletion also empties the thumbnails subfolder (Storage list() is not recursive)', async () => {
+  const thumbs = Array.from({ length: 130 }, (_, i) => `${OWNER}/thumbnails/${1000 + i}-n${i}.webp`);
+  const f = fixture([`${OWNER}/1-doc.pdf`, ...thumbs, `${OTHER}/thumbnails/keep.webp`]);
+  const res = await request(f.handler);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual([...f.files], [`${OTHER}/thumbnails/keep.webp`]);
+  assert.ok(f.calls.some(call => call[0] === 'list' && call[1] === `${OWNER}/thumbnails`));
+  const removed = f.calls.filter(call => call[0] === 'remove').flatMap(call => call[1]);
+  assert.ok(removed.every(path => path.startsWith(`${OWNER}/`)));
+  assert.ok(f.calls.findIndex(call => call[0] === 'delete-user') > f.calls.findLastIndex(call => call[0] === 'remove'));
+});
+
 test('cleanup budget preserves the account and a later request resumes after files already removed', async () => {
   const f = fixture(Array.from({ length: 150 }, (_, i) => `${OWNER}/file-${i}`));
   await assert.rejects(removeUserStorageFiles(f.client, OWNER, { maxRequests: 2 }), /another attempt/);

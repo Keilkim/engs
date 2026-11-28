@@ -1,138 +1,37 @@
 import { useCallback, useMemo } from 'react';
+import { buildAnnotationIndex, annotationKind, annotationsOfKind, penStrokesOf, findAnnotationAt } from './annotationIndex';
 
 /**
- * Hook for annotation type checking and filtering
+ * Annotation type checks and per-page lists, all read from one parsed index that
+ * is rebuilt only when `annotations` changes (never per gesture frame).
  */
 export function useAnnotationHelpers(annotations, currentPage) {
-  // Check if annotation is a vocabulary item
-  const isVocabularyAnnotation = useCallback((annotation) => {
-    if (!annotation.ai_analysis_json) return false;
-    try {
-      const data = JSON.parse(annotation.ai_analysis_json);
-      return data.isVocabulary === true;
-    } catch {
-      return false;
-    }
-  }, []);
+  const index = useMemo(() => buildAnnotationIndex(annotations), [annotations]);
+  const kinds = useMemo(() => new Map(index.map(entry => [entry.annotation, entry.kind])), [index]);
 
-  // Check if annotation is a grammar pattern
-  const isGrammarAnnotation = useCallback((annotation) => {
-    if (!annotation.ai_analysis_json) return false;
-    try {
-      const data = JSON.parse(annotation.ai_analysis_json);
-      return data.type === 'grammar';
-    } catch {
-      return false;
-    }
-  }, []);
+  const kindOf = useCallback(annotation => kinds.get(annotation) ?? annotationKind(annotation), [kinds]);
+  const isVocabularyAnnotation = useCallback(annotation => kindOf(annotation) === 'vocab', [kindOf]);
+  const isGrammarAnnotation = useCallback(annotation => kindOf(annotation) === 'grammar', [kindOf]);
 
-  // Get vocabulary annotations for image (with selection_rect)
-  const getVocabularyAnnotations = useCallback((pageNum = null) => {
-    return annotations.filter(a => {
-      if (!a.selection_rect || !isVocabularyAnnotation(a)) return false;
-      if (pageNum !== null) {
-        try {
-          const rect = JSON.parse(a.selection_rect);
-          return rect.page === pageNum;
-        } catch {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [annotations, isVocabularyAnnotation]);
+  const getVocabularyAnnotations = useCallback(
+    (pageNum = null) => annotationsOfKind(index, 'vocab', pageNum), [index]);
+  const getGrammarAnnotations = useCallback(
+    (pageNum = null) => annotationsOfKind(index, 'grammar', pageNum), [index]);
 
-  // Get grammar annotations with optional page filter
-  const getGrammarAnnotations = useCallback((pageNum = null) => {
-    const grammarAnnotations = annotations.filter(a => {
-      if (!a.ai_analysis_json) return false;
-      try {
-        const data = JSON.parse(a.ai_analysis_json);
-        return data.type === 'grammar';
-      } catch {
-        return false;
-      }
-    });
+  const findAnnotationAtPoint = useCallback(
+    (x, y, preferGrammar = false) => findAnnotationAt(index, x, y, currentPage, preferGrammar),
+    [index, currentPage]);
 
-    if (pageNum !== null) {
-      return grammarAnnotations.filter(a => {
-        if (!a.selection_rect) return false;
-        try {
-          const rect = JSON.parse(a.selection_rect);
-          return rect.page === pageNum;
-        } catch {
-          return false;
-        }
-      });
-    }
-    return grammarAnnotations;
-  }, [annotations]);
+  // What the current page draws, computed once per page/annotation change.
+  const pageAnnotations = useMemo(() => ({
+    vocab: annotationsOfKind(index, 'vocab', currentPage),
+    grammar: annotationsOfKind(index, 'grammar', currentPage),
+    other: index
+      .filter(entry => entry.kind === 'other' && entry.rect?.page === currentPage)
+      .map(({ annotation, rect }) => ({ id: annotation.id, rect })),
+  }), [index, currentPage]);
 
-  // Find existing annotation at point (vocabulary or grammar)
-  const findAnnotationAtPoint = useCallback((x, y, preferGrammar = false) => {
-    const matchingAnnotations = [];
-
-    for (const annotation of annotations) {
-      if (!annotation.selection_rect) continue;
-      try {
-        const data = JSON.parse(annotation.selection_rect);
-        if (data.page !== undefined && data.page !== currentPage) continue;
-
-        const bounds = data.bounds || data;
-        const lines = data.lines;
-
-        // lines가 있으면 줄별 정밀 히트 판정
-        let hit = false;
-        if (lines && lines.length > 0) {
-          hit = lines.some(line =>
-            x >= line.x &&
-            x <= line.x + line.width &&
-            y >= line.y &&
-            y <= line.y + line.height
-          );
-        } else {
-          hit = x >= bounds.x &&
-            x <= bounds.x + bounds.width &&
-            y >= bounds.y &&
-            y <= bounds.y + bounds.height;
-        }
-
-        if (hit) {
-          const area = bounds.width * bounds.height;
-          const isVocab = isVocabularyAnnotation(annotation);
-          matchingAnnotations.push({ annotation, area, isVocab });
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    if (matchingAnnotations.length === 0) return null;
-
-    // Sort by preference
-    matchingAnnotations.sort((a, b) => {
-      if (preferGrammar) {
-        if (a.isVocab !== b.isVocab) return a.isVocab ? 1 : -1;
-      } else {
-        if (a.isVocab !== b.isVocab) return a.isVocab ? -1 : 1;
-      }
-      return a.area - b.area;
-    });
-
-    return matchingAnnotations[0].annotation;
-  }, [annotations, currentPage, isVocabularyAnnotation]);
-
-  // Memoized vocabulary annotations for current page
-  const currentPageVocabAnnotations = useMemo(() =>
-    getVocabularyAnnotations(currentPage),
-    [getVocabularyAnnotations, currentPage]
-  );
-
-  // Memoized grammar annotations for current page
-  const currentPageGrammarAnnotations = useMemo(() =>
-    getGrammarAnnotations(currentPage),
-    [getGrammarAnnotations, currentPage]
-  );
+  const penStrokes = useMemo(() => penStrokesOf(index), [index]);
 
   return {
     isVocabularyAnnotation,
@@ -140,7 +39,7 @@ export function useAnnotationHelpers(annotations, currentPage) {
     getVocabularyAnnotations,
     getGrammarAnnotations,
     findAnnotationAtPoint,
-    currentPageVocabAnnotations,
-    currentPageGrammarAnnotations,
+    pageAnnotations,
+    penStrokes,
   };
 }

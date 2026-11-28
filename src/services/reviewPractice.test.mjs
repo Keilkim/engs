@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { choiceOptions, chooseBatch, compareSpokenAnswer, createPractice, createPracticeStorage, currentPracticeId, gradePractice,
-  isReturning, markSpans, nextReviewState, practiceParts, reconcilePractice } from './reviewPractice.js';
+import { baseWordKey, cardContent, choiceOptions, chooseBatch, compareSpokenAnswer, createPractice, createPracticeStorage, currentPracticeId, gradePractice,
+  isReturning, markSpans, maskAnswer, nextReviewState, patternSpeech, practiceParts, practicePreferences, reconcilePractice } from './reviewPractice.js';
 
 const card = (id, updates = {}) => ({ id, status: 'active', next_review_date: '2026-10-30',
   last_reviewed: null, repetitions: 0, annotation: { selected_text: `word ${id}`, source: { id: 7 } }, ...updates });
@@ -18,6 +18,24 @@ test('new-card allowance, suspended cards, and source selection are honored', ()
   assert.equal(chooseBatch([card(1, { status: 'suspended' })]).length, 0);
   assert.equal(chooseBatch([card(1)], { sourceId: 8 }).length, 0);
   assert.equal(chooseBatch([card(1)], { sourceId: '7' }).length, 1);
+});
+
+test('one word saved several times or in several forms gets one card per batch', () => {
+  const saved = (id, word, analysis = null, updates = {}) => card(id, { annotation: { selected_text: word, source: { id: 7 },
+    ...(analysis ? { ai_analysis_json: JSON.stringify({ isVocabulary: true, word, ...analysis }) } : {}) }, ...updates });
+  // Due rows without content: the same saved text twice (any case or spacing) is one word.
+  assert.deepEqual(chooseBatch([saved(1, 'Went'), saved(2, 'went '), saved(3, 'run')]).map(item => item.id), [1, 3]);
+  // With content, stored base forms join different forms; the most urgent card is kept.
+  const forms = [saved(1, 'goes', { lemma: 'go', form: 'thirdPerson' }), saved(2, 'went', { lemma: 'go', form: 'past' },
+    { last_reviewed: '2026-10-20' }), saved(3, 'go', { form: 'base' }), saved(4, 'ran', { lemma: 'run', form: 'past' })];
+  assert.deepEqual(chooseBatch(forms, { newLimit: 5 }).map(item => item.id), [2, 4]);
+  // A skipped duplicate leaves room for the next word, within the new-card allowance.
+  assert.deepEqual(chooseBatch([saved(1, 'a'), saved(2, 'A'), saved(3, 'b')], { newLimit: 2 }).map(item => item.id), [1, 3]);
+  // Legacy rows can be joined by an inferred base form, read only from rows with content.
+  const legacy = [saved(1, 'went', {}), saved(2, 'goes', {}), saved(3, 'goes')];
+  const infer = word => ({ went: { lemma: 'go', form: 'past' }, goes: { lemma: 'go', form: 'thirdPerson' } })[word];
+  assert.deepEqual(chooseBatch(legacy, { newLimit: 5, infer }).map(item => item.id), [1, 3]);
+  assert.equal(baseWordKey('', '  Don’t  Stop '), "don't stop");
 });
 
 test('an answer only advances its current card; double-clicks cannot grade the next one', () => {
@@ -67,6 +85,36 @@ test('speech matching tolerates punctuation and case but never declares mismatch
   assert.equal(compareSpokenAnswer('I said postpone', 'postpone'), 'unconfirmed');
 });
 
+test('any accepted form of the answer counts: the saved surface or its base form', () => {
+  assert.equal(compareSpokenAnswer('go', ['went', 'go']), 'match');
+  assert.equal(compareSpokenAnswer('Went.', ['went', 'go']), 'match');
+  assert.equal(compareSpokenAnswer('gone', ['went', 'go']), 'unconfirmed');
+  assert.equal(compareSpokenAnswer('', ['went', 'go']), 'unconfirmed');
+});
+
+const wordCard = analysis => card(1, { annotation: { selected_text: 'went', ai_analysis_json: JSON.stringify({ isVocabulary: true, word: 'went', ...analysis }) } });
+
+test('a word card carries its stored base form and accepts both spellings', () => {
+  const content = cardContent(wordCard({ definition: '[동사] 갔다', lemma: 'go', form: 'past' }));
+  assert.deepEqual([content.word, content.lemma, content.formLabel, content.speech], ['went', 'go', '과거형', 'went']);
+  assert.deepEqual(content.answers, ['went', 'go']);
+  // Legacy rows have nothing stored; without an inference function they stay as saved.
+  const legacy = cardContent(wordCard({ definition: '[동사] 갔다' }));
+  assert.deepEqual([legacy.lemma, legacy.answers], ['', ['went']]);
+  const inferred = cardContent(wordCard({ definition: '[동사] 갔다' }), () => ({ lemma: 'go', form: 'past' }));
+  assert.equal(inferred.lemma, 'go');
+});
+
+test('the meaning hides every accepted form as a whole word, in any script', () => {
+  assert.equal(maskAnswer('[동사] 갔다\n▸ go out: 외출하다', ['went', 'go']), '[동사] 갔다\n▸ ____ out: 외출하다');
+  assert.equal(maskAnswer('going ago, Went!', ['went', 'go']), 'going ago, ____!');
+  assert.equal(maskAnswer("don't 하지 마", ["don't"]), '____ 하지 마');
+  assert.equal(maskAnswer('그대로', []), '그대로');
+  // A Korean particle attached to the English word still leaves it a whole word.
+  assert.equal(maskAnswer('went는 go의 과거형', ['went', 'go']), '____는 ____의 과거형');
+  assert.equal(maskAnswer('[동사] 갔다 (go의 과거형)', ['went', 'go']), '[동사] 갔다 (____의 과거형)');
+});
+
 test('SM-2 schedules are preserved; forgetting resets to tomorrow', () => {
   const now = new Date(2026, 9, 30, 12);
   const first = nextReviewState({}, true, now);
@@ -106,6 +154,19 @@ test('a saved sentence is practiced one checked expression at a time, with the s
   assert.equal(practiceParts(card(3))[0].kind, 'word');
 });
 
+test('an expression is spoken as the sentence says it, never as its display label', () => {
+  const sentence = 'We have to take this risk into account.';
+  assert.equal(patternSpeech(sentence, ['take', 'into account']), 'take this risk into account');
+  assert.equal(patternSpeech(sentence, []), sentence);
+  const parts = practiceParts(sentenceCard(1, [{ words: ['not only', 'but also'], spans: ['not only', 'but also'], explanation: '~뿐만 아니라 ~도' }]));
+  assert.equal(parts[0].word, 'not only / but also');
+  assert.ok(!parts[0].speech.includes('/'));
+  assert.ok(parts[0].answers.includes('not only'));
+  const plain = practiceParts(sentenceCard(2, []))[0];
+  assert.equal(plain.speech, 'Regardless of the result, he kept running.');
+  assert.equal(practiceParts(wordCard({ definition: '갔다' }))[0].speech, 'went');
+});
+
 test('only the practiced expression is emphasized inside its sentence', () => {
   assert.deepEqual(markSpans('Nothing is not but fine', ['not', 'but']).filter(part => part.strong).map(part => part.text), ['not', 'but']);
   assert.deepEqual(markSpans('he kept running', ['kept', 'kept running']), [{ text: 'he ', strong: false }, { text: 'kept running', strong: true }]);
@@ -142,4 +203,11 @@ test('a sentence is graded once, after its last expression, and partial progress
   assert.equal(currentPracticeId(graded), '2');
   const corrupt = createPracticeStorage({ getItem: () => JSON.stringify({ ...session, parts: { 1: 'yes' } }) }, 'a');
   assert.equal(corrupt.read(), null);
+});
+
+test('remembered practice choices are read back only when still offered', () => {
+  assert.deepEqual(practicePreferences({ mode: 'listen', size: 10, newLimit: 0 }), { mode: 'listen', size: 10, newLimit: 0 });
+  assert.deepEqual(practicePreferences(null), { mode: 'quiet', size: null, newLimit: null });
+  // Old, edited or foreign values fall back instead of breaking the batch.
+  assert.deepEqual(practicePreferences({ mode: 'shout', size: 7, newLimit: '5' }), { mode: 'quiet', size: null, newLimit: null });
 });

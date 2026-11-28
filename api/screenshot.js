@@ -2,6 +2,7 @@
 
 import { handleCors, requireUser, consumeQuota, QUOTAS } from './_lib/security.js';
 import { parsePublicUrl } from './_lib/safeFetch.js';
+import { classifyMediaUrl } from '../src/lib/mediaUrl.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res, 'POST')) return;
@@ -18,6 +19,12 @@ export default async function handler(req, res) {
   const target = parsePublicUrl(req.body?.url);
   if (!target) {
     return res.status(400).json({ error: 'A public http(s) url is required' });
+  }
+
+  // A video post is saved as a video (player or embed); a picture of its player
+  // is never learning material. Checked before any quota is spent.
+  if (classifyMediaUrl(target.href)) {
+    return res.status(422).json({ error: '영상 링크는 화면 캡처 대신 영상으로 저장돼요.', code: 'video_url' });
   }
 
   if (!(await consumeQuota(res, user, 'screenshot', 1, QUOTAS.screenshot))) return;

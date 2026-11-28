@@ -1,0 +1,130 @@
+/* Viewer notices (import limits, OCR retry, legacy video rows) and the
+   embedded player for video hosts without captions (e.g. Instagram). */
+
+.viewer-notice {
+  max-width: 720px;
+  margin: var(--spacing-md) auto;
+  padding: var(--spacing-md);
+  background: var(--color-base-sub);
+  border-radius: var(--radius-md);
+  line-height: 1.6;
+  font-size: var(--font-sm);
+}
+
+.viewer-notice p {
+  margin: 0;
+}
+
+.viewer-notice p + p {
+  margin-top: var(--spacing-xs);
+}
+
+.viewer-notice-sub {
+  color: var(--color-text-sub);
+}
+
+.viewer-notice .submit-button {
+  margin-top: var(--spacing-sm);
+}
+
+.viewer-notice [role="alert"] {
+  color: var(--color-error);
+}
+
+.embed-video-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md);
+}
+
+/* Vertical posts: as wide as fits, but never taller than the screen minus chrome. */
+.embed-video-frame {
+  position: relative;
+  width: min(100%, 420px, calc((100vh - 220px) * 9 / 16));
+  width: min(100%, 420px, calc((100dvh - 220px) * 9 / 16));
+  min-width: min(100%, 280px);
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-base-sub);
+}
+
+/* Sits behind the iframe until the host's player has loaded. */
+.embed-video-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--spacing-md);
+  color: var(--color-text-sub);
+  font-size: var(--font-sm);
+  text-align: center;
+}
+
+.embed-video-frame iframe {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
+.embed-video-frame iframe.is-loaded {
+  opacity: 1;
+}
+
+/* One-line note above the frame; details expand in place. */
+.embed-video-view .embed-video-notice {
+  width: 100%;
+  max-width: 420px;
+  margin: 0;
+  padding: var(--spacing-sm, 8px) var(--spacing-md);
+}
+
+.embed-video-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--color-highlight);
+  font: inherit;
+  font-weight: 600;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+
+/* The way out to the host app: a full-width primary button with a 44px target. */
+.embed-video-view .open-original-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 420px;
+  min-height: 44px;
+  padding: 0 var(--spacing-md);
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
+  border: 0;
+  font-weight: 600;
+  transition: transform 100ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .embed-video-view .open-original-btn:hover {
+    background: var(--color-highlight);
+    border-color: transparent;
+  }
+}
+
+.embed-video-view .open-original-btn:active {
+  transform: scale(0.98);
+}

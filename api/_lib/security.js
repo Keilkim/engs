@@ -115,5 +115,6 @@ export async function consumeQuota(res, user, kind, amount, limit) {
   }
 }
 
-export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+// One YouTube id rule for the browser and the API (src/lib/mediaUrl.js).
+export { YOUTUBE_ID_RE as VIDEO_ID_RE } from '../../src/lib/mediaUrl.js';
 export const LANG_RE = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;

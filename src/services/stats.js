@@ -29,15 +29,16 @@ export async function recordReviewStats(expectedUserId, correct) {
   }
 }
 
-// 사용자 통계 조회
+// 사용자 통계 조회 — the user comes from the cached session (captureSessionScope),
+// not a /auth/v1/user round trip that would queue behind the auth lock.
 export async function getUserStats() {
-  const { data: { user } } = await supabase.auth.getUser();
+  const { userId } = await captureSessionScope();
 
   // 총 소스 수
   const { count: sourceCount } = await supabase
     .from('sources')
     .select('*', { count: 'exact', head: true })
-    .eq('user_id', user.id);
+    .eq('user_id', userId);
 
   // 총 복습 카드 수 = review_items 개수.
   // annotations 전체를 세면 안 된다: 펜 스트로크(ai_analysis_json=null),
@@ -48,7 +49,7 @@ export async function getUserStats() {
   const { count: cardCount } = await supabase
     .from('review_items')
     .select('*', { count: 'exact', head: true })
-    .eq('user_id', user.id);
+    .eq('user_id', userId);
 
   // 복습한 카드 수
   // 기준을 last_reviewed IS NOT NULL로 사용: SM-2에서 오답 시 repetitions가 0으로
@@ -57,7 +58,7 @@ export async function getUserStats() {
   const { count: reviewedCount } = await supabase
     .from('review_items')
     .select('*', { count: 'exact', head: true })
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .not('last_reviewed', 'is', null);
 
   // 복습 달성률: 분모는 반드시 Cards(cardCount)와 동일해야 Reviewed/Cards와 일치한다.
@@ -75,7 +76,7 @@ export async function getUserStats() {
 
 // 주간 학습 통계 조회
 export async function getWeeklyStats() {
-  const { data: { user } } = await supabase.auth.getUser();
+  const { userId } = await captureSessionScope();
 
   // 최근 7일
   const days = [];
@@ -88,7 +89,7 @@ export async function getWeeklyStats() {
   const { data, error } = await supabase
     .from('user_stats')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .in('date', days)
     .order('date', { ascending: true });
 
@@ -110,14 +111,14 @@ export async function getWeeklyStats() {
 
 // 오늘 학습 통계 업데이트
 export async function updateTodayStats(field, increment = 1) {
-  const { data: { user } } = await supabase.auth.getUser();
+  const { userId } = await captureSessionScope();
   const today = localDateString();
 
   // 오늘 데이터 조회
   const { data: existing } = await supabase
     .from('user_stats')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .eq('date', today)
     .single();
 
@@ -136,7 +137,7 @@ export async function updateTodayStats(field, increment = 1) {
     const { error } = await supabase
       .from('user_stats')
       .insert({
-        user_id: user.id,
+        user_id: userId,
         date: today,
         [field]: increment,
       });

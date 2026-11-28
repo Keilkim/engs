@@ -47,3 +47,29 @@ test('never leaves the screen even when squeezed below minHeight', () => {
   assert.ok(r.top + Math.min(400, r.maxHeight) <= 738);
   assert.equal(r.detached, true);
 });
+
+test('a loading menu picks the side its content will need, not the loader size', () => {
+  // 226px below the word: the 110px loader fits, but the answer will not.
+  const r = placeAnchoredMenu({ ...base, anchor: { top: 480, bottom: 500 }, menuHeight: 110, sideHeight: 260, preferred: 'below' });
+  assert.equal(r.placement, 'above');
+  // Top and height still follow the real (loader) height, hugging the word.
+  assert.equal(r.top, 480 - 12 - 110);
+  assert.equal(r.detached, false);
+});
+
+test('a latched side holds when the content grows past it; the body scrolls', () => {
+  // Opened below; a 450px idiom list arrives. Unlatched it would flip above.
+  const r = placeAnchoredMenu({ ...base, anchor: { top: 480, bottom: 500 }, menuHeight: 450, preferred: 'below', lockedPlacement: 'below' });
+  assert.equal(r.placement, 'below');
+  assert.equal(r.top, 512);
+  assert.equal(r.maxHeight, 738 - 512);
+  assert.equal(r.detached, false);
+});
+
+test('a latched side is abandoned only when it has less than minHeight of room', () => {
+  // The word was dragged near the bottom: 96px below, so staying would cover it.
+  const r = placeAnchoredMenu({ ...base, anchor: { top: 610, bottom: 630 }, menuHeight: 300, preferred: 'below', lockedPlacement: 'below' });
+  assert.equal(r.placement, 'above');
+  assert.equal(r.top, 610 - 12 - 300);
+  assert.equal(r.detached, false);
+});

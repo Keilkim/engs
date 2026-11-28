@@ -148,11 +148,23 @@ export interface SelectionRect {
   sceneEnd?: number;
 }
 
+/** Grammatical category of a saved word form (src/utils/lemmaForms.js). */
+export type WordForm =
+  | 'base' | 'past' | 'pastParticiple' | 'presentParticiple'
+  | 'thirdPerson' | 'plural' | 'comparative' | 'superlative';
+
 export interface VocabularyAnalysis {
   isVocabulary: true;
+  /** The tapped form, same as selected_text (position highlights match on it). */
   word: string;
   definition: string;
   phonetic?: string;
+  /** Dictionary form when `word` is inflected ("went" → "go"). */
+  lemma?: string;
+  /** 'base' = judged not inflected; absent on rows saved before lemmas. */
+  form?: WordForm;
+  /** The sentence the word was saved from. */
+  sentence?: string;
 }
 
 export interface GrammarAnalysis {
@@ -172,8 +184,8 @@ export interface GrammarPattern {
    */
   segments?: { text: string; role: 'fixed' | 'slot'; label?: string }[];
   explanation: string;
-  type?: string;
-  typeKr?: string;
+  // No type/typeKr: the prompt stopped writing them. Pre-2025-12 rows still carry them, and
+  // only patternTitle() (services/grammarAnalysis.js) reads them, from the raw JSON.
 }
 
 // Source list item (subset for grid display)

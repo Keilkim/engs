@@ -67,6 +67,9 @@
   --color-error: #C33A2B;
   --color-error-dark: #A62F22;
   --color-info: #246ABA;
+  --mark-fixed: #1D4ED8;
+  --mark-slot: #93C5FD;
+  --mark-label: #3B82F6;
   --color-bg-hover: rgba(48, 46, 43, 0.045);
   --glass-bg: rgba(48, 46, 43, 0.025);
   --glass-bg-hover: rgba(48, 46, 43, 0.05);

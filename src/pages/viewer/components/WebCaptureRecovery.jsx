@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { updateSource } from '../../../services/source';
-import { prepareWebCapture } from '../../../components/modals/sourceHelpers';
+import { removeUploadedFile, updateSource } from '../../../services/source';
+import { prepareWebCapture, storeThumbnail } from '../../../components/modals/sourceHelpers';
+import { userFacingMessage } from '../../../i18n/userMessage';
 
 export default function WebCaptureRecovery({ source, onRecovered }) {
   const [busy, setBusy] = useState(false);
@@ -26,16 +27,25 @@ export default function WebCaptureRecovery({ source, onRecovered }) {
     setBusy(true);
     setError('');
     try {
-      const capture = await prepareWebCapture(source.file_path, undefined, controller.signal);
+      const { thumbnail: preview, ...capture } = await prepareWebCapture(source.file_path, undefined, controller.signal);
       controller.signal.throwIfAborted();
+      // The card preview goes to Storage like a new import, so the row never
+      // carries an inline image (updateSource removes the previous file).
+      const { thumbnail, path } = await storeThumbnail(preview, { signal: controller.signal });
       // Keep the existing id, title, article content, notes and review history.
       // Only replace the display/OCR fields after preparation has succeeded.
-      const updated = await updateSource(String(source.id), capture, controller.signal);
+      try {
+        await updateSource(String(source.id), { ...capture, thumbnail }, controller.signal);
+      } catch (err) {
+        if (path) removeUploadedFile(path).catch(() => {});
+        throw err;
+      }
       controller.signal.throwIfAborted();
-      if (mounted.current && controllerRef.current === controller) onRecovered(updated);
+      // The row is what we just wrote; reading it back would re-download the pages.
+      if (mounted.current && controllerRef.current === controller) onRecovered({ ...source, ...capture, thumbnail });
     } catch (err) {
       if (mounted.current && controllerRef.current === controller && err?.name !== 'AbortError') {
-        setError(err?.message || '학습 화면을 복구하지 못했어요. 다시 시도해 주세요.');
+        setError(userFacingMessage(err, { fallback: '학습 화면을 복구하지 못했어요. 다시 시도해 주세요.' }));
       }
     } finally {
       inFlight.current = false;

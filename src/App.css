@@ -75,8 +75,10 @@
   transition: all var(--transition-fast);
 }
 
-.vocab-float-btn:hover {
-  transform: scale(1.1);
+@media (hover: hover) and (pointer: fine) {
+  .vocab-float-btn:hover {
+    transform: scale(1.1);
+  }
 }
 
 .vocab-panel-overlay {
@@ -139,10 +141,29 @@
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: background var(--transition-fast);
+  /* A button row (keyboard reachable) that looks like the list it is. */
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 
-.vocab-item:hover {
-  background: var(--color-accent);
+.vocab-item:focus-visible,
+.vocab-panel-header button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.vocab-panel:focus {
+  outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vocab-item:hover {
+    background: var(--color-accent);
+  }
 }
 
 .vocab-word {
@@ -227,15 +248,68 @@
   transition: all var(--transition-fast);
 }
 
-.viewer-open-original-btn:hover {
-  background-color: var(--color-accent-hover, var(--color-accent));
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .viewer-open-original-btn:hover {
+    background-color: var(--color-accent-hover, var(--color-accent));
+    color: var(--color-text);
+  }
 }
 
 .viewer-actions {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
+}
+
+/* Bookmark this view (the sideways swipe's visible twin; B on a keyboard). */
+.viewer-bookmark-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  min-height: 32px;
+  font-size: var(--font-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background-color: transparent;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  color: var(--color-text-sub);
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.viewer-bookmark-btn svg {
+  color: var(--color-highlight);
+}
+
+.viewer-bookmark-btn.is-set {
+  border-color: var(--color-highlight);
+  color: var(--color-text);
+}
+
+.viewer-bookmark-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.viewer-bookmark-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .viewer-bookmark-btn:not(:disabled):hover {
+    color: var(--color-text);
+    border-color: var(--color-highlight);
+  }
+}
+
+/* A narrow phone keeps the icon only (its name stays in aria-label). */
+@media (max-width: 420px) {
+  .viewer-bookmark-label {
+    display: none;
+  }
 }
 
 .viewer-delete-btn {
@@ -249,72 +323,11 @@
   transition: all var(--transition-fast);
 }
 
-.viewer-delete-btn:hover {
-  background-color: var(--color-error);
-  color: var(--color-text);
-}
-
-/* Delete modal */
-.delete-modal {
-  background-color: var(--color-base-sub);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-xl);
-  padding: var(--spacing-lg);
-  max-width: 320px;
-  width: 100%;
-  text-align: center;
-}
-
-.delete-modal h3 {
-  font-size: var(--font-lg);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text);
-  margin: 0 0 var(--spacing-sm);
-}
-
-.delete-modal p {
-  font-size: var(--font-sm);
-  color: var(--color-text-sub);
-  margin: 0 0 var(--spacing-lg);
-  line-height: var(--line-height-relaxed);
-}
-
-.delete-modal-actions {
-  display: flex;
-  gap: var(--spacing-sm);
-  justify-content: center;
-}
-
-.delete-modal-actions .cancel-btn {
-  flex: 1;
-  padding: var(--spacing-sm) var(--spacing-md);
-  background-color: var(--color-base-sub);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  font-size: var(--font-sm);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.delete-modal-actions .cancel-btn:hover {
-  background-color: var(--color-accent);
-}
-
-.delete-modal-actions .confirm-delete-btn {
-  flex: 1;
-  padding: var(--spacing-sm) var(--spacing-md);
-  background-color: var(--color-error);
-  border: none;
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  font-size: var(--font-sm);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.delete-modal-actions .confirm-delete-btn:hover {
-  background-color: var(--color-error);
+@media (hover: hover) and (pointer: fine) {
+  .viewer-delete-btn:hover {
+    background-color: var(--color-error);
+    color: var(--color-text);
+  }
 }
 
 .viewer-loading,
@@ -485,9 +498,11 @@
   transition: all var(--transition-fast);
 }
 
-.minimap-page-thumb:hover {
-  background-color: var(--color-text-sub);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .minimap-page-thumb:hover {
+    background-color: var(--color-text-sub);
+    color: var(--color-text);
+  }
 }
 
 .minimap-page-thumb.active {
@@ -541,8 +556,10 @@
   flex-shrink: 0;
 }
 
-.page-thumbnail:hover {
-  border-color: var(--color-text-sub);
+@media (hover: hover) and (pointer: fine) {
+  .page-thumbnail:hover {
+    border-color: var(--color-text-sub);
+  }
 }
 
 .page-thumbnail.active {
@@ -600,9 +617,11 @@
   opacity: 0.5;
 }
 
-.sidebar-toggle-btn:hover {
-  opacity: 1;
-  background-color: var(--color-accent);
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-toggle-btn:hover {
+    opacity: 1;
+    background-color: var(--color-accent);
+  }
 }
 
 .sidebar-toggle-btn:active {
@@ -685,8 +704,10 @@
   border-radius: 3px;
 }
 
-.screenshot-scroll-container::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-sub);
+@media (hover: hover) and (pointer: fine) {
+  .screenshot-scroll-container::-webkit-scrollbar-thumb:hover {
+    background: var(--color-text-sub);
+  }
 }
 
 .with-minimap .screenshot-container {
@@ -762,7 +783,6 @@
 .zoom-wrapper {
   position: relative;
   display: inline-block;
-  transition: transform 0.1s ease-out;
 }
 
 .reading-bookmark {
@@ -803,24 +823,6 @@
 
 .reading-bookmark-label svg { color: var(--color-highlight, #f59b45); }
 
-.reading-bookmark-message {
-  position: fixed;
-  left: 50%;
-  bottom: calc(24px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  z-index: 100;
-  max-width: calc(100vw - 32px);
-  width: max-content;
-  padding: 10px 16px;
-  border: 1px solid var(--color-accent);
-  border-radius: 10px;
-  background: var(--color-base);
-  color: var(--color-text);
-  box-shadow: var(--shadow-lg);
-  font-size: 13px;
-  pointer-events: none;
-}
-
 .screenshot-image {
   max-width: 100%;
   max-height: calc(100vh - 100px);
@@ -829,7 +831,6 @@
   box-shadow: var(--shadow-lg);
   background-color: var(--color-base-sub);
   pointer-events: none;
-  transition: transform 0.1s ease-out;
 }
 
 .with-sidebar .screenshot-image {
@@ -877,76 +878,14 @@
   transition: all var(--transition-fast);
 }
 
-.image-annotation-highlight:hover {
-  background-color: rgba(255, 214, 10, 0.5);
-  border-color: #ffd60a;
+@media (hover: hover) and (pointer: fine) {
+  .image-annotation-highlight:hover {
+    background-color: rgba(255, 214, 10, 0.5);
+    border-color: #ffd60a;
+  }
 }
 
 /* Marker styles - moved to components/markers.css */
-
-/* Vocabulary delete confirmation */
-.vocab-delete-confirm {
-  z-index: 2000;
-  background: var(--color-base);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  padding: var(--spacing-md);
-  min-width: 200px;
-}
-
-.vocab-delete-content p {
-  margin: 0 0 var(--spacing-sm);
-  text-align: center;
-  font-weight: 500;
-  color: var(--color-text);
-}
-
-.vocab-delete-content .vocab-delete-question {
-  font-size: var(--font-sm);
-  color: var(--color-text-sub);
-}
-
-.vocab-delete-actions {
-  display: flex;
-  gap: var(--spacing-sm);
-  justify-content: center;
-  margin-top: var(--spacing-md);
-}
-
-.vocab-delete-actions .cancel-btn {
-  padding: var(--spacing-xs) var(--spacing-md);
-  background: transparent;
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.vocab-delete-actions .cancel-btn:hover {
-  background: var(--color-base-sub);
-}
-
-.vocab-delete-actions .delete-btn {
-  padding: var(--spacing-xs) var(--spacing-md);
-  background: var(--color-error);
-  border: none;
-  border-radius: var(--radius-md);
-  color: white;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.vocab-delete-actions .delete-btn:hover {
-  background: var(--color-error-dark);
-}
-
-.vocab-delete-actions .delete-btn:disabled,
-.vocab-delete-actions .cancel-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 
 .open-original-btn {
   display: inline-block;
@@ -960,9 +899,11 @@
   transition: all var(--transition-fast);
 }
 
-.open-original-btn:hover {
-  background-color: var(--color-accent);
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .open-original-btn:hover {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent-light);
+  }
 }
 
 .open-original-btn.floating {
@@ -995,9 +936,11 @@
   justify-content: center;
 }
 
-.zoom-reset-btn:hover {
-  background-color: var(--color-accent);
-  transform: scale(1.1);
+@media (hover: hover) and (pointer: fine) {
+  .zoom-reset-btn:hover {
+    background-color: var(--color-accent);
+    transform: scale(1.1);
+  }
 }
 
 /* Viewer Page Navigation */
@@ -1026,8 +969,10 @@
   transition: all var(--transition-fast);
 }
 
-.viewer-page-btn:hover:not(:disabled) {
-  background-color: var(--color-text-sub);
+@media (hover: hover) and (pointer: fine) {
+  .viewer-page-btn:hover:not(:disabled) {
+    background-color: var(--color-text-sub);
+  }
 }
 
 .viewer-page-btn:disabled {
@@ -1084,8 +1029,10 @@
   transition: background-color var(--transition-fast);
 }
 
-.highlight:hover {
-  background-color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .highlight:hover {
+    background-color: var(--color-highlight-light);
+  }
 }
 
 /* Memo markers */
@@ -1107,9 +1054,11 @@
   box-shadow: var(--shadow-md);
 }
 
-.memo-marker:hover {
-  transform: scale(1.1);
-  border-color: var(--color-highlight);
+@media (hover: hover) and (pointer: fine) {
+  .memo-marker:hover {
+    transform: scale(1.1);
+    border-color: var(--color-highlight);
+  }
 }
 
 /* Review Screen - moved to pages/review.css */
@@ -1175,9 +1124,11 @@
   transition: all var(--transition-fast);
 }
 
-.free-talk-option:hover {
-  border-color: var(--color-highlight);
-  background-color: rgba(255, 214, 10, 0.05);
+@media (hover: hover) and (pointer: fine) {
+  .free-talk-option:hover {
+    border-color: var(--color-highlight);
+    background-color: rgba(255, 214, 10, 0.05);
+  }
 }
 
 .free-talk-option .option-icon {
@@ -1240,9 +1191,11 @@
   transition: all var(--transition-fast);
 }
 
-.source-option:hover {
-  border-color: var(--color-highlight);
-  background-color: rgba(255, 214, 10, 0.05);
+@media (hover: hover) and (pointer: fine) {
+  .source-option:hover {
+    border-color: var(--color-highlight);
+    background-color: rgba(255, 214, 10, 0.05);
+  }
 }
 
 .source-option .source-thumbnail {
@@ -1421,8 +1374,10 @@
   color: var(--color-text);
 }
 
-.send-button:hover {
-  background-color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .send-button:hover {
+    background-color: var(--color-highlight-light);
+  }
 }
 
 .send-button:disabled {
@@ -1530,9 +1485,11 @@
   transition: all var(--transition-fast);
 }
 
-.scrap-button:hover {
-  background-color: var(--color-accent);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .scrap-button:hover {
+    background-color: var(--color-accent);
+    color: var(--color-text);
+  }
 }
 
 .scrap-button.scrapped {
@@ -1644,10 +1601,12 @@
   transition: all var(--transition-fast);
 }
 
-.clear-chat-btn:hover {
-  background-color: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .clear-chat-btn:hover {
+    background-color: var(--color-danger);
+    border-color: var(--color-danger);
+    color: var(--color-text);
+  }
 }
 
 /* Live call button */
@@ -1666,9 +1625,11 @@
   color: var(--color-text);
 }
 
-.live-call-btn:hover {
-  background-color: var(--color-success);
-  transform: scale(1.05);
+@media (hover: hover) and (pointer: fine) {
+  .live-call-btn:hover {
+    background-color: var(--color-success);
+    transform: scale(1.05);
+  }
 }
 
 .live-call-btn:active {
@@ -1678,6 +1639,12 @@
 .live-call-btn svg {
   width: 20px;
   height: 20px;
+}
+
+/* Local failure notices (never saved): read as a system note, not as the AI's answer */
+.chat-message.error .message-text {
+  border-style: dashed;
+  color: var(--color-text-sub);
 }
 
 /* Streaming message styles */
@@ -1694,10 +1661,6 @@
   margin-left: 2px;
 }
 
-@keyframes blink {
-  0%, 50% { opacity: 1; }
-  51%, 100% { opacity: 0; }
-}
 
 /* Mypage Screen - moved to pages/mypage.css */
 
@@ -1714,7 +1677,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--spacing-lg);
+  /* Keep the card clear of the notch and home indicator; a drag that reaches
+     the card's scroll edge must not chain into the page behind the dim layer. */
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
   z-index: var(--z-modal);
 }
 
@@ -1757,9 +1723,11 @@
   transition: all var(--transition-fast);
 }
 
-.modal-close:hover {
-  background-color: var(--color-accent);
-  color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .modal-close:hover {
+    background-color: var(--color-accent);
+    color: var(--color-text);
+  }
 }
 
 .modal-body {
@@ -1781,10 +1749,32 @@
 .modal-content {
   width: 100%;
   max-width: 400px;
+  /* A tall card (long error, YouTube preview, keyboard open) scrolls as a whole
+     instead of clipping its bottom actions. Block layout on purpose: dialogs
+     that share this class rely on normal flow for their children. */
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background-color: var(--color-base-sub);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-2xl);
-  overflow: hidden;
+}
+
+/* The dialog takes focus only so keyboard and screen-reader users land inside
+   it; the card itself needs no ring. */
+.modal-content:focus-visible {
+  outline: none;
+}
+
+/* The title and close button stay reachable while the card scrolls. */
+.modal-content > .modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--color-base-sub);
 }
 
 .verification-modal {
@@ -1833,9 +1823,11 @@
   position: relative;
 }
 
-.modal-tabs .tab:hover {
-  color: var(--color-text);
-  background-color: var(--color-accent);
+@media (hover: hover) and (pointer: fine) {
+  .modal-tabs .tab:hover {
+    color: var(--color-text);
+    background-color: var(--color-accent);
+  }
 }
 
 .modal-tabs .tab.active {
@@ -1866,7 +1858,7 @@
 .input-group input {
   width: 100%;
   padding: var(--spacing-sm) var(--spacing-md);
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: color-mix(in srgb, var(--color-text) 6%, transparent);
   border: none;
   border-radius: var(--radius-md);
   color: var(--color-text);
@@ -1874,8 +1866,10 @@
   transition: background-color var(--transition-fast);
 }
 
-.input-group input:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+@media (hover: hover) and (pointer: fine) {
+  .input-group input:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
 }
 
 .input-group input:focus {
@@ -1905,9 +1899,11 @@
   transition: all var(--transition-fast);
 }
 
-.file-select-button:hover {
-  background-color: var(--color-text-sub);
-  border-color: var(--color-text-sub);
+@media (hover: hover) and (pointer: fine) {
+  .file-select-button:hover {
+    background-color: var(--color-text-sub);
+    border-color: var(--color-text-sub);
+  }
 }
 
 .file-select-button:disabled {
@@ -1972,8 +1968,10 @@
   transition: all var(--transition-fast);
 }
 
-.submit-button:hover {
-  opacity: 0.9;
+@media (hover: hover) and (pointer: fine) {
+  .submit-button:hover {
+    opacity: 0.9;
+  }
 }
 
 .submit-button:disabled {
@@ -2018,24 +2016,6 @@
   background-color: var(--color-base-sub);
   border-radius: var(--radius-xl);
   overflow: hidden;
-}
-
-/* Settings toast feedback */
-.settings-toast {
-  padding: var(--spacing-sm) var(--spacing-md);
-  border-radius: var(--radius-lg);
-  font-size: var(--font-sm);
-  text-align: center;
-}
-
-.settings-toast.success {
-  background-color: rgba(48, 209, 88, 0.15);
-  color: var(--color-success);
-}
-
-.settings-toast.error {
-  background-color: rgba(255, 69, 58, 0.15);
-  color: var(--color-error);
 }
 
 .settings-section h3 {
@@ -2102,23 +2082,28 @@
 
 .setting-row select {
   min-width: 130px;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  background-color: rgba(255, 255, 255, 0.08);
-  border: none;
+  min-height: 44px;
+  padding: 8px 12px;
+  background-color: var(--color-base-sub-light);
+  /* A visible edge so the control reads as tappable on a white card. */
+  border: 1px solid var(--color-accent);
   border-radius: var(--radius-md);
   color: var(--color-text);
-  font-size: var(--font-sm);
+  /* 16px: iOS Safari zooms the page when a smaller control takes focus. */
+  font-size: var(--font-base);
   cursor: pointer;
   transition: background-color var(--transition-fast);
 }
 
-.setting-row select:hover {
-  background-color: rgba(255, 255, 255, 0.12);
+@media (hover: hover) and (pointer: fine) {
+  .setting-row select:hover {
+    background-color: var(--color-base-sub-dark);
+  }
 }
 
-.setting-row select:focus {
+.setting-row select:focus-visible {
   outline: none;
-  background-color: rgba(255, 255, 255, 0.15);
+  box-shadow: var(--focus-ring);
 }
 
 /* Danger button (reset buttons) */
@@ -2138,8 +2123,10 @@
   border-bottom: 1px solid var(--color-accent);
 }
 
-.danger-button:hover:not(:disabled) {
-  background-color: rgba(255, 69, 58, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .danger-button:hover:not(:disabled) {
+    background-color: rgba(255, 69, 58, 0.08);
+  }
 }
 
 .danger-button:disabled {
@@ -2160,8 +2147,10 @@
   transition: background-color var(--transition-fast);
 }
 
-.settings-content .logout-button:hover:not(:disabled) {
-  background-color: rgba(255, 255, 255, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .settings-content .logout-button:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--color-text) 6%, transparent);
+  }
 }
 
 .settings-content .logout-button:disabled {
@@ -2189,8 +2178,10 @@
   border-top: 1px solid var(--color-accent);
 }
 
-.section-header:hover {
-  color: var(--color-text-sub);
+@media (hover: hover) and (pointer: fine) {
+  .section-header:hover {
+    color: var(--color-text-sub);
+  }
 }
 
 .section-header .chevron {
@@ -2208,30 +2199,37 @@
   padding: 0 var(--spacing-lg) var(--spacing-lg);
 }
 
-.section-content form {
+/* Settings puts the class on the <form> itself; a form inside a section works the same. */
+:is(form.section-content, .section-content form) {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
 }
 
-.section-content form button[type="submit"] {
+:is(form.section-content, .section-content form) button[type="submit"] {
   align-self: flex-start;
   padding: var(--spacing-sm) var(--spacing-lg);
   background: var(--color-highlight);
   border: none;
   border-radius: var(--radius-md);
-  color: var(--color-base);
+  color: var(--color-on-highlight);
   font-size: var(--font-sm);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
   transition: opacity var(--transition-fast);
 }
 
-.section-content form button[type="submit"]:hover:not(:disabled) {
-  opacity: 0.9;
+@media (hover: hover) and (pointer: fine) {
+  :is(form.section-content, .section-content form) button[type="submit"]:hover:not(:disabled) {
+    opacity: 0.9;
+  }
 }
 
-.section-content form button[type="submit"]:disabled {
+:is(form.section-content, .section-content form) button[type="submit"]:active:not(:disabled) {
+  opacity: 0.8;
+}
+
+:is(form.section-content, .section-content form) button[type="submit"]:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -2254,8 +2252,10 @@
   text-decoration: none;
 }
 
-.info-content a:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .info-content a:hover {
+    text-decoration: underline;
+  }
 }
 
 /*
@@ -2449,9 +2449,11 @@
   align-items: center;
 }
 
-.onboarding-footer .skip-button:hover,
-.onboarding-footer .back-button:hover {
-  color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .onboarding-footer .skip-button:hover,
+  .onboarding-footer .back-button:hover {
+    color: var(--color-highlight-light);
+  }
 }
 
 .onboarding-footer .next-button {
@@ -2471,8 +2473,10 @@
   justify-content: center;
 }
 
-.onboarding-footer .next-button:hover {
-  background-color: var(--color-highlight-light);
+@media (hover: hover) and (pointer: fine) {
+  .onboarding-footer .next-button:hover {
+    background-color: var(--color-highlight-light);
+  }
 }
 
 /*
@@ -2759,26 +2763,9 @@
     font-size: 8px;
   }
 
-  /* Swipe hint on mobile - only for non-minimap */
-  .screenshot-viewer:not(.with-minimap) .screenshot-container::after {
-    content: '← 스와이프 →';
-    position: absolute;
-    bottom: 10px;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: var(--font-xs);
-    color: var(--color-text-sub);
-    background-color: var(--overlay-light);
-    padding: 4px 12px;
-    border-radius: var(--radius-full);
-    opacity: 0;
-    animation: fadeHint 3s ease-in-out;
-  }
-
-  @keyframes fadeHint {
-    0%, 100% { opacity: 0; }
-    20%, 80% { opacity: 1; }
-  }
+  /* The gesture hint is the first-time note (FirstHint, services/firstHints), whose
+     words come from the gestures the page really recognizes: sideways = bookmark,
+     up/down = page turn. The old '← 스와이프 →' label pointed the wrong way. */
 
   /* Context menu adjustments for mobile */
   .context-menu {
@@ -2867,10 +2854,6 @@
     bottom: 80px;
   }
 
-  /* Hide swipe hint when we have bottom nav */
-  .screenshot-container::after {
-    display: none;
-  }
 }
 
 /*
@@ -2887,8 +2870,10 @@
   transition: background-color 0.2s;
 }
 
-.vocab-highlight:hover {
-  background-color: rgba(255, 214, 10, 0.6);
+@media (hover: hover) and (pointer: fine) {
+  .vocab-highlight:hover {
+    background-color: rgba(255, 214, 10, 0.6);
+  }
 }
 
 /* Sentence pattern highlighting (yellow background + superscript number) */
@@ -2900,8 +2885,10 @@
   transition: background-color 0.2s;
 }
 
-.pattern-highlight:hover {
-  background-color: rgba(255, 214, 10, 0.55);
+@media (hover: hover) and (pointer: fine) {
+  .pattern-highlight:hover {
+    background-color: rgba(255, 214, 10, 0.55);
+  }
 }
 
 .pattern-sup {
@@ -2914,8 +2901,10 @@
   user-select: none;
 }
 
-.pattern-sup:hover {
-  color: var(--color-highlight);
+@media (hover: hover) and (pointer: fine) {
+  .pattern-sup:hover {
+    color: var(--color-highlight);
+  }
 }
 
 /* Pattern tooltip */
@@ -3002,12 +2991,14 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm);
 }
 
 .dictionary-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-xs);
+  min-width: 0;
 }
 
 .dictionary-tabs .tab-btn {
@@ -3025,11 +3016,13 @@
 .dictionary-tabs .tab-btn.active {
   background-color: var(--color-highlight);
   border-color: var(--color-highlight);
-  color: var(--color-text);
+  color: var(--color-on-highlight);
 }
 
-.dictionary-tabs .tab-btn:hover:not(.active) {
-  border-color: var(--color-text-light);
+@media (hover: hover) and (pointer: fine) {
+  .dictionary-tabs .tab-btn:hover:not(.active) {
+    border-color: var(--color-text-light);
+  }
 }
 
 .add-word-btn {
@@ -3039,20 +3032,22 @@
   background-color: var(--color-highlight);
   border: none;
   border-radius: var(--radius-md);
-  color: var(--color-text);
+  color: var(--color-on-highlight);
   cursor: pointer;
   transition: opacity var(--transition-fast);
 }
 
-.add-word-btn:hover {
-  opacity: 0.8;
+@media (hover: hover) and (pointer: fine) {
+  .add-word-btn:hover {
+    opacity: 0.8;
+  }
 }
 
 .dictionary-list {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
-  max-height: 400px;
+  max-height: min(70vh, 560px);
   overflow-y: auto;
 }
 
@@ -3072,17 +3067,23 @@
   background-color: var(--color-base-dark);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-lg);
-  cursor: pointer;
   transition: all var(--transition-fast);
 }
 
-.dictionary-item:hover {
-  border-color: var(--color-text-light);
+/* Rows are tappable only where a selection leads somewhere (chat). */
+.dictionary-item.is-selectable {
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dictionary-item.is-selectable:hover {
+    border-color: var(--color-text-light);
+  }
 }
 
 .dictionary-item.selected {
   border-color: var(--color-highlight);
-  background-color: rgba(255, 214, 10, 0.1);
+  background-color: color-mix(in srgb, var(--color-highlight) 10%, transparent);
 }
 
 .dictionary-item .item-checkbox {
@@ -3100,48 +3101,79 @@
   font-weight: var(--font-weight-semibold);
   color: var(--color-text);
   margin-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+
+.dictionary-item .item-form-chip {
+  padding: 0 7px;
+  border-radius: 999px;
+  background-color: var(--color-accent);
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.dictionary-item .item-word--sentence {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.45;
 }
 
 .dictionary-item .item-definition {
   font-size: var(--font-sm);
-  color: var(--color-text-light);
+  color: var(--color-text-sub);
   line-height: 1.4;
   white-space: pre-wrap;
   max-height: 60px;
   overflow: hidden;
 }
 
+/* A saved sentence: each checked expression as its own entry, then the sentence it came from. */
+.dictionary-item .item-pattern + .item-pattern {
+  margin-top: var(--spacing-sm);
+}
+
+.dictionary-item .pattern-pieces {
+  margin: 2px 0 6px;
+}
+
+.dictionary-item .item-context {
+  margin-top: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--color-accent);
+}
+
+.dictionary-item .item-sentence,
+.dictionary-item .item-translation {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+  font-size: var(--font-xs);
+  line-height: 1.5;
+  color: var(--color-text-light);
+}
+
 .dictionary-item .item-sentence {
-  font-size: var(--font-sm);
   color: var(--color-text);
-  font-style: italic;
-  margin-bottom: 4px;
+  opacity: 0.75;
 }
 
-.dictionary-item .item-patterns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 4px;
-}
-
-.dictionary-item .pattern-tag {
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: #fff;
+.dictionary-item .item-translation {
+  margin-top: 2px;
 }
 
 .dictionary-item .item-meta {
   display: flex;
   gap: var(--spacing-sm);
   font-size: 11px;
-  color: var(--color-text-light);
+  color: var(--color-text-sub);
   margin-top: 4px;
-}
-
-.dictionary-item .meta-source {
-  opacity: 0.7;
 }
 
 .dictionary-item .delete-btn {
@@ -3155,9 +3187,11 @@
   transition: all var(--transition-fast);
 }
 
-.dictionary-item .delete-btn:hover {
-  background-color: color-mix(in srgb, var(--color-error) 20%, transparent);
-  color: var(--color-error);
+@media (hover: hover) and (pointer: fine) {
+  .dictionary-item .delete-btn:hover {
+    background-color: color-mix(in srgb, var(--color-error) 20%, transparent);
+    color: var(--color-error);
+  }
 }
 
 .chat-with-selected-btn {
@@ -3169,13 +3203,15 @@
   background-color: var(--color-highlight);
   border: none;
   border-radius: var(--radius-lg);
-  color: var(--color-text);
+  color: var(--color-on-highlight);
   cursor: pointer;
   transition: opacity var(--transition-fast);
 }
 
-.chat-with-selected-btn:hover {
-  opacity: 0.8;
+@media (hover: hover) and (pointer: fine) {
+  .chat-with-selected-btn:hover {
+    opacity: 0.8;
+  }
 }
 
 /* Add Word Modal */
@@ -3257,7 +3293,7 @@
 .add-word-modal .modal-buttons button:last-child {
   background-color: var(--color-highlight);
   border: none;
-  color: var(--color-text);
+  color: var(--color-on-highlight);
 }
 
 .add-word-modal .modal-buttons button:disabled {

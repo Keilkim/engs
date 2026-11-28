@@ -7,17 +7,18 @@ export default function AuthStory() {
     <aside className="auth-story">
       <Brand to="/login" />
       <div className="auth-story-copy">
-        <span className="eyebrow"><TranslatableText textKey="brand.tagline">A LITTLE EVERY DAY. A WORLD OF DIFFERENCE.</TranslatableText></span>
-        <h2>hello,<br /><span>new world.</span></h2>
+        {/* Brand voice: decorative English that the screen does not depend on. */}
+        <span className="eyebrow" lang="en">A LITTLE EVERY DAY. A WORLD OF DIFFERENCE.</span>
+        <h2 lang="en">hello,<br /><span>new world.</span></h2>
         <p><TranslatableText textKey="brand.description">Turn the things you love into a language you live.</TranslatableText></p>
       </div>
       <div className="auth-art">
-        <span className="hello-sticker">say hello <span aria-hidden="true">↗</span></span>
+        <span className="hello-sticker" lang="en">say hello <span aria-hidden="true">↗</span></span>
         <Buddy className="auth-buddy" />
         <span className="art-spark art-spark-one" aria-hidden="true">✳</span>
         <span className="art-spark art-spark-two" aria-hidden="true">✦</span>
       </div>
-      <div className="auth-story-footer"><span>Made for your curiosity.</span><span aria-hidden="true">✳</span></div>
+      <div className="auth-story-footer"><span lang="en">Made for your curiosity.</span><span aria-hidden="true">✳</span></div>
     </aside>
   );
 }

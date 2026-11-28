@@ -30,9 +30,11 @@
   box-shadow: var(--shadow-btn);
 }
 
-.btn-primary:hover {
-  background-color: var(--color-highlight-light);
-  box-shadow: var(--shadow-btn-hover);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover {
+    background-color: var(--color-highlight-light);
+    box-shadow: var(--shadow-btn-hover);
+  }
 }
 
 .btn-primary:active {
@@ -46,9 +48,11 @@
   border: 1px solid var(--glass-border);
 }
 
-.btn-secondary:hover {
-  background-color: var(--glass-bg-hover);
-  border-color: var(--glass-border-hover);
+@media (hover: hover) and (pointer: fine) {
+  .btn-secondary:hover {
+    background-color: var(--glass-bg-hover);
+    border-color: var(--glass-border-hover);
+  }
 }
 
 .btn-secondary:active {
@@ -62,8 +66,10 @@
   border: 1px solid var(--color-highlight);
 }
 
-.btn-outline:hover {
-  background-color: rgba(10, 132, 255, 0.1);
+@media (hover: hover) and (pointer: fine) {
+  .btn-outline:hover {
+    background-color: rgba(10, 132, 255, 0.1);
+  }
 }
 
 .btn-outline:active {
@@ -77,8 +83,10 @@
   border: none;
 }
 
-.btn-ghost:hover {
-  background-color: var(--glass-bg);
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost:hover {
+    background-color: var(--glass-bg);
+  }
 }
 
 .btn-ghost:active {
@@ -92,8 +100,10 @@
   box-shadow: var(--shadow-btn);
 }
 
-.btn-danger:hover {
-  background-color: color-mix(in srgb, var(--color-error) 82%, white);
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger:hover {
+    background-color: color-mix(in srgb, var(--color-error) 82%, white);
+  }
 }
 
 .btn-danger:active {
@@ -107,8 +117,10 @@
   box-shadow: var(--shadow-btn);
 }
 
-.btn-success:hover {
-  background-color: color-mix(in srgb, var(--color-success) 85%, white);
+@media (hover: hover) and (pointer: fine) {
+  .btn-success:hover {
+    background-color: color-mix(in srgb, var(--color-success) 85%, white);
+  }
 }
 
 .btn-success:active {
@@ -122,8 +134,10 @@
   box-shadow: var(--shadow-btn);
 }
 
-.btn-titanium:hover {
-  background-color: var(--color-signature-light);
+@media (hover: hover) and (pointer: fine) {
+  .btn-titanium:hover {
+    background-color: var(--color-signature-light);
+  }
 }
 
 .btn-titanium:active {
@@ -179,9 +193,11 @@
   opacity: 0.5;
 }
 
-.btn:disabled:hover,
-.btn.disabled:hover {
-  background-color: var(--color-accent);
+@media (hover: hover) and (pointer: fine) {
+  .btn:disabled:hover,
+  .btn.disabled:hover {
+    background-color: var(--color-accent);
+  }
 }
 
 /* Loading state */
@@ -233,4 +249,17 @@
 .btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+/* 44px tap target around a visually smaller, isolated control. Only for
+   controls with at least (44 - size) / 2 of clear space on each side;
+   neighbors packed closer should become real 44px boxes instead. */
+.hit-44 {
+  position: relative;
+}
+
+.hit-44::after {
+  content: '';
+  position: absolute;
+  inset: min(0px, calc((100% - 44px) / 2));
 }

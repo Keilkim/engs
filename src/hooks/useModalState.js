@@ -4,8 +4,7 @@ import { useState, useCallback } from 'react';
  * Hook for centralized modal state management.
  * Ensures only one modal is open at a time.
  *
- * Modal types: 'contextMenu' | 'annotationPopover' | 'vocabTooltip' |
- *              'grammarTooltip' | 'vocabDeleteConfirm' | 'wordMenu' | null
+ * Modal types: 'contextMenu' | 'annotationPopover' | 'vocabTooltip' | 'wordMenu' | null
  *
  * @param {Function} onBeforeOpen - Optional callback before opening (e.g., clear highlights)
  * @returns {Object} Modal state and handlers

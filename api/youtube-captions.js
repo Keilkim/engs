@@ -6,10 +6,7 @@
 // serves without caption data to blocked IPs).
 
 import { handleCors, requireUser, VIDEO_ID_RE, LANG_RE } from './_lib/security.js';
-
-const VR_UA =
-  'com.google.android.apps.youtube.vr.oculus/1.60.19 ' +
-  '(Linux; U; Android 12L; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip';
+import { VR_UA, INNERTUBE_TIMEOUT_MS, getInnertubePlayer, decodeTimedText } from './_lib/innertube.js';
 
 export default async function handler(req, res) {
   if (handleCors(req, res, 'POST')) return;
@@ -25,7 +22,7 @@ export default async function handler(req, res) {
   if (typeof lang !== 'string' || !LANG_RE.test(lang)) return res.status(400).json({ error: 'invalid lang' });
 
   try {
-    const player = await getPlayer(videoId);
+    const player = await getInnertubePlayer(videoId);
     const tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
     const durationSec = Number(player?.videoDetails?.lengthSeconds) || 0;
     // channelId is a clean field on the same player response — captured here so the
@@ -45,7 +42,7 @@ export default async function handler(req, res) {
 
     // Force json3 (strip any format the track URL already carries).
     const jsonUrl = track.baseUrl.replace(/&fmt=[^&]*/g, '') + '&fmt=json3';
-    const r = await fetch(jsonUrl, { headers: { 'User-Agent': VR_UA } });
+    const r = await fetch(jsonUrl, { headers: { 'User-Agent': VR_UA }, signal: AbortSignal.timeout(INNERTUBE_TIMEOUT_MS) });
     if (!r.ok) return res.status(502).json({ error: `Caption content fetch failed (${r.status})` });
 
     const body = await r.text();
@@ -57,29 +54,6 @@ export default async function handler(req, res) {
     console.error('[youtube-captions]', err.message);
     return res.status(502).json({ error: 'Caption fetch failed' });
   }
-}
-
-async function getPlayer(videoId) {
-  const r = await fetch('https://youtubei.googleapis.com/youtubei/v1/player', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': VR_UA },
-    body: JSON.stringify({
-      videoId,
-      context: {
-        client: {
-          clientName: 'ANDROID_VR',
-          clientVersion: '1.60.19',
-          deviceMake: 'Oculus',
-          deviceModel: 'Quest 3',
-          androidSdkVersion: 32,
-          hl: 'en',
-          gl: 'US',
-        },
-      },
-    }),
-  });
-  if (!r.ok) throw new Error(`InnerTube player request failed (${r.status})`);
-  return r.json();
 }
 
 // Prefer a human (non-ASR) track in the requested language, then any variant,
@@ -130,20 +104,10 @@ function parseSrv3Xml(xml, lang) {
   while ((m = re.exec(xml)) !== null) {
     const startMs = parseInt(m[1], 10);
     const durMs = m[2] ? parseInt(m[2], 10) : 3000;
-    const text = decodeEntities(m[3].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+    const text = decodeTimedText(m[3].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
     if (!text) continue;
     segments.push({ id: segments.length, start: startMs / 1000, end: (startMs + durMs) / 1000, text });
   }
   if (segments.length === 0) return null;
   return { segments, language: lang, source: 'youtube' };
-}
-
-function decodeEntities(s) {
-  return (s || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&#39;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
 }

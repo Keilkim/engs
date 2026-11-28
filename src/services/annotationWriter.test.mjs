@@ -148,3 +148,23 @@ test('an annotation insert failure does not attempt to delete an unknown record'
   assert.deepEqual(f.events, [['insert', 'user-a']]);
   assert.equal(f.annotations.size, 0);
 });
+
+test('a review check runs inside the queue, after the earlier save landed, and can skip the card', async () => {
+  const f = fixture();
+  const seen = [];
+  const check = async () => { seen.push(f.reviews.size); return f.reviews.size === 0; };
+  const [first, second] = await Promise.all([
+    f.write({ ...word, selected_text: 'went' }, check),
+    f.write({ ...word, selected_text: 'goes' }, check),
+  ]);
+  assert.deepEqual(seen, [0, 1]);
+  assert.equal(f.annotations.size, 2);
+  assert.deepEqual([...f.reviews.keys()], [first.id]);
+  assert.notEqual(second.id, first.id);
+});
+
+test('a review check that throws stops the save before anything is written', async () => {
+  const f = fixture();
+  await assert.rejects(f.write(word, async () => { throw new Error('check failed'); }), /check failed/);
+  assert.equal(f.annotations.size, 0);
+});

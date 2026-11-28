@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { analyzeGrammarPatterns } from '../../services/ai';
 import { createAnnotation } from '../../services/annotation';
 import { logError } from '../../utils/errors';
+import { saveFailureMessage } from './saveFailure';
 import { groupWordBoxes } from '../../utils/grammarMarkers';
 import { validatePattern } from '../../services/ai/grammarPrompt';
 
@@ -14,6 +15,9 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
   const [checkedPatterns, setCheckedPatterns] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Saving keeps the analysis on screen; a failed save is one inline line and Save retries.
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   // Monotonic token for in-flight analyses. Every reset() or new handleAnalyze()
   // bumps it; a resolved analysis only writes state if its token is still current.
@@ -28,6 +32,8 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
     setCheckedPatterns([]);
     setLoading(false);
     setError('');
+    setSaving(false);
+    setSaveError('');
   }, []);
 
   const loadExisting = useCallback((data) => {
@@ -38,6 +44,7 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
     if (!word) return;
     const seq = ++analyzeSeqRef.current; // supersedes any earlier in-flight analysis
     setError('');
+    setSaveError('');
     setGrammarData(null); // clear stale data so nothing old flashes while loading
     setLoading(true);
 
@@ -74,9 +81,10 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
   async function handleSave() {
     // Allow saving when there is at least a translation, even with no patterns
     // (a sentence + its translation is still a useful review card).
-    if (!grammarData || loading) return;
+    if (!grammarData || loading || saving) return;
     if (checkedPatterns.length === 0 && !grammarData.translation) return;
-    setLoading(true);
+    setSaving(true);
+    setSaveError('');
 
     try {
       const selectedPatterns = checkedPatterns
@@ -125,17 +133,14 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
     } catch (err) {
       logError('useGrammarAnalysis.save', err);
       // Nothing was optimistically added, so nothing to roll back. Keep the menu
-      // open and alert the user so they can retry.
-      setError('saveFailed');
-      setLoading(false);
-      alert(err?.code === 'ANNOTATION_CLEANUP_PENDING'
-        ? err.message
-        : '저장에 실패했습니다. 네트워크를 확인하고 다시 시도해 주세요.');
+      // open with the analysis shown; the inline line is the only signal.
+      setSaveError(saveFailureMessage(err));
+      setSaving(false);
     }
   }
 
   return {
-    grammarData, checkedPatterns, loading, error,
+    grammarData, checkedPatterns, loading, error, saving, saveError,
     reset, loadExisting, handleAnalyze, handleSave, togglePattern,
   };
 }

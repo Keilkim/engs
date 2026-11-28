@@ -66,10 +66,14 @@ export function createAnnotationWriter({
       throw new Error('정리되지 않은 저장 작업이 있습니다. 해당 계정으로 다시 로그인해 정리해 주세요.');
     }
     assertScope(scope);
+    // Decided inside this account's queue, so a save right after another one
+    // sees the review card the earlier save created.
+    const review = typeof needsReview === 'function' ? Boolean(await needsReview(scope)) : Boolean(needsReview);
+    assertScope(scope);
     const annotation = await insertAnnotation(input, scope.userId);
     try {
       assertScope(scope);
-      if (needsReview) await insertReview(annotation.id, scope.userId);
+      if (review) await insertReview(annotation.id, scope.userId);
       assertScope(scope);
       return annotation;
     } catch (error) {
@@ -81,9 +85,14 @@ export function createAnnotationWriter({
     }
   }
 
+  /**
+   * @param {object} input the annotation row
+   * @param {boolean | ((scope) => boolean | Promise<boolean>)} needsReview whether to add a
+   *   review card, or a check run in this account's save queue just before the insert
+   */
   return async function writeAnnotation(input, needsReview) {
     const scope = await captureScope();
-    const key = JSON.stringify([scope.userId, scope.generation, input, needsReview]);
+    const key = JSON.stringify([scope.userId, scope.generation, input, typeof needsReview === 'function' ? 'check' : needsReview]);
     if (inFlight.has(key)) return inFlight.get(key);
     const previous = queues.get(scope.userId) || Promise.resolve();
     const saving = previous.catch(() => {}).then(() => save(input, needsReview, scope));

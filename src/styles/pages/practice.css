@@ -2,15 +2,15 @@
 .practice-screen { min-height: 100dvh; background: var(--color-base); color: var(--color-text); }
 .practice-screen button, .practice-home button, .practice-add-source { cursor: pointer; font: inherit; }
 .practice-screen button:disabled { cursor: default; opacity: .55; }
-.practice-screen button:focus-visible, .practice-home button:focus-visible, .practice-screen input:focus-visible, .practice-screen select:focus-visible { outline: 3px solid var(--color-signature, #ef713f); outline-offset: 4px; }
+.practice-screen button:focus-visible, .practice-home button:focus-visible, .practice-screen input:focus-visible, .practice-screen select:focus-visible { outline: 3px solid var(--dust-orange); outline-offset: 4px; }
 .practice-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 72px; padding: 12px max(20px, calc((100vw - 1000px)/2)); border-bottom: 1px solid var(--color-accent); }
 .practice-header > span { font-size: 14px; font-weight: 600; }
 .practice-header button, .practice-footer button, .practice-section-heading button { border: 0; background: transparent; color: var(--color-text-sub); min-height: 44px; padding: 8px 12px; }
 .practice-main { max-width: 600px; margin: auto; padding: 28px 24px 48px; }
 .practice-topline { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--color-text-sub); font-size: 13px; }
-.practice-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--color-signature, #df693b); }
+.practice-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--dust-ink); }
 .practice-progress { height: 5px; border-radius: 8px; background: var(--color-base-sub); margin: 12px 0 24px; overflow: hidden; }
-.practice-progress > span { display: block; height: 100%; background: var(--color-signature, #ef713f); transition: width .2s; }
+.practice-progress > span { display: block; height: 100%; background: var(--dust-orange); transition: width .2s; }
 .practice-mode-bar { display: flex; padding: 4px; gap: 4px; background: var(--color-base-sub); border: 1px solid var(--color-accent); border-radius: 999px; width: fit-content; max-width: 100%; margin: 0 auto 24px; }
 .practice-mode-bar button { background: transparent; border: 0; color: var(--color-text-sub); padding: 10px 22px; min-height: 44px; border-radius: 999px; white-space: nowrap; }
 .practice-mode-bar button[aria-pressed="true"] { background: var(--color-text); color: var(--color-base); box-shadow: 0 2px 6px #00000010; }
@@ -20,10 +20,14 @@
 .practice-card.is-flipped { border-color: var(--color-text-sub); }
 .practice-card-stage { position: relative; }
 .practice-card-stage > .practice-card { animation: practice-card-enter 240ms ease-out; }
-.practice-card.is-feedback { position: relative; z-index: 31; animation: none; box-shadow: 0 20px 70px #21170e18; }
-.practice-choices { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.practice-card.is-feedback { animation: none; }
+/* Only a wrong answer lifts the card over the dimmed screen; a right one stays where it is. */
+.practice-card.is-feedback.is-study { position: relative; z-index: 31; box-shadow: 0 20px 70px #21170e18; }
+.practice-choices { display: flex; flex-direction: column; gap: 10px; width: 100%; scroll-margin-bottom: 112px; }
 .practice-choices button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 14px 16px; border: 1px solid var(--color-accent); border-radius: 16px; background: var(--color-base); color: var(--color-text); font-size: 16px; line-height: 1.5; text-align: left; overflow-wrap: anywhere; transition: border-color 150ms, background-color 150ms, box-shadow 150ms; }
-.practice-choices button:not(:disabled):hover { border-color: var(--color-signature, #ef713f); box-shadow: 0 3px 12px #21170e08; }
+@media (hover: hover) and (pointer: fine) {
+  .practice-choices button:not(:disabled):hover { border-color: var(--dust-orange); box-shadow: 0 3px 12px #21170e08; }
+}
 .practice-choice-mark { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--color-base-sub); color: var(--color-text-sub); font-size: 12px; font-weight: 600; }
 .practice-choice-text { flex: 1; min-width: 0; }
 .practice-choice-tag { flex-shrink: 0; font-size: 11px; font-weight: 700; }
@@ -38,10 +42,13 @@
 .practice-screen .practice-feedback-continue { position: fixed; inset: 0; z-index: 35; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; touch-action: pan-y; }
 .practice-screen .practice-feedback-continue:focus-visible { outline: 2px solid var(--color-text-sub); outline-offset: -6px; }
 .practice-screen .practice-feedback-continue:not(:disabled):active { transform: none; }
-.practice-feedback { position: absolute; bottom: calc(100% + 18px); left: 50%; translate: -50% 0; z-index: 32; display: flex; align-items: center; gap: 8px; width: min(440px, 100%); min-height: 96px; padding: 10px 14px 10px 8px; border: 1px solid color-mix(in srgb, var(--dust-orange, #F47716) 28%, var(--color-base)); border-radius: 26px; background: var(--color-base); box-shadow: 0 12px 48px #21170e1c; pointer-events: none; animation: practice-feedback-pop 420ms cubic-bezier(.2,1.4,.4,1) both; }
+.practice-feedback { position: absolute; bottom: calc(100% + 18px); left: 50%; translate: -50% 0; z-index: 32; display: flex; align-items: center; gap: 8px; width: min(440px, 100%); min-height: 96px; padding: 10px 14px 10px 8px; border: 1px solid color-mix(in srgb, var(--dust-orange, #F47716) 28%, var(--color-base)); border-radius: 26px; background: var(--color-base); box-shadow: 0 12px 48px #21170e1c; pointer-events: none; transform-origin: 50% calc(100% + 8px); animation: practice-feedback-pop 220ms cubic-bezier(.2,.8,.2,1) both; }
 .practice-feedback::after { content: ''; position: absolute; width: 14px; height: 14px; left: calc(50% - 7px); bottom: -8px; transform: rotate(45deg); background: var(--color-base); border-right: 1px solid color-mix(in srgb, var(--dust-orange, #F47716) 28%, var(--color-base)); border-bottom: 1px solid color-mix(in srgb, var(--dust-orange, #F47716) 28%, var(--color-base)); }
 .practice-feedback-buddy { width: 104px; height: 104px; margin: -28px 0 -4px; flex-shrink: 0; transform-origin: 50% 85%; }
-.practice-feedback.is-correct .practice-feedback-buddy { animation: practice-buddy-cheer 700ms 80ms ease-out both; }
+/* A right answer is a light word beside the card: it fades in, takes pointers (to hold it) and dims nothing. */
+.practice-feedback.is-correct { pointer-events: auto; box-shadow: 0 8px 28px #21170e12; animation: practice-feedback-in 180ms ease-out both; }
+.practice-feedback-timer { position: absolute; left: 24px; right: 24px; bottom: 6px; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--dust-orange, #F47716) 45%, transparent); transform-origin: left center; animation: practice-feedback-timer linear both; }
+.practice-feedback-timer.is-held { animation-play-state: paused; }
 .practice-feedback.is-incorrect .practice-feedback-buddy { animation: practice-buddy-surprise 650ms 80ms ease-out both; }
 .practice-feedback-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .practice-feedback-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
@@ -49,10 +56,12 @@
 .practice-feedback-copy > span:not(.sr-only) { font-size: 12px; line-height: 1.6; color: var(--color-text-sub); text-wrap: balance; }
 .practice-main.is-feedback .practice-context, .practice-main.is-feedback .practice-spoken,
 .practice-main.is-feedback > .practice-note, .practice-main.is-feedback .practice-footer { display: none; }
-.practice-tap-hint { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 40px; color: #95989d; font-size: 14px; font-weight: 500; letter-spacing: .02em; pointer-events: none; }
-@keyframes practice-feedback-pop { from { opacity: 0; transform: translateY(14px) scale(.78); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.practice-tap-hint { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 40px; color: var(--color-text-sub); font-size: 14px; font-weight: 500; letter-spacing: .02em; pointer-events: none; }
+/* Grows from the tail that points at the card, critically damped: nothing was thrown, so nothing overshoots. */
+@keyframes practice-feedback-pop { from { opacity: 0; transform: translateY(8px) scale(.92); } to { opacity: 1; transform: none; } }
 @keyframes practice-shade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes practice-buddy-cheer { 0% { transform: rotate(-9deg) scale(.85); } 40% { transform: translateY(-10px) rotate(7deg) scale(1.12); } 70% { transform: translateY(2px) rotate(-3deg) scale(.97); } 100% { transform: none; } }
+@keyframes practice-feedback-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes practice-feedback-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @keyframes practice-buddy-surprise { 0% { transform: scale(.85); } 25% { transform: scale(1.12) rotate(-9deg); } 45% { transform: scale(1.08) rotate(9deg); } 65% { transform: scale(1.04) rotate(-6deg); } 82% { transform: rotate(3deg); } 100% { transform: none; } }
 @keyframes practice-answer-shake { 0% { transform: scale(1); } 22% { transform: translateX(-6px) rotate(-.6deg) scale(1.035); } 42% { transform: translateX(6px) rotate(.6deg) scale(1.035); } 62% { transform: translateX(-4px) scale(1.035); } 80% { transform: translateX(2px) scale(1.03); } 100% { transform: translateX(0) scale(1.025); } }
 @keyframes practice-card-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -60,33 +69,59 @@
 .practice-card-sentence strong { color: var(--color-text); font-weight: 600; }
 .practice-card .practice-card-sentence small { display: block; margin-top: 6px; }
 .practice-card:disabled { opacity: 1 !important; }
-.practice-card-label { font-size: 10px; letter-spacing: .13em; color: var(--color-text-sub); }
+.practice-card-label { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--color-text-sub); }
 .practice-word { font-size: clamp(28px, 7vw, 44px); line-height: 1.3; font-weight: 600; }
 .practice-definition { font-size: 20px; line-height: 1.65; white-space: pre-wrap; }
 .practice-card small { color: var(--color-text-sub); font-size: 12px; }
 .practice-phonetic { font-size: 14px; color: var(--color-text-sub); }
+/* An inflected word's base form, shown with its answer: "→ go  과거형". */
+.practice-base-form { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; font-size: 18px; line-height: 1.4; color: var(--color-text-sub); }
+.practice-form-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--color-accent); color: var(--color-text-sub); font-size: 11px; font-weight: 600; line-height: 1.7; letter-spacing: .02em; white-space: nowrap; }
 .practice-sentence { font-size: 15px; line-height: 1.7; color: var(--color-text-sub); white-space: pre-wrap; }
-.practice-sound-mark { font-size: 52px; color: var(--color-signature, #ef713f); }
+.practice-sound-mark { font-size: 52px; color: var(--dust-orange); }
 .practice-primary, .practice-secondary { display: flex; justify-content: center; align-items: center; gap: 12px; min-height: 52px; padding: 14px 22px; border-radius: 14px; font-size: 15px; font-weight: 600; border: 1px solid transparent; text-align: center; }
-.practice-primary { background: var(--color-signature, #ef713f); color: #16130f; }
+.practice-primary { background: var(--dust-orange); color: #16130f; }
 .practice-secondary { background: var(--color-base-sub); border-color: var(--color-accent); color: var(--color-text); }
-.practice-primary:hover, .practice-secondary:hover { filter: brightness(.96); }
+@media (hover: hover) and (pointer: fine) {
+  .practice-primary:hover, .practice-secondary:hover { filter: brightness(.96); }
+}
 .practice-main > .practice-secondary { width: 100%; margin-top: 14px; }
 .practice-actions { position: sticky; bottom: 0; display: flex; gap: 12px; padding: 16px 0 max(12px, env(safe-area-inset-bottom)); background: var(--color-base); z-index: 2; }
 .practice-actions > button { flex: 1; min-width: 0; }
+/* Content scrolling under the sticky bar fades out instead of being cut; the fade never catches taps. */
+.practice-actions::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 20px; background: linear-gradient(transparent, var(--color-base)); pointer-events: none; }
+.practice-actions.practice-actions--feedback::before { display: none; }
 .practice-actions.practice-actions--feedback { position: relative; z-index: 36; background: transparent; pointer-events: none; }
+/* '되돌리기' sits above the tap-anywhere layer; the hint beside it still lets taps through. */
+.practice-actions.practice-actions--feedback > button { flex: 0 1 auto; padding-inline: 22px; pointer-events: auto; }
+.practice-actions.practice-actions--feedback > .practice-tap-hint { flex: 1; width: auto; }
+/* Keyboard shortcuts are shown only where there is a keyboard and a fine pointer: never on a phone. */
+.practice-key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .practice-key { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 6px; font: inherit; font-size: 11px; font-weight: 500; line-height: 1.5; opacity: .62; }
+  .practice-footer .practice-key { margin-left: 6px; }
+}
 .practice-context { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 14px 0; }
 .practice-source { max-width: 100%; font-size: 12px; color: var(--color-text-sub); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .practice-text-button { background: transparent; border: 0; color: var(--color-text-sub); text-decoration: underline; text-underline-offset: 4px; padding: 10px 4px; min-height: 44px; font-size: 13px; }
 .practice-note { font-size: 12px; color: var(--color-text-sub); line-height: 1.7; text-align: center; margin: 6px 0 12px; }
-.practice-message { padding: 12px 16px; border: 1px solid var(--color-signature, #ef713f); border-radius: 12px; font-size: 14px; line-height: 1.6; }
-.practice-footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
+.practice-message { padding: 12px 16px; border: 1px solid var(--dust-orange); border-radius: 12px; font-size: 14px; line-height: 1.6; }
+.practice-footer { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.practice-undo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 0; padding: 4px 6px 4px 16px; border: 1px solid var(--color-accent); border-radius: 14px; background: var(--color-base-sub); font-size: 13px; color: var(--color-text); animation: practice-undo-in 200ms ease-out both; }
+.practice-undo-text { display: flex; gap: 4px; min-width: 0; white-space: nowrap; }
+.practice-undo-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-sub); }
+.practice-undo .practice-text-button { flex-shrink: 0; padding: 10px 10px; color: var(--color-text); font-weight: 600; }
+.practice-center > .practice-undo { width: min(100%, 360px); margin: 0; }
+@keyframes practice-undo-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .practice-footer button { font-size: 12px; }
 .practice-settings { border: 1px solid var(--color-accent); border-radius: 16px; padding: 20px; margin-top: 18px; }
-.practice-settings h2 { font-size: 17px; margin-bottom: 16px; }
+.practice-settings h2 { font-size: 17px; margin-bottom: 16px; outline: none; }
 .practice-settings label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 10px 0; font-size: 14px; }
-.practice-settings select { max-width: 65%; padding: 10px; min-height: 44px; border: 1px solid var(--color-accent); border-radius: 8px; background: var(--color-base); color: var(--color-text); }
+.practice-settings select { max-width: 65%; padding: 10px; font-size: 16px; min-height: 44px; border: 1px solid var(--color-accent); border-radius: 8px; background: var(--color-base); color: var(--color-text); }
 .practice-settings > button { width: 100%; }
+.practice-settings-card { padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--color-accent); }
+.practice-settings-card > button { width: 100%; }
+.practice-settings-card > .practice-note { margin-bottom: 0; }
 .practice-center { max-width: 600px; min-height: calc(100dvh - 74px); margin: auto; padding: 48px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; }
 .practice-center h1 { font-size: clamp(24px, 5vw, 32px); line-height: 1.45; }
 .practice-center p { color: var(--color-text-sub); line-height: 1.7; font-size: 15px; }
@@ -106,7 +141,7 @@
 .practice-section-heading h2 { font-size: 24px; }
 .practice-library > p { font-size: 14px; line-height: 1.7; color: var(--color-text-sub); margin: 12px 0 20px; }
 .practice-search { display: block; font-size: 13px; margin-bottom: 20px; }
-.practice-search input { display: block; width: 100%; padding: 14px; margin-top: 8px; border: 1px solid var(--color-accent); border-radius: 12px; background: var(--color-base-sub); color: var(--color-text); }
+.practice-search input { display: block; width: 100%; padding: 14px; font-size: 16px; margin-top: 8px; border: 1px solid var(--color-accent); border-radius: 12px; background: var(--color-base-sub); color: var(--color-text); }
 .practice-library-list { list-style: none; padding: 0; }
 .practice-library-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-accent); padding: 16px 0; }
 .practice-library-list label { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; cursor: pointer; }
@@ -114,8 +149,13 @@
 .practice-library-list label > span { min-width: 0; }
 .practice-library-list strong { font-size: 17px; overflow-wrap: anywhere; }
 .practice-library-list small { display: block; color: var(--color-text-sub); font-size: 12px; line-height: 1.6; margin-top: 6px; overflow-wrap: anywhere; }
+/* A sentence saved without expressions is its own title: kept to two lines so the row stays a row. */
+.practice-library-list strong { display: block; }
+.practice-library-list strong.is-sentence { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; font-weight: 500; line-height: 1.5; }
+.practice-library-list .practice-base-form { display: flex; justify-content: flex-start; margin-top: 2px; font-size: 14px; }
+.practice-library-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--color-text-sub); }
 .practice-library-list button { flex-shrink: 0; border: 1px solid var(--color-accent); border-radius: 10px; background: var(--color-base-sub); color: var(--color-text-sub); min-height: 44px; padding: 8px 12px; font-size: 12px; }
-.practice-library > .practice-primary { position: sticky; bottom: 16px; margin: 16px auto; }
+.practice-library > .practice-primary { position: sticky; bottom: max(16px, calc(env(safe-area-inset-bottom) + 8px)); margin: 16px auto; }
 .practice-home { margin-top: 24px; }
 .hero-copy .practice-home-title { font-size: 17px; line-height: 1.6; font-weight: 600; color: var(--color-text); margin: 0 0 8px; }
 .hero-copy .practice-home-hint { font-size: 14px; line-height: 1.7; color: var(--color-text-sub); margin: 0 0 18px; }
@@ -146,9 +186,19 @@
 @media (prefers-reduced-motion: reduce) {
   .practice-progress > span, .practice-choices button { transition: none; }
   .practice-card-stage > .practice-card, .practice-feedback, .practice-feedback-shade,
-  .practice-feedback:is(.is-correct, .is-incorrect) .practice-feedback-buddy, .is-answer-reveal { animation: none; transform: none; }
+  .practice-feedback.is-incorrect .practice-feedback-buddy, .is-answer-reveal, .practice-undo { animation: none; transform: none; }
+  /* The countdown is motion too; '다음 카드' and the auto-advance stay. */
+  .practice-feedback-timer { display: none; }
 }
 @media (max-height: 700px) {
+  /* Same chrome in every state, so nothing jumps between recall, choice and feedback. */
+  .practice-main { padding-top: 12px; }
+  .practice-progress { margin: 8px 0 14px; }
+  .practice-mode-bar { margin-bottom: 12px; }
+  .practice-prompt { font-size: 16px; margin: 6px 0 12px; }
+  /* The choice face already replaced the recall face, so it can drop its label and padding. */
+  .practice-card.is-flipped { padding: 18px 20px; gap: 12px; }
+  .practice-card.is-flipped .practice-card-label { display: none; }
   .practice-main.is-feedback { padding-top: 12px; }
   .practice-main.is-feedback .practice-progress { margin-bottom: 14px; }
   .practice-main.is-feedback .practice-mode-bar { margin-bottom: 0; }

@@ -65,12 +65,23 @@
   /* Feature accents */
   --color-ai: #7C3AED;  /* Whisper / AI transcription */
 
+  /* Expression marks on UI surfaces (word menu, dictionary): the fixed words'
+     solid line must read stronger than the slot wave on dark surfaces too.
+     The page overlay (markers.css) keeps its own light values: it sits on
+     the page image, not on the theme. */
+  --mark-fixed: #60A5FA;
+  --mark-slot: color-mix(in srgb, #93C5FD 70%, transparent);
+  --mark-label: #93C5FD;
+
 
   /* ========== Typography ========== */
 
   --font-family: 'DM Sans', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-display: 'Outfit', 'DM Sans', 'Noto Sans KR', sans-serif;
 
+  /* Caption floor: nothing on a phone goes below caption2 (11px). */
+  --font-caption2: 11px;
+  --font-caption: 12px;
   --font-xs: 0.75rem;    /* 12px */
   --font-sm: 0.875rem;   /* 14px */
   --font-md: 0.9375rem;  /* 15px */
@@ -160,6 +171,12 @@
   --z-modal: 300;
   --z-popup: 400;
   --z-tooltip: 500;
+  /* The feedback layer sits above everything, including the word menu (z-index 1000):
+     a confirm question must be answerable, and a status line readable, wherever it came from.
+     The status line stays under the confirm sheet, which rises from the same bottom edge on
+     phones: a lingering toast must never cover the sheet's buttons. */
+  --z-toast: 1100;
+  --z-confirm: 1200;
 
 
   /* ========== Legacy aliases (backward-compat shim) ========== */

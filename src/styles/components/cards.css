@@ -18,9 +18,11 @@
   cursor: pointer;
 }
 
-.card-interactive:hover {
-  border-color: var(--color-accent-light);
-  background-color: var(--color-base-sub-light);
+@media (hover: hover) and (pointer: fine) {
+  .card-interactive:hover {
+    border-color: var(--color-accent-light);
+    background-color: var(--color-base-sub-light);
+  }
 }
 
 .card-interactive:active {
@@ -32,8 +34,10 @@
   box-shadow: var(--shadow-card);
 }
 
-.card-elevated:hover {
-  box-shadow: var(--shadow-card-hover);
+@media (hover: hover) and (pointer: fine) {
+  .card-elevated:hover {
+    box-shadow: var(--shadow-card-hover);
+  }
 }
 
 /* Flat card */
@@ -50,9 +54,11 @@
   -webkit-backdrop-filter: blur(20px);
 }
 
-.card-glass:hover {
-  background-color: var(--glass-bg-hover);
-  border-color: var(--glass-border-hover);
+@media (hover: hover) and (pointer: fine) {
+  .card-glass:hover {
+    background-color: var(--glass-bg-hover);
+    border-color: var(--glass-border-hover);
+  }
 }
 
 /* Card sections */
@@ -244,8 +250,10 @@
   position: relative;
 }
 
-.flashcard:hover {
-  border-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .flashcard:hover {
+    border-color: var(--color-accent-light);
+  }
 }
 
 /* 카드 전환: 새 카드는 오른쪽에서 등장, 평가 후엔 왼쪽으로 슬라이드 아웃
@@ -311,25 +319,8 @@
   min-height: 0;
   width: 100%;
   text-align: center;
-  /* 스크롤 대신 FitBox가 비율 유지 축소/확대로 항상 맞춤 → 넘침 자체를 숨김 */
   overflow: hidden;
   overflow-wrap: anywhere;
-}
-
-/* FitBox: 내용이 카드를 꽉 채우도록 폰트 크기를 동적으로(--fit) 맞춤(스크롤 없음, 중앙) */
-.fit-box {
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.fit-content {
-  /* 폭을 꽉 채우고(양옆 여백 제거), 글자 크기를 --fit 배율로 동적 확대/축소 */
-  width: 100%;
 }
 
 .question-text {
@@ -476,8 +467,10 @@
   transition: all var(--transition-fast);
 }
 
-.speak-button:hover {
-  background-color: var(--color-accent-light);
+@media (hover: hover) and (pointer: fine) {
+  .speak-button:hover {
+    background-color: var(--color-accent-light);
+  }
 }
 
 .speak-button:disabled {
@@ -515,4 +508,96 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/*
+ * Delete confirmation (library card). It covers the whole card, not just the
+ * clipped 16:10 thumbnail, so on a two-column phone grid the question, both
+ * buttons and an error line all fit. Theme tokens keep it calm in dark mode.
+ * Selectors carry the card class so they win over the base rules that load later.
+ */
+.source-card > .delete-confirm-overlay {
+  padding: 12px;
+  gap: 8px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--color-base-sub) 94%, transparent);
+}
+
+.source-card > .delete-confirm-overlay p {
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.source-card > .delete-confirm-overlay .delete-confirm-error {
+  color: var(--color-error);
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+}
+
+.source-card .delete-confirm-actions {
+  flex-direction: row;
+  max-width: none;
+  gap: 8px;
+}
+
+.source-card .delete-confirm-actions .cancel-btn,
+.source-card .delete-confirm-actions .confirm-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.source-card .delete-confirm-actions .cancel-btn {
+  background: var(--color-base-sub-light);
+  color: var(--color-text);
+}
+
+/*
+ * Shelf cards (Next to Decode / For You): open and skip are sibling buttons.
+ * The skip button sits on the card, not inside the thumbnail, so its 44px hit
+ * area is never clipped by the thumbnail's rounded overflow.
+ */
+.shelf-card { position: relative; }
+
+.shelf-card-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.shelf-card-open:focus-visible { outline-offset: -3px; }
+
+/* Press feedback on the artwork (the global button press would shrink the whole card). */
+.shelf-card .shelf-card-open:not(:disabled):active { transform: none; }
+.shelf-card-open .shelf-thumb { transition: transform 200ms var(--dust-ease); }
+.shelf-card-open:active .shelf-thumb { transform: scale(.97); transition: transform 100ms ease-out; }
+
+.shelf-card > .shelf-dismiss {
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  opacity: 1;
+  font-size: 13px;
+}
+
+.shelf-card > .shelf-dismiss::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
 }

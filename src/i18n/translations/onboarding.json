@@ -1,43 +1,25 @@
 {
-  "welcome": {
-    "title": { "en": "Hello, Orange Dust!", "ko": "안녕, 오렌지 더스트!" },
-    "subtitle": { "en": "Your personal English learning companion", "ko": "당신만의 영어 학습 도우미" },
-    "description": { "en": "Learn English naturally from any content you love.", "ko": "좋아하는 콘텐츠로 자연스럽게 영어를 배우세요." }
+  "sources": {
+    "title": { "en": "Start with what you love", "ko": "좋아하는 것으로 시작해요" },
+    "subtitle": { "en": "Bring a YouTube video, a PDF, an image, or a web page into your library.", "ko": "유튜브 영상, PDF, 이미지, 웹페이지를 내 서재에 담아요." },
+    "tip1": { "en": "On Home, tap '+ Add a source'.", "ko": "홈에서 ‘+ 내 자료 추가하기’를 눌러요." }
   },
-  "addSources": {
-    "title": { "en": "Add Learning Materials", "ko": "학습 자료 추가하기" },
-    "subtitle": { "en": "Start learning from any content", "ko": "어떤 콘텐츠로든 학습을 시작하세요" },
-    "tip1": { "en": "Tap the + button to add new sources", "ko": "+ 버튼을 눌러 새 소스를 추가하세요" },
-    "tip2": { "en": "PDFs and images are automatically processed", "ko": "PDF와 이미지가 자동으로 처리됩니다" },
-    "tip3": { "en": "URLs are scraped for text content", "ko": "URL에서 텍스트 콘텐츠를 추출합니다" }
-  },
-  "highlight": {
-    "title": { "en": "Learn While Reading", "ko": "읽으면서 배우기" },
-    "subtitle": { "en": "Select any text to unlock features", "ko": "텍스트를 선택해 기능을 활용하세요" },
-    "tip1": { "en": "Look up word meanings instantly", "ko": "단어 뜻을 바로 찾아보세요" },
-    "tip2": { "en": "Analyze grammar structures", "ko": "문법 구조를 분석하세요" },
-    "tip3": { "en": "Save words to flashcards", "ko": "단어를 플래시카드에 저장하세요" },
-    "tip4": { "en": "Ask AI questions about the text", "ko": "AI에게 텍스트에 대해 질문하세요" }
+  "read": {
+    "title": { "en": "Tap what you don't know", "ko": "모르는 말은 바로 눌러요" },
+    "subtitle": { "en": "Save a meaning and it becomes a review card.", "ko": "뜻을 보고 저장하면 복습 카드가 돼요." },
+    "tip1": { "en": "In a document, tap a word for its meaning, or press and hold for the sentence's grammar.", "ko": "글에서는 단어를 누르면 뜻, 길게 누르면 그 문장의 문법을 보여줘요." },
+    "tip2": { "en": "In video captions, press and hold a word for its meaning; a short tap jumps to that moment.", "ko": "영상 자막은 단어를 길게 누르면 뜻이에요. 짧게 누르면 그 장면으로 가요." },
+    "tip3": { "en": "On a phone, swipe sideways across a page to bookmark where you are.", "ko": "휴대폰에서 글을 옆으로 쓸면 읽던 자리에 책갈피가 남아요." }
   },
   "review": {
-    "title": { "en": "Spaced Repetition Review", "ko": "간격 반복 복습" },
-    "subtitle": { "en": "Master vocabulary with science", "ko": "과학적으로 어휘를 마스터하세요" },
-    "tip1": { "en": "Daily review cards based on memory science", "ko": "기억 과학 기반의 일일 복습 카드" },
-    "tip2": { "en": "Track your learning progress", "ko": "학습 진행 상황을 추적하세요" },
-    "tip3": { "en": "Adaptive scheduling for optimal retention", "ko": "최적의 기억을 위한 적응형 일정" }
-  },
-  "aiChat": {
-    "title": { "en": "Chat with AI", "ko": "AI와 대화하기" },
-    "subtitle": { "en": "Practice and learn naturally", "ko": "자연스럽게 연습하고 배우세요" },
-    "tip1": { "en": "Ask questions about your materials", "ko": "학습 자료에 대해 질문하세요" },
-    "tip2": { "en": "Get context-aware explanations", "ko": "맥락에 맞는 설명을 받으세요" },
-    "tip3": { "en": "Practice English conversations", "ko": "영어 대화를 연습하세요" }
+    "title": { "en": "Review a little at a time", "ko": "조금씩, 내 속도로 복습해요" },
+    "subtitle": { "en": "The review card at the top of Home brings back a few saved words at a time.", "ko": "홈 맨 위 복습 카드에서 저장한 말을 몇 개씩 다시 만나요." },
+    "tip1": { "en": "No sound needed, and one hand is enough.", "ko": "소리 없이도, 한 손으로도 할 수 있어요." }
   },
   "buttons": {
     "next": { "en": "Next", "ko": "다음" },
     "skip": { "en": "Skip", "ko": "건너뛰기" },
     "getStarted": { "en": "Get Started", "ko": "시작하기" },
     "back": { "en": "Back", "ko": "이전" }
-  },
-  "clickHint": { "en": "Tap any English text to see Korean translation", "ko": "영어 텍스트를 탭하면 한글 번역이 표시됩니다" }
+  }
 }

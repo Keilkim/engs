@@ -7,6 +7,7 @@
 /* global process, Buffer */
 
 import { handleCors, requireUser, consumeQuota, QUOTAS, VIDEO_ID_RE, LANG_RE } from './_lib/security.js';
+import { getInnertubePlayer } from './_lib/innertube.js';
 
 export const config = {
   maxDuration: 300, // best-effort; Hobby plans cap at 60s (see notes to user)
@@ -18,9 +19,6 @@ const UNKNOWN_DURATION_SEC = 5400; // unknown length → cover up to ~90min in o
 // Longest video we'll transcribe. Bounds the parallel chunk fan-out (and spend)
 // no matter what durationSec a caller claims.
 const MAX_DURATION_SEC = Number(process.env.WHISPER_MAX_DURATION_SEC) || 3 * 3600;
-const VR_UA =
-  'com.google.android.apps.youtube.vr.oculus/1.60.19 ' +
-  '(Linux; U; Android 12L; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip';
 
 export default async function handler(req, res) {
   if (handleCors(req, res, 'POST')) return;
@@ -204,25 +202,6 @@ async function getRailwayDuration(railway, videoId, auth) {
 
 // Video length via the InnerTube ANDROID_VR client (same bypass used for captions).
 async function getDuration(videoId) {
-  const r = await fetch('https://youtubei.googleapis.com/youtubei/v1/player', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': VR_UA },
-    body: JSON.stringify({
-      videoId,
-      context: {
-        client: {
-          clientName: 'ANDROID_VR',
-          clientVersion: '1.60.19',
-          deviceMake: 'Oculus',
-          deviceModel: 'Quest 3',
-          androidSdkVersion: 32,
-          hl: 'en',
-          gl: 'US',
-        },
-      },
-    }),
-  });
-  if (!r.ok) return 0;
-  const d = await r.json();
+  const d = await getInnertubePlayer(videoId);
   return Number(d?.videoDetails?.lengthSeconds) || 0;
 }

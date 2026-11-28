@@ -42,6 +42,10 @@ export function createOcrSession(signal) {
           worker = created;
           return created;
         });
+        // A worker that failed to start (e.g. a dropped asset download) must not fail
+        // every later page of this import: the next page tries to start it again.
+        const attempt = pendingWorker;
+        attempt.catch(() => { if (pendingWorker === attempt) pendingWorker = null; });
       }
       const ready = await abortable(pendingWorker, signal);
       signal?.throwIfAborted();
@@ -138,7 +142,7 @@ export async function extractTextFromImage(base64Image, wordBag = null) {
 
     return text || null;
   } catch (err) {
-    throw new Error(`Tesseract OCR failed: ${err.message}`);
+    throw new Error('글자를 인식하지 못했어요. 잠시 후 다시 시도해 주세요.', { cause: err });
   }
 }
 
@@ -336,7 +340,7 @@ export async function extractTextWithWordPositions(base64Image, session, signal)
     };
   } catch (err) {
     signal?.throwIfAborted();
-    throw new Error(`Tesseract OCR failed: ${err.message}`);
+    throw new Error('글자를 인식하지 못했어요. 잠시 후 다시 시도해 주세요.', { cause: err });
   } finally {
     if (!session) await ownedSession.terminate();
   }

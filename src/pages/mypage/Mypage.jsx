@@ -4,33 +4,32 @@ import { useAuth } from '../../contexts/AuthContext';
 import { signOut } from '../../services/auth';
 import StatsDashboard from '../../containers/stats-dashboard/StatsDashboard';
 import MyDictionary from '../../components/MyDictionary';
-import { TranslatableText } from '../../components/translatable';
+import { useToast } from '../../components/feedback';
 
 export default function Mypage() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const toast = useToast();
   const [loggingOut, setLoggingOut] = useState(false);
   const [statsExpanded, setStatsExpanded] = useState(false);
   const [dictionaryExpanded, setDictionaryExpanded] = useState(false);
 
-  const nickname = user?.user_metadata?.nickname || 'User';
+  const nickname = user?.user_metadata?.nickname || '사용자';
   const email = user?.email || '';
   const createdAt = user?.created_at
     ? new Date(user.created_at).toLocaleDateString('ko-KR')
     : '';
 
+  // Signing out is reversible (sign back in), so it runs at once, as it does in Settings.
   async function handleLogout() {
     if (loggingOut) return;
-
-    const confirmed = window.confirm('Are you sure you want to sign out?');
-    if (!confirmed) return;
 
     setLoggingOut(true);
     try {
       await signOut();
       navigate('/login');
     } catch {
-      // ignore
+      toast.show({ tone: 'error', message: '로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.' });
     } finally {
       setLoggingOut(false);
     }
@@ -41,14 +40,14 @@ export default function Mypage() {
     <div className="mypage-screen">
       <header className="mypage-header">
         <button className="back-button" onClick={() => navigate('/')}>
-          <TranslatableText textKey="nav.back">Back</TranslatableText>
+          뒤로
         </button>
-        <h1><TranslatableText textKey="mypage.myPage">My Page</TranslatableText></h1>
+        <h1>마이페이지</h1>
         <button
           className="settings-button"
           onClick={() => navigate('/settings')}
         >
-          Settings
+          설정
         </button>
       </header>
 
@@ -61,7 +60,7 @@ export default function Mypage() {
             <h2 className="profile-nickname">{nickname}</h2>
             <p className="profile-email">{email}</p>
             <p className="profile-joined">
-              <TranslatableText textKey="mypage.joined">Joined:</TranslatableText> {createdAt}
+              가입일 {createdAt}
             </p>
           </div>
         </section>
@@ -69,10 +68,11 @@ export default function Mypage() {
         <section className={`stats-section ${statsExpanded ? 'expanded' : 'collapsed'}`}>
           <button
             className="stats-toggle"
+            aria-expanded={statsExpanded}
             onClick={() => setStatsExpanded(!statsExpanded)}
           >
-            <h2><TranslatableText textKey="mypage.learningStats">Learning Stats</TranslatableText></h2>
-            <span className="toggle-icon">{statsExpanded ? '−' : '+'}</span>
+            <h2>학습 기록</h2>
+            <span className="toggle-icon" aria-hidden="true">{statsExpanded ? '−' : '+'}</span>
           </button>
           {statsExpanded && <StatsDashboard />}
         </section>
@@ -80,10 +80,11 @@ export default function Mypage() {
         <section className={`dictionary-section ${dictionaryExpanded ? 'expanded' : 'collapsed'}`}>
           <button
             className="dictionary-toggle"
+            aria-expanded={dictionaryExpanded}
             onClick={() => setDictionaryExpanded(!dictionaryExpanded)}
           >
-            <h2><TranslatableText textKey="mypage.myDictionary">My Dictionary</TranslatableText></h2>
-            <span className="toggle-icon">{dictionaryExpanded ? '−' : '+'}</span>
+            <h2>내 단어장</h2>
+            <span className="toggle-icon" aria-hidden="true">{dictionaryExpanded ? '−' : '+'}</span>
           </button>
           {dictionaryExpanded && <MyDictionary />}
         </section>
@@ -94,15 +95,15 @@ export default function Mypage() {
               className="menu-item"
               onClick={() => navigate('/settings')}
             >
-              <span><TranslatableText textKey="mypage.settings">Settings</TranslatableText></span>
-              <span className="arrow">›</span>
+              <span>설정</span>
+              <span className="arrow" aria-hidden="true">›</span>
             </button>
             <button
               className="menu-item"
               onClick={() => navigate('/onboarding')}
             >
-              <span><TranslatableText textKey="settings.viewOnboarding">View Guide</TranslatableText></span>
-              <span className="arrow">›</span>
+              <span>사용법 다시 보기</span>
+              <span className="arrow" aria-hidden="true">›</span>
             </button>
           </div>
           <div className="menu-list">
@@ -112,11 +113,7 @@ export default function Mypage() {
               disabled={loggingOut}
             >
               <span>
-                {loggingOut ? (
-                  <TranslatableText textKey="mypage.signingOut">Signing out...</TranslatableText>
-                ) : (
-                  <TranslatableText textKey="mypage.signOut">Sign Out</TranslatableText>
-                )}
+                {loggingOut ? '로그아웃 중…' : '로그아웃'}
               </span>
             </button>
           </div>

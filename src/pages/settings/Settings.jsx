@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { updateProfile, updatePassword, signOut, deleteAccount } from '../../services/auth';
-import { TranslatableText } from '../../components/translatable';
+import { useToast, useConfirm } from '../../components/feedback';
 import {
   getSetting,
   setSetting,
@@ -21,13 +21,17 @@ import {
   ACCENT_META,
   MODE_ENABLED,
 } from '../../services/theme';
+import { userFacingMessage } from '../../i18n/userMessage';
 
 export default function Settings() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [activeSection, setActiveSection] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState({ type: '', text: '' });
+  // Results (reset, delete) land near the bottom of the page: the app's status line reports them.
+  const toast = useToast();
+  const confirm = useConfirm();
+  const notify = (tone, text) => toast.show({ tone, message: text });
 
   const [nickname, setNickname] = useState(
     user?.user_metadata?.nickname || ''
@@ -101,14 +105,13 @@ export default function Settings() {
   async function handleUpdateProfile(e) {
     e.preventDefault();
     setLoading(true);
-    setMessage({ type: '', text: '' });
 
     try {
       await updateProfile({ nickname });
-      setMessage({ type: 'success', text: 'Profile updated' });
+      notify('success', '프로필을 저장했어요.');
       setActiveSection(null);
     } catch {
-      setMessage({ type: 'error', text: 'Failed to update profile' });
+      notify('error', '프로필을 저장하지 못했어요. 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }
@@ -118,85 +121,90 @@ export default function Settings() {
     e.preventDefault();
 
     if (passwords.new !== passwords.confirm) {
-      setMessage({ type: 'error', text: "New passwords don't match" });
+      notify('error', '새 비밀번호가 서로 달라요.');
       return;
     }
 
     if (passwords.new.length < 8) {
-      setMessage({ type: 'error', text: 'Password must be at least 8 characters' });
+      notify('error', '비밀번호는 8자 이상이어야 해요.');
       return;
     }
 
     setLoading(true);
-    setMessage({ type: '', text: '' });
 
     try {
       await updatePassword(passwords.new);
-      setMessage({ type: 'success', text: 'Password changed' });
+      notify('success', '비밀번호를 바꿨어요.');
       setPasswords({ current: '', new: '', confirm: '' });
       setActiveSection(null);
     } catch {
-      setMessage({ type: 'error', text: 'Failed to change password' });
+      notify('error', '비밀번호를 바꾸지 못했어요. 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }
   }
 
   async function handleResetProject() {
-    const confirmed = window.confirm(
-      'Are you sure you want to reset the project?\nAll sources and annotations will be permanently deleted.'
-    );
+    const confirmed = await confirm({
+      title: '모든 자료를 지울까요?',
+      message: '저장한 자료와 단어, 문법 카드가 모두 영구히 삭제돼요. 되돌릴 수 없어요.',
+      confirmLabel: '모두 지우기',
+      tone: 'danger',
+    });
     if (!confirmed) return;
 
     setLoading(true);
-    setMessage({ type: '', text: '' });
 
     try {
       await resetAllSources();
-      setMessage({ type: 'success', text: 'Project reset successfully' });
+      notify('success', '자료와 기록을 모두 지웠어요.');
     } catch (err) {
       console.error('Reset project error:', err);
-      setMessage({ type: 'error', text: 'Failed to reset project' });
+      notify('error', '초기화하지 못했어요. 다시 시도해 주세요.');
     } finally {
       setLoading(false);
     }
   }
 
   async function handleResetVocabulary() {
-    const confirmed = window.confirm(
-      'Are you sure you want to reset your vocabulary?\nAll saved words will be permanently deleted.'
-    );
+    const confirmed = await confirm({
+      title: '저장한 단어를 모두 지울까요?',
+      message: '저장한 단어와 그 복습 기록이 영구히 삭제돼요. 되돌릴 수 없어요.',
+      confirmLabel: '단어 모두 지우기',
+      tone: 'danger',
+    });
     if (!confirmed) return;
 
     setLoading(true);
-    setMessage({ type: '', text: '' });
 
     try {
-      await resetVocabulary();
-      setMessage({ type: 'success', text: 'Vocabulary reset successfully' });
+      const count = await resetVocabulary();
+      notify('success', count ? `단어 ${count}개를 삭제했어요.` : '삭제할 단어가 없어요.');
     } catch (err) {
       console.error('Reset vocabulary error:', err);
-      setMessage({ type: 'error', text: 'Failed to reset vocabulary' });
+      notify('error', userFacingMessage(err, { fallback: '단어를 지우지 못했어요. 다시 시도해 주세요.' }));
     } finally {
       setLoading(false);
     }
   }
 
   async function handleResetGrammar() {
-    const confirmed = window.confirm(
-      'Are you sure you want to reset your grammar cards?\nAll saved grammar patterns will be permanently deleted.'
-    );
+    const confirmed = await confirm({
+      title: '문법 카드를 모두 지울까요?',
+      message: '저장한 문법 패턴과 그 복습 기록이 영구히 삭제돼요. 되돌릴 수 없어요.',
+      confirmLabel: '문법 카드 모두 지우기',
+      tone: 'danger',
+    });
     if (!confirmed) return;
 
     setLoading(true);
-    setMessage({ type: '', text: '' });
 
     try {
-      await resetGrammar();
-      setMessage({ type: 'success', text: 'Grammar reset successfully' });
+      const count = await resetGrammar();
+      notify('success', count ? `문법 카드 ${count}개를 삭제했어요.` : '삭제할 문법 카드가 없어요.');
     } catch (err) {
       console.error('Reset grammar error:', err);
-      setMessage({ type: 'error', text: 'Failed to reset grammar' });
+      notify('error', userFacingMessage(err, { fallback: '문법 카드를 지우지 못했어요. 다시 시도해 주세요.' }));
     } finally {
       setLoading(false);
     }
@@ -208,31 +216,37 @@ export default function Settings() {
       await signOut();
       navigate('/login');
     } catch {
-      setMessage({ type: 'error', text: 'Failed to logout' });
+      notify('error', '로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.');
       setLoading(false);
     }
   }
 
   async function handleDeleteAccount() {
-    const confirmed = window.confirm(
-      'Are you sure you want to delete your account?\nAll your data (sources, highlights, chats, review items and stats) will be permanently deleted.'
-    );
+    const confirmed = await confirm({
+      title: '계정을 삭제할까요?',
+      message: '자료, 저장한 표현, 채팅, 복습 기록과 통계가 모두 영구히 삭제돼요.',
+      confirmLabel: '계속',
+      tone: 'danger',
+    });
     if (!confirmed) return;
 
-    const doubleConfirm = window.confirm(
-      'Final confirmation. This cannot be undone. Delete your account and all data?'
-    );
+    // A second, plainer question: nothing of the account can be brought back afterwards.
+    const doubleConfirm = await confirm({
+      title: '정말 삭제할까요?',
+      message: '삭제한 계정과 기록은 되돌릴 수 없어요.',
+      confirmLabel: '계정 삭제',
+      tone: 'danger',
+    });
     if (!doubleConfirm) return;
 
     setLoading(true);
-    setMessage({ type: '', text: '' });
     try {
       await deleteAccount(user?.id);
-      setMessage({ type: 'success', text: 'Your account and data have been deleted.' });
+      notify('success', '계정과 모든 기록을 삭제했어요.');
       navigate('/login');
     } catch (err) {
       console.error('Delete account error:', err);
-      setMessage({ type: 'error', text: err.message || 'Failed to delete account. Please try again.' });
+      notify('error', userFacingMessage(err, { fallback: '계정을 삭제하지 못했어요. 다시 시도해 주세요.' }));
       setLoading(false);
     }
   }
@@ -241,43 +255,28 @@ export default function Settings() {
     <div className="settings-screen">
       <header className="settings-header">
         <button className="back-button" onClick={() => navigate(-1)}>
-          <TranslatableText textKey="nav.back">Back</TranslatableText>
+          뒤로
         </button>
-        <h1><TranslatableText textKey="settings.settings">Settings</TranslatableText></h1>
-        <span style={{ width: 40 }} />
+        <h1>설정</h1>
+        <span className="settings-header-spacer" aria-hidden="true" />
       </header>
 
       <main className="settings-content">
-        {message.text && (
-          <div className={`settings-toast ${message.type}`}>
-            {message.text}
-          </div>
-        )}
-
         {/* Theme — mode × accent */}
         <section className="settings-section">
-          <div className="section-title">테마 (Theme)</div>
+          <div className="section-title">테마</div>
           <div className="settings-card">
             <div className="setting-row">
-              <label>모드 (Mode)</label>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <span className="setting-label" id="theme-mode-label">모드</span>
+              <div className="settings-mode-group" role="group" aria-labelledby="theme-mode-label">
                 {MODES.map((m) => (
                   <button
                     key={m}
                     type="button"
+                    className={`settings-mode-button${theme.mode === m ? ' is-active' : ''}`}
+                    aria-pressed={theme.mode === m}
                     onClick={() => MODE_ENABLED[m] && changeTheme({ mode: m })}
                     disabled={!MODE_ENABLED[m]}
-                    style={{
-                      padding: '6px 14px',
-                      borderRadius: 'var(--radius-md)',
-                      border: 'none',
-                      background: theme.mode === m ? 'var(--color-highlight)' : 'transparent',
-                      color: theme.mode === m ? 'var(--color-on-highlight)' : 'var(--color-text-sub)',
-                      opacity: MODE_ENABLED[m] ? 1 : 0.45,
-                      cursor: MODE_ENABLED[m] ? 'pointer' : 'not-allowed',
-                      fontSize: 'var(--font-sm)',
-                      fontWeight: 'var(--font-weight-medium)',
-                    }}
                   >
                     {MODE_LABEL[m]}{!MODE_ENABLED[m] ? ' (곧)' : ''}
                   </button>
@@ -285,30 +284,21 @@ export default function Settings() {
               </div>
             </div>
             <div className="setting-row">
-              <label>강조색 (Accent)</label>
-              <div style={{ display: 'flex', gap: '12px' }}>
+              <span className="setting-label" id="theme-accent-label">강조색</span>
+              {/* 30px swatches inside 44px targets; the negative margins keep the row's footprint. */}
+              <div className="settings-swatches" role="group" aria-labelledby="theme-accent-label">
                 {ACCENTS.map((a) => (
                   <button
                     key={a}
                     type="button"
-                    title={`${ACCENT_META[a].label} · ${ACCENT_META[a].ref}`}
+                    className={`settings-swatch${theme.accent === a ? ' is-active' : ''}`}
+                    title={ACCENT_META[a].label}
                     aria-label={ACCENT_META[a].label}
+                    aria-pressed={theme.accent === a}
                     onClick={() => changeTheme({ accent: a })}
-                    style={{
-                      width: '30px',
-                      height: '30px',
-                      borderRadius: '50%',
-                      padding: 0,
-                      background: ACCENT_META[a].swatch,
-                      border: theme.accent === a
-                        ? '2px solid var(--color-text)'
-                        : '2px solid transparent',
-                      boxShadow: theme.accent === a
-                        ? '0 0 0 2px var(--color-base-sub)'
-                        : 'inset 0 0 0 1px rgba(255,255,255,0.15)',
-                      cursor: 'pointer',
-                    }}
-                  />
+                  >
+                    <span aria-hidden="true" style={{ background: ACCENT_META[a].swatch }} />
+                  </button>
                 ))}
               </div>
             </div>
@@ -317,10 +307,10 @@ export default function Settings() {
 
         {/* Language Settings */}
         <section className="settings-section">
-          <div className="section-title">Language</div>
+          <div className="section-title">언어와 학습</div>
           <div className="settings-card">
             <div className="setting-row">
-              <label>AI Chat Language</label>
+              <label>AI 대화 언어</label>
               <select
                 value={aiChatLang}
                 onChange={(e) => handleAiChatLangChange(e.target.value)}
@@ -333,7 +323,7 @@ export default function Settings() {
               </select>
             </div>
             <div className="setting-row">
-              <label>Translation Language</label>
+              <label>번역 언어</label>
               <select
                 value={translationLang}
                 onChange={(e) => handleTranslationLangChange(e.target.value)}
@@ -346,7 +336,7 @@ export default function Settings() {
               </select>
             </div>
             <div className="setting-row">
-              <label>English Level</label>
+              <label>영어 수준</label>
               <select
                 value={englishLevel}
                 onChange={(e) => handleEnglishLevelChange(e.target.value)}
@@ -359,7 +349,7 @@ export default function Settings() {
               </select>
             </div>
             <div className="setting-row">
-              <label htmlFor="caption-translation">자막 번역 표시 (Show script translation)</label>
+              <label htmlFor="caption-translation">자막 번역 표시</label>
               <input
                 id="caption-translation"
                 type="checkbox"
@@ -383,10 +373,10 @@ export default function Settings() {
 
         {/* Discovery — Home "next to decode" shelf */}
         <section className="settings-section">
-          <div className="section-title">Discovery</div>
+          <div className="section-title">추천</div>
           <div className="settings-card">
             <div className="setting-row">
-              <label htmlFor="include-shorts">Show Shorts in recommendations</label>
+              <label htmlFor="include-shorts">추천에 쇼츠도 보여주기</label>
               <input
                 id="include-shorts"
                 type="checkbox"
@@ -399,7 +389,7 @@ export default function Settings() {
 
         {/* Account - Edit Profile & Change Password */}
         <section className="settings-section">
-          <div className="section-title">Account</div>
+          <div className="section-title">계정</div>
           <div className="settings-card">
             <button
               className={`section-header${activeSection === 'profile' ? ' expanded' : ''}`}
@@ -407,22 +397,22 @@ export default function Settings() {
                 activeSection === 'profile' ? null : 'profile'
               )}
             >
-              <span><TranslatableText textKey="settings.editProfile">Edit Profile</TranslatableText></span>
+              <span>프로필 수정</span>
               <span className="chevron">›</span>
             </button>
             {activeSection === 'profile' && (
               <form className="section-content" onSubmit={handleUpdateProfile}>
                 <div className="input-group">
-                  <label><TranslatableText textKey="settings.nickname">Nickname</TranslatableText></label>
+                  <label>닉네임</label>
                   <input
                     type="text"
                     value={nickname}
                     onChange={(e) => setNickname(e.target.value)}
-                    placeholder="Nickname"
+                    placeholder="닉네임"
                   />
                 </div>
                 <button type="submit" disabled={loading}>
-                  {loading ? 'Saving...' : <TranslatableText textKey="settings.save">Save</TranslatableText>}
+                  {loading ? '저장 중…' : '저장'}
                 </button>
               </form>
             )}
@@ -432,13 +422,13 @@ export default function Settings() {
                 activeSection === 'password' ? null : 'password'
               )}
             >
-              <span><TranslatableText textKey="settings.changePassword">Change Password</TranslatableText></span>
+              <span>비밀번호 변경</span>
               <span className="chevron">›</span>
             </button>
             {activeSection === 'password' && (
               <form className="section-content" onSubmit={handleChangePassword}>
                 <div className="input-group">
-                  <label><TranslatableText textKey="settings.newPassword">New Password</TranslatableText></label>
+                  <label>새 비밀번호</label>
                   <input
                     type="password"
                     value={passwords.new}
@@ -446,11 +436,11 @@ export default function Settings() {
                       ...passwords,
                       new: e.target.value,
                     })}
-                    placeholder="8+ characters"
+                    placeholder="8자 이상"
                   />
                 </div>
                 <div className="input-group">
-                  <label><TranslatableText textKey="settings.confirmNewPassword">Confirm New Password</TranslatableText></label>
+                  <label>새 비밀번호 확인</label>
                   <input
                     type="password"
                     value={passwords.confirm}
@@ -458,11 +448,11 @@ export default function Settings() {
                       ...passwords,
                       confirm: e.target.value,
                     })}
-                    placeholder="Confirm password"
+                    placeholder="한 번 더 입력해 주세요"
                   />
                 </div>
                 <button type="submit" disabled={loading}>
-                  {loading ? 'Changing...' : <TranslatableText textKey="settings.change">Change</TranslatableText>}
+                  {loading ? '바꾸는 중…' : '비밀번호 바꾸기'}
                 </button>
               </form>
             )}
@@ -471,28 +461,28 @@ export default function Settings() {
 
         {/* Data Management */}
         <section className="settings-section">
-          <div className="section-title">Data Management</div>
+          <div className="section-title">데이터 관리</div>
           <div className="settings-card">
             <button
               className="danger-button"
               onClick={handleResetProject}
               disabled={loading}
             >
-              Reset Project
+              모든 자료 지우기
             </button>
             <button
               className="danger-button"
               onClick={handleResetVocabulary}
               disabled={loading}
             >
-              Reset Vocabulary
+              저장한 단어 모두 지우기
             </button>
             <button
               className="danger-button"
               onClick={handleResetGrammar}
               disabled={loading}
             >
-              Reset Grammar
+              문법 카드 모두 지우기
             </button>
           </div>
         </section>
@@ -506,18 +496,18 @@ export default function Settings() {
                 activeSection === 'info' ? null : 'info'
               )}
             >
-              <span><TranslatableText textKey="settings.appInfo">App Info</TranslatableText></span>
+              <span>앱 정보</span>
               <span className="chevron">›</span>
             </button>
             {activeSection === 'info' && (
               <div className="section-content info-content">
-                <p><strong><TranslatableText textKey="settings.version">Version:</TranslatableText></strong> 1.0.0</p>
-                <p><strong><TranslatableText textKey="settings.developedBy">Developed by:</TranslatableText></strong> Orange Dust Team</p>
-                <a href="/terms" target="_blank">
-                  <TranslatableText textKey="settings.termsOfService">Terms of Service</TranslatableText>
+                <p><strong>버전</strong> 1.0.0</p>
+                <p><strong>만든 곳</strong> Orange Dust</p>
+                <a href="/terms" target="_blank" rel="noopener noreferrer">
+                  이용약관
                 </a>
-                <a href="/privacy" target="_blank">
-                  <TranslatableText textKey="settings.privacyPolicy">Privacy Policy</TranslatableText>
+                <a href="/privacy" target="_blank" rel="noopener noreferrer">
+                  개인정보 처리방침
                 </a>
               </div>
             )}
@@ -532,7 +522,7 @@ export default function Settings() {
               onClick={handleLogout}
               disabled={loading}
             >
-              Logout
+              로그아웃
             </button>
           </div>
         </section>
@@ -545,7 +535,7 @@ export default function Settings() {
               onClick={handleDeleteAccount}
               disabled={loading}
             >
-              <TranslatableText textKey="settings.deleteAccount">Delete Account</TranslatableText>
+              계정 삭제
             </button>
           </div>
         </section>

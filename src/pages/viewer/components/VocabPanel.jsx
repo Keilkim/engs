@@ -1,14 +1,28 @@
+import { useMemo } from 'react';
 import { safeJsonParse } from '../../../utils/errors';
 import { TranslatableText } from '../../../components/translatable';
+import { wordForm } from '../../../utils/wordForms';
+// The viewer already loads compromise (grammar lookups), so no extra weight.
+import { inferLemma } from '../../../utils/lemma';
+import { annotationSpot, goToAnnotation } from '../hooks/annotationFocus';
+import { useDialogFocus } from '../../../hooks/useDialogFocus';
 
 export default function VocabPanel({
   getVocabularyAnnotations,
   showVocabPanel, setShowVocabPanel,
   currentPage, setCurrentPage,
   closeModal, highlightVocab,
-  scrollContainerRef,
+  scrollContainerRef, zoomWrapperRef,
 }) {
   const allVocab = getVocabularyAnnotations();
+  // "went → go": computed once per open list, since legacy rows are inferred.
+  const baseForms = useMemo(() => (showVocabPanel
+    ? new Map(getVocabularyAnnotations().map(item => [
+      item.id, wordForm(safeJsonParse(item.ai_analysis_json, {}), item.selected_text, inferLemma).lemma,
+    ]))
+    : null), [getVocabularyAnnotations, showVocabPanel]);
+  // A sheet over the page: focus moves in, Escape closes it (shared dismiss layer).
+  const panelRef = useDialogFocus(showVocabPanel && allVocab.length > 0, { onEscape: () => setShowVocabPanel(false) });
 
   if (allVocab.length === 0) return null;
 
@@ -17,60 +31,51 @@ export default function VocabPanel({
       <button
         className="vocab-float-btn"
         onClick={() => setShowVocabPanel(!showVocabPanel)}
+        aria-label={`저장한 단어 ${allVocab.length}개`}
+        aria-expanded={showVocabPanel}
       >
         {allVocab.length}
       </button>
 
       {showVocabPanel && (
         <div className="vocab-panel-overlay" onClick={() => setShowVocabPanel(false)}>
-          <div className="vocab-panel" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={panelRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="저장한 단어"
+            className="vocab-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="vocab-panel-header">
               <h3>
-                <TranslatableText textKey="viewer.savedWords">Saved Words</TranslatableText>
+                <TranslatableText textKey="viewer.savedWords">저장한 단어</TranslatableText>
                 {' '}({allVocab.length})
               </h3>
-              <button onClick={() => setShowVocabPanel(false)}>×</button>
+              <button type="button" onClick={() => setShowVocabPanel(false)} aria-label="닫기">×</button>
             </div>
             <div className="vocab-panel-list">
               {allVocab.map((item) => {
-                const selData = safeJsonParse(item.selection_rect, {});
-                const pageNum = selData.page || 0;
+                const pageNum = annotationSpot(item)?.page ?? 0;
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={item.id}
                     className="vocab-item"
                     onClick={() => {
-                      const targetPage = selData.page || 0;
-                      const changingPage = targetPage !== currentPage;
-                      if (changingPage) {
-                        setCurrentPage(targetPage);
-                      }
                       closeModal();
-                      highlightVocab(item.id, 5000);
-
-                      const bounds = selData.bounds || selData;
-                      const doScroll = () => {
-                        // Skip items without positional bounds (e.g. YouTube words)
-                        if (!scrollContainerRef.current || !bounds || bounds.y === undefined) return;
-                        const scrollY = (bounds.y / 100) * scrollContainerRef.current.scrollHeight - 100;
-                        scrollContainerRef.current.scrollTo({ top: Math.max(0, scrollY), behavior: 'smooth' });
-                      };
-
-                      if (changingPage) {
-                        // Wait for the new page's layout to settle instead of a
-                        // fixed 100ms guess, so scrollHeight is accurate.
-                        requestAnimationFrame(() => requestAnimationFrame(doScroll));
-                      } else {
-                        doScroll();
-                      }
-
+                      goToAnnotation(item, { currentPage, setCurrentPage, highlight: highlightVocab,
+                        scrollContainerRef, zoomWrapperRef });
                       setShowVocabPanel(false);
                     }}
                   >
-                    <span className="vocab-word">{item.selected_text}</span>
+                    <span className="vocab-word" lang="en">
+                      {item.selected_text}{baseForms?.get(item.id) ? ` → ${baseForms.get(item.id)}` : ''}
+                    </span>
                     <span className="vocab-page">p.{pageNum + 1}</span>
-                  </div>
+                  </button>
                 );
               })}
             </div>

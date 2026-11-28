@@ -7,6 +7,7 @@
 // searches/day). Either way returns normalized-but-idless candidates; the client ranks.
 
 import { handleCors, requireUser } from './_lib/security.js';
+import { decodeEntities } from './_lib/innertube.js';
 
 const MAX_QUERY_LEN = 200;
 
@@ -159,11 +160,4 @@ function parseIsoDuration(iso) {
   const m = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!m) return 0;
   return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
-}
-
-function decodeEntities(s) {
-  return String(s || '')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&#39;/g, "'").replace(/&quot;/g, '"')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
 }

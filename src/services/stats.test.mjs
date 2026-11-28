@@ -18,6 +18,7 @@ const mocks = {
     calls.push(call);
     const query = {
       select() { return query; }, abortSignal() { return query; }, maybeSingle() { return query; },
+      in() { return query; }, order() { return query; }, not() { return query; },
       eq(key, value) { call.filters.push([key, value]); return query; },
       update(data) { call.mutation = 'update'; call.data = data; return query; },
       insert(data) { call.mutation = 'insert'; call.data = data; return query; },
@@ -44,7 +45,7 @@ const bundle = await build({ entryPoints: [fileURLToPath(new URL('./stats.js', i
     builder.onResolve({ filter: /^(\.\/supabase|\.\/sessionScope\.js|\.\.\/utils\/dateUtils)$/ }, args => ({ path: args.path, namespace: 'mock' }));
     builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const { supabase, captureSessionScope, assertSessionScope, localDateString } = globalThis.__statsMocks;' }));
   } }] });
-const { recordReviewStats } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { recordReviewStats, getUserStats, getWeeklyStats } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 delete globalThis.__statsMocks;
 function reset() { scope = owner; row = null; calls = []; switchOnRead = false; conflict = false; }
 
@@ -75,4 +76,13 @@ test('a simultaneous existing-row update rereads instead of losing another revie
   assert.equal(row.cards_reviewed, 6);
   assert.equal(row.cards_correct, 5);
   assert.ok(calls.filter(call => call.mutation).every(call => call.filters.some(([key]) => key === 'cards_reviewed')));
+});
+
+test('stats reads use the captured session account without an Auth server round trip', async () => {
+  reset();
+  // The supabase mock has no `auth`, so any getUser() call would throw here.
+  await getUserStats();
+  await getWeeklyStats();
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every(call => call.filters.some(([key, value]) => key === 'user_id' && value === 'a')));
 });

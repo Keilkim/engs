@@ -1,0 +1,107 @@
+/*
+ * Skeleton placeholders: the final layout in neutral blocks while content loads.
+ * Colors come from theme tokens, so light and dark modes both work; the sweep
+ * stops under prefers-reduced-motion.
+ */
+:root {
+  --skeleton-base: color-mix(in srgb, var(--color-text) 8%, transparent);
+  --skeleton-sweep: color-mix(in srgb, var(--color-base-sub, #fff) 45%, transparent);
+  --skeleton-image-fade: 150ms;
+}
+
+.skeleton {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--skeleton-base);
+  border-radius: 8px;
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--skeleton-sweep), transparent);
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-sweep {
+  to { transform: translateX(100%); }
+}
+
+/* Inline in a line of text: the line keeps the height of the words to come. */
+.skeleton-text-line {
+  display: inline-block;
+  width: 70%;
+  height: .9em;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+
+/* Covers its (positioned) container, e.g. an image box with a reserved aspect-ratio. */
+.skeleton-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.skeleton-image {
+  opacity: 0;
+  transition: opacity var(--skeleton-image-fade) ease-out;
+}
+.skeleton-image.is-loaded { opacity: 1; }
+.skeleton-image.is-instant { transition: none; }
+
+/* ---- Library cards ---- (the grid prefix outranks older skeleton rules that
+   forced a min-height, which made the placeholder taller than the real card) */
+.source-card-skeleton { pointer-events: none; }
+.source-grid .source-card-skeleton .source-thumbnail { min-height: 0; background: var(--skeleton-base); }
+.source-card-skeleton .source-card-title { display: flex; flex-direction: column; gap: 0; }
+.source-card-skeleton .source-card-title > span { line-height: 1.45; }
+.source-card-skeleton .source-card-bottom > span:last-child { color: transparent; }
+
+/* ---- Review card ---- */
+.practice-home-skeleton .practice-primary.skeleton { background: var(--skeleton-base); max-width: 400px; }
+.practice-home-skeleton .practice-text-button-skeleton { display: flex; align-items: center; min-height: 44px; padding: 10px 4px; }
+.practice-home-skeleton .practice-text-button-skeleton .skeleton-text-line { width: 150px; height: 13px; }
+
+/* ---- Continue card ---- */
+.continue-card-skeleton { display: flex; flex-direction: column; gap: 7px; }
+
+/* ---- Shelves ---- */
+.shelf-card-skeleton { pointer-events: none; }
+.shelf-card-skeleton .shelf-thumb { background: var(--skeleton-base); }
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after { animation: none; display: none; }
+  .skeleton-image { transition: none; }
+}
+
+/* ---- Late or empty Home sections (HomeReveal) ----
+   Height animates between 0fr and 1fr rows, so the library below glides when a
+   shelf arrives late or comes back empty. Collapsed, the wrapper hands its flex
+   gap back (negative margin), so a closed section leaves no trace. Content is
+   clipped only while moving, so focus rings and lifts show once settled. */
+.home-reveal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  min-width: 0;
+  opacity: 1;
+  transition:
+    grid-template-rows 320ms var(--dust-ease, ease-out),
+    margin-top 320ms var(--dust-ease, ease-out),
+    opacity 200ms ease-out;
+}
+.home-reveal > .home-reveal-body { min-height: 0; min-width: 0; }
+.home-reveal:not([data-state="open"]) > .home-reveal-body { overflow: hidden; }
+.home-reveal[data-state="closing"],
+.home-reveal[data-state="closed"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: calc(-1 * var(--home-gap, 0px));
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-reveal { transition: none; }
+}

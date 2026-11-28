@@ -4,6 +4,9 @@ import { parseGeminiJSON } from './gemini';
 import { buildWordLookupPrompt, formatWordDefinition } from './wordDefinition';
 import { buildLineTranslationPrompt, readLineTranslations } from './lineTranslation';
 import { logError } from '../../utils/errors';
+// compromise is already in this bundle (grammar.js), so the offline base-form
+// guess costs nothing extra here.
+import { inferLemma } from '../../utils/lemma';
 
 /**
  * Google Translate unofficial API (fast)
@@ -60,7 +63,7 @@ async function lookupWordWithGemini(word, sentence, translationLang) {
     },
   });
   const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  return formatWordDefinition(parseGeminiJSON(responseText), translationLang);
+  return formatWordDefinition(parseGeminiJSON(responseText), translationLang, word);
 }
 
 /**
@@ -70,6 +73,8 @@ async function lookupWordWithGemini(word, sentence, translationLang) {
  * Contract: the returned `definition` is ALWAYS a string. On failure the
  * result carries a non-empty `error` code and an empty `definition` so callers
  * can surface the error instead of persisting an empty/garbage card.
+ * `lemma`/`form` give the dictionary form ("went" → go, past); form 'base'
+ * means not inflected, both '' mean unknown.
  */
 export async function lookupWord(word, { sentence } = {}) {
   const cleanWord = word.replace(/[.,;:!?"'()[\]{}]/g, '').trim();
@@ -82,13 +87,23 @@ export async function lookupWord(word, { sentence } = {}) {
 
   try {
     const result = await lookupWordWithGemini(cleanWord, sentence, translationLang);
-    if (result) return { word: cleanWord, ...result };
+    if (result) {
+      // The AI judged the form (even 'base'): keep it. Only a reply that said
+      // nothing about it gets the offline guess.
+      const known = result.lemma || result.form;
+      return { word: cleanWord, ...result, ...(known ? {} : inferLemma(cleanWord, sentence)) };
+    }
   } catch (err) {
     logError('lookupWord.gemini', err);
   }
 
+  // Offline: look up the dictionary form, since inflected entries ("studied")
+  // often lead with a derived adjective sense instead of the verb.
+  const { lemma, form } = inferLemma(cleanWord, sentence);
+  const headword = lemma || cleanWord;
+
   try {
-    const dictResponse = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`);
+    const dictResponse = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(headword)}`);
 
     if (dictResponse.ok) {
       const dictData = await dictResponse.json();
@@ -110,6 +125,8 @@ export async function lookupWord(word, { sentence } = {}) {
         word: cleanWord,
         phonetic,
         definition: typeof translated === 'string' ? translated : '',
+        lemma,
+        form,
       };
     }
   } catch (err) {
@@ -117,11 +134,13 @@ export async function lookupWord(word, { sentence } = {}) {
   }
 
   try {
-    const translated = await googleTranslate(cleanWord, langCode);
+    const translated = await googleTranslate(headword, langCode);
     return {
       word: cleanWord,
       phonetic: '',
       definition: typeof translated === 'string' ? translated : '',
+      lemma,
+      form,
     };
   } catch (err) {
     logError('lookupWord.translate', err);

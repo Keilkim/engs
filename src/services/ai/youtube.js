@@ -1,70 +1,57 @@
 // YouTube Service - URL parsing, metadata, captions, Whisper transcription
 
 import { apiFetch } from '../apiFetch';
+import { classifyMediaUrl } from '../../lib/mediaUrl.js';
 export { mapWhisperError } from './whisperErrors.js';
 
 /**
- * Parse YouTube URL and extract video ID
- * Supports: youtube.com/watch?v=, youtu.be/, youtube.com/shorts/
+ * YouTube video id from any YouTube link form (see src/lib/mediaUrl.js), or null.
  */
 export function parseYouTubeUrl(url) {
-  if (!url) return null;
-
-  const patterns = [
-    /(?:youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{11})/,
-    /(?:youtu\.be\/)([a-zA-Z0-9_-]{11})/,
-    /(?:youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/,
-    /(?:youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
-  ];
-
-  for (const pattern of patterns) {
-    const match = url.match(pattern);
-    if (match) {
-      return {
-        video_id: match[1],
-        type: url.includes('/shorts/') ? 'shorts' : 'video',
-      };
-    }
-  }
-
-  return null;
+  const media = classifyMediaUrl(url);
+  return media?.provider === 'youtube' ? { video_id: media.id } : null;
 }
 
+// noembed relays YouTube's oEmbed status in `error`. 400/404 mean the id names
+// no public video; other statuses (401 private/embedding off) and transport
+// failures say nothing about existence.
+const NOT_FOUND_STATUS_RE = /\b40[04]\b/;
+
 /**
- * Get YouTube video metadata using noembed.com (CORS-friendly)
+ * Get YouTube video metadata using noembed.com (CORS-friendly).
+ * Throws `{ code: 'video_not_found' }` only when YouTube says the video does not
+ * exist. A flaky lookup resolves with fallback metadata (`verified: false`) so a
+ * valid video is never blocked by the metadata service.
  */
 export async function getYouTubeMetadata(videoId) {
+  const thumbnails = {
+    thumbnail_url: `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
+    thumbnail_url_hq: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+  };
+  const fallback = { title: '유튜브 영상', author: '', author_url: null, ...thumbnails, verified: false };
+  let data;
   try {
-    const url = `https://noembed.com/embed?url=https://www.youtube.com/watch?v=${videoId}`;
+    const url = `https://noembed.com/embed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}`;
     const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error('Failed to fetch metadata');
-    }
-
-    const data = await response.json();
-
-    if (data.error) {
-      throw new Error(data.error);
-    }
-
-    return {
-      title: data.title || 'Untitled Video',
-      author: data.author_name || 'Unknown',
-      author_url: data.author_url || null, // channel URL — backfill material for channel_id
-      thumbnail_url: `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
-      thumbnail_url_hq: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
-    };
+    if (!response.ok) throw new Error(`noembed ${response.status}`);
+    data = await response.json();
   } catch (error) {
-    console.error('[YouTube] Metadata fetch error:', error);
-    return {
-      title: 'YouTube Video',
-      author: 'Unknown',
-      author_url: null,
-      thumbnail_url: `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
-      thumbnail_url_hq: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
-    };
+    console.warn('[YouTube] Metadata lookup unavailable:', error);
+    return fallback;
   }
+  if (data?.error) {
+    if (NOT_FOUND_STATUS_RE.test(String(data.error))) {
+      throw Object.assign(new Error('YouTube video not found'), { code: 'video_not_found' });
+    }
+    return fallback;
+  }
+  return {
+    title: data.title || '제목 없는 영상',
+    author: data.author_name || '',
+    author_url: data.author_url || null, // channel URL — backfill material for channel_id
+    ...thumbnails,
+    verified: true,
+  };
 }
 
 /**
@@ -191,20 +178,21 @@ export function calculateWhisperCost(durationSeconds) {
 }
 
 /**
- * Shared confirm copy for the paid Whisper transcription. Used by both the
- * AddSourceModal (no-captions path) and the viewer's "정밀 타이밍 업그레이드"
- * flow so the cost/consent wording never drifts between the two.
+ * Shared confirm-sheet copy (useConfirm options) for the paid Whisper transcription. Used by
+ * both the AddSourceModal (no-captions path) and the viewer's "정밀 타이밍 업그레이드" flow so
+ * the cost/consent wording never drifts between the two. Spending cannot be taken back, which
+ * is why this asks first.
  */
-export function buildWhisperConfirmText(durationSec) {
+export function buildWhisperConfirm(durationSec) {
   const cost = durationSec > 0 ? calculateWhisperCost(durationSec) : calculateWhisperCost(60);
   const costLine = durationSec > 0
-    ? `비용: 이 영상(약 ${Math.round(durationSec / 60)}분) 약 $${cost.usd.toFixed(2)} (약 ${cost.krw.toLocaleString()}원)\n`
-    : `비용: 영상 1분당 약 $${cost.usd.toFixed(3)} (약 ${cost.krw}원)\n`;
-  return (
-    '음성 인식(Whisper)은 서버에서 유료 API를 사용합니다.\n\n' +
-    costLine +
-    '소요 시간: 영상 길이에 따라 수 분이 걸릴 수 있어요.\n\n계속하시겠어요?'
-  );
+    ? `비용: 이 영상(약 ${Math.round(durationSec / 60)}분) 약 $${cost.usd.toFixed(2)} (약 ${cost.krw.toLocaleString()}원)`
+    : `비용: 영상 1분당 약 $${cost.usd.toFixed(3)} (약 ${cost.krw}원)`;
+  return {
+    title: '음성 인식으로 자막을 만들까요?',
+    message: `음성 인식(Whisper)은 서버에서 유료 API를 사용해요.\n${costLine}\n소요 시간: 영상 길이에 따라 수 분이 걸릴 수 있어요.`,
+    confirmLabel: '음성 인식 시작',
+  };
 }
 
 /**

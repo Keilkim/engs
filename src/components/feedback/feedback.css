@@ -1,0 +1,229 @@
+/* The app's one feedback layer: a quiet status line at the bottom and the confirm sheet.
+   Colors come from the theme tokens, so light/dark and every accent follow automatically. */
+
+/* ========== Status line (toasts) ========== */
+
+.feedback-toasts {
+  position: fixed;
+  left: 0;
+  right: 0;
+  /* Above the home indicator; --feedback-toast-offset (set by FeedbackProvider) lifts it over bottom bars. */
+  bottom: calc(var(--feedback-toast-offset, 0px) + max(var(--spacing-md), env(safe-area-inset-bottom)));
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-md);
+  /* Only the toasts themselves take taps; the strip never blocks what is under it. */
+  pointer-events: none;
+}
+
+.feedback-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  max-width: 440px;
+  min-height: 44px;
+  padding: 6px 6px 6px var(--spacing-md);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  /* Opaque: it floats over moving content, so a translucent tint would lose its text. */
+  background: var(--color-base-sub);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  animation: feedback-toast-in 200ms ease-out both;
+}
+
+.feedback-toast-mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-light);
+}
+
+.feedback-toast.is-success .feedback-toast-mark { background: var(--color-success); }
+.feedback-toast.is-error .feedback-toast-mark { background: var(--color-error); }
+
+.feedback-toast-text {
+  flex: 1;
+  margin: 0;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.feedback-toast-action,
+.feedback-toast-close {
+  flex: none;
+  min-height: 36px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.feedback-toast-action {
+  padding: 0 var(--spacing-sm);
+  color: var(--color-highlight);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* On the light surface the accent's darker step keeps the action readable (about 4.5:1 for
+   every accent); the dark surface already contrasts with the accent itself. */
+:root[data-mode="light"] .feedback-toast-action {
+  color: var(--color-highlight-dark);
+}
+
+.feedback-toast-close {
+  min-width: 36px;
+  color: var(--color-text-sub);
+  font-size: var(--font-lg);
+  line-height: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .feedback-toast-action:hover,
+  .feedback-toast-close:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.feedback-toast-action:focus-visible,
+.feedback-toast-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes feedback-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ========== Confirm sheet ========== */
+
+.feedback-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-confirm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: var(--overlay-medium);
+  overscroll-behavior: contain;
+  animation: feedback-fade-in 160ms ease-out both;
+}
+
+.feedback-confirm {
+  width: 100%;
+  max-width: 360px;
+  padding: var(--spacing-lg);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-xl);
+  background: var(--color-base-sub);
+  color: var(--color-text);
+  box-shadow: var(--shadow-xl);
+  outline: none;
+  animation: feedback-sheet-in 200ms ease-out both;
+}
+
+.feedback-confirm-title {
+  margin: 0 0 var(--spacing-sm);
+  font-size: var(--font-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+}
+
+.feedback-confirm-message {
+  margin: 0;
+  color: var(--color-text-sub);
+  font-size: var(--font-sm);
+  line-height: 1.6;
+  /* Multi-line copy (e.g. a cost line) keeps its breaks. */
+  white-space: pre-line;
+}
+
+.feedback-confirm-actions {
+  display: flex;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-lg);
+}
+
+.feedback-confirm-actions button {
+  flex: 1;
+  min-height: 44px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.feedback-confirm-cancel {
+  border: 1px solid var(--color-accent);
+  background: transparent;
+  color: var(--color-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .feedback-confirm-cancel:hover {
+    background: var(--color-bg-hover);
+  }
+}
+
+.feedback-confirm-accept {
+  border: none;
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
+}
+
+.feedback-confirm-accept.is-danger {
+  /* The darker error step keeps white text readable in both modes. */
+  background: var(--color-error-dark);
+  color: #FFFFFF;
+}
+
+.feedback-confirm-actions button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Phones: a sheet from the bottom edge, where the thumb already is. */
+@media (max-width: 599px) {
+  .feedback-confirm-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .feedback-confirm {
+    max-width: none;
+    border-bottom: none;
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    padding-bottom: max(var(--spacing-lg), env(safe-area-inset-bottom));
+  }
+}
+
+@keyframes feedback-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes feedback-sheet-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feedback-toast,
+  .feedback-confirm {
+    animation-name: feedback-fade-in;
+  }
+}

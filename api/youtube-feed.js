@@ -11,12 +11,9 @@
 //    display name), so each legacy video is resolved at most once.
 
 import { handleCors, requireUser, VIDEO_ID_RE } from './_lib/security.js';
+import { getInnertubePlayer, decodeEntities } from './_lib/innertube.js';
 
 const CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{22}$/;
-
-const VR_UA =
-  'com.google.android.apps.youtube.vr.oculus/1.60.19 ' +
-  '(Linux; U; Android 12L; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip';
 
 // A normal browser UA for the public RSS feed request.
 const FEED_UA =
@@ -24,6 +21,7 @@ const FEED_UA =
   '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
 const MAX_CHANNELS = 10;
+const FEED_TIMEOUT_MS = 8000; // one slow feed must not stall the whole shelf
 
 export default async function handler(req, res) {
   if (handleCors(req, res, 'POST')) return;
@@ -65,7 +63,7 @@ async function fetchChannels(channelIds) {
 
 async function fetchOneChannel(channelId) {
   const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`;
-  const r = await fetch(url, { headers: { 'User-Agent': FEED_UA } });
+  const r = await fetch(url, { headers: { 'User-Agent': FEED_UA }, signal: AbortSignal.timeout(FEED_TIMEOUT_MS) });
   if (!r.ok) throw new Error(`feed ${channelId} ${r.status}`);
   return parseFeed(await r.text());
 }
@@ -96,37 +94,8 @@ function parseFeed(xml) {
 }
 
 async function resolveVideo(videoId) {
-  const r = await fetch('https://youtubei.googleapis.com/youtubei/v1/player', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': VR_UA },
-    body: JSON.stringify({
-      videoId,
-      context: {
-        client: {
-          clientName: 'ANDROID_VR',
-          clientVersion: '1.60.19',
-          deviceMake: 'Oculus',
-          deviceModel: 'Quest 3',
-          androidSdkVersion: 32,
-          hl: 'en',
-          gl: 'US',
-        },
-      },
-    }),
-  });
-  if (!r.ok) throw new Error(`player ${r.status}`);
-  const player = await r.json();
+  const player = await getInnertubePlayer(videoId);
   const channelId = player?.videoDetails?.channelId || null;
   const duration = Number(player?.videoDetails?.lengthSeconds) || null;
   return { channelId, duration, ok: !!channelId };
-}
-
-function decodeEntities(s) {
-  return (s || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&#39;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
 }

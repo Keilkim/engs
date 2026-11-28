@@ -38,6 +38,23 @@ function adaptThinkingConfig(generationConfig, model) {
   return generationConfig;
 }
 
+// Marks an error response as Gemini's own (its 429 is a short rate limit worth
+// retrying), so the client can tell it from our daily quota 429, which is not.
+export const UPSTREAM_ERROR_HEADER = 'X-Gemini-Upstream';
+
+// A hung generation must not hold the function open until the platform kills it.
+const UPSTREAM_TIMEOUT_MS = 120_000;
+
+/**
+ * Signal for the upstream fetch: aborts when the browser disconnects (nobody
+ * will read the reply, so stop generating and billing it) or on timeout.
+ */
+export function upstreamSignal(res, timeoutMs = UPSTREAM_TIMEOUT_MS) {
+  const controller = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+  return AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+}
+
 export function buildGeminiRequest(rawBody, method) {
   const body = {};
   for (const field of ALLOWED_FIELDS) {

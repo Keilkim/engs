@@ -1,19 +1,47 @@
 import { TranslatableText } from '../translatable';
+import { useTranslation } from '../../i18n';
+import { SkeletonBlock, SkeletonImage } from '../Skeleton';
 import { discoverRelativeTime } from '../../services/discovery';
 
-// Type badge copy keys live in ui.json (home.discoverBadge*).
-const BADGE = {
-  youtube: { key: 'home.discoverBadgeYoutube', fallback: 'Video' },
-  pdf: { key: 'home.discoverBadgePdf', fallback: 'PDF' },
-  web: { key: 'home.discoverBadgeArticle', fallback: 'Article' },
+const SKELETON_CARDS = [0, 1, 2];
+
+// One shelf card in its final geometry: 16:9 still, two title lines, a meta line.
+export function ShelfCardSkeleton() {
+  return (
+    <div className="shelf-card shelf-card-skeleton" aria-hidden="true">
+      <div className="shelf-thumb"><SkeletonBlock className="skeleton-fill" /></div>
+      <div className="shelf-title"><SkeletonBlock text width="92%" /><br /><SkeletonBlock text width="56%" /></div>
+      <div className="shelf-meta"><SkeletonBlock text width="45%" /></div>
+    </div>
+  );
+}
+
+export function ShelfSkeletonRow({ label }) {
+  return (
+    <div className="shelf-row" aria-busy="true" aria-label={label}>
+      {SKELETON_CARDS.map(i => <ShelfCardSkeleton key={i} />)}
+    </div>
+  );
+}
+
+// Type badge copy lives in ui.json (home.discoverBadge*), so the badge and the
+// broken-image placeholder read in the interface language.
+const BADGE_KEYS = {
+  youtube: 'home.discoverBadgeYoutube',
+  pdf: 'home.discoverBadgePdf',
+  web: 'home.discoverBadgeArticle',
 };
 
 // The discovery feed: one calm horizontal row of type-badged cards (one per type),
 // each recommending fresh EXTERNAL content matched to the user's interests. Tapping a
 // card opens the consent AddSourceModal (never auto-adds). Self-hiding: the caller only
 // renders this when items.length > 0, so an empty/failed feed leaves no trace.
-export default function DiscoverShelf({ items, onOpen, onDismiss, onRefresh }) {
-  if (!items || items.length === 0) return null;
+// While the first feed is still on its way (`loading`, nothing cached), the row
+// holds skeleton cards in the final geometry instead of popping in later.
+export default function DiscoverShelf({ items, loading = false, onOpen, onDismiss, onRefresh }) {
+  const { t } = useTranslation();
+  const empty = !items || items.length === 0;
+  if (empty && !loading) return null;
 
   return (
     <section className="shelf-section discover-section">
@@ -21,46 +49,41 @@ export default function DiscoverShelf({ items, onOpen, onDismiss, onRefresh }) {
         <h2>
           <TranslatableText textKey="home.discoverTitle">For You</TranslatableText>
         </h2>
-        <button className="shelf-refresh" onClick={onRefresh}>
+        <button className="shelf-refresh" onClick={onRefresh} disabled={empty}>
           <TranslatableText textKey="home.shelfRefresh">Refresh</TranslatableText>
         </button>
       </div>
-      <div className="shelf-row">
+      {empty ? <ShelfSkeletonRow label="추천을 불러오는 중" /> : <div className="shelf-row">
         {items.map((item) => {
-          const badge = BADGE[item.kind] || BADGE.web;
+          const badge = t(BADGE_KEYS[item.kind] || BADGE_KEYS.web);
           return (
-            <div key={item.id} className="shelf-card" onClick={() => onOpen(item)}>
-              <div className="shelf-thumb">
-                {item.thumbnail ? (
-                  <img
+            // Open and skip are sibling buttons: a missed skip never starts the add flow,
+            // and the skip target is not clipped by the thumbnail's rounded corners.
+            <div key={item.id} className="shelf-card">
+              <button type="button" className="shelf-card-open" onClick={() => onOpen(item)} aria-label={`${item.title} 추가하기`}>
+                <span className="shelf-thumb">
+                  <SkeletonImage
                     src={item.thumbnail}
                     alt=""
-                    loading="lazy"
-                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                    fallback={<span className="shelf-thumb-placeholder">{badge}</span>}
                   />
-                ) : (
-                  <div className="shelf-thumb-placeholder">{badge.fallback}</div>
-                )}
-                <span className={`shelf-badge shelf-badge-${item.kind}`}>
-                  <TranslatableText textKey={badge.key}>{badge.fallback}</TranslatableText>
+                  <span className={`shelf-badge shelf-badge-${item.kind}`}>
+                    {badge}
+                  </span>
                 </span>
-                <button
-                  className="shelf-dismiss"
-                  aria-label="Skip this"
-                  onClick={(e) => { e.stopPropagation(); onDismiss(item.id); }}
-                >
-                  ✕
-                </button>
-              </div>
-              <div className="shelf-title">{item.title}</div>
-              <div className="shelf-meta">
-                {item.source}
-                {item.published ? ` · ${discoverRelativeTime(item.published)}` : ''}
-              </div>
+                <span className="shelf-title">{item.title}</span>
+                <span className="shelf-meta">
+                  {item.source}
+                  {item.published ? ` · ${discoverRelativeTime(item.published)}` : ''}
+                </span>
+              </button>
+              <button type="button" className="shelf-dismiss" aria-label="이 추천 건너뛰기" onClick={() => onDismiss(item.id)}>
+                ✕
+              </button>
             </div>
           );
         })}
-      </div>
+      </div>}
     </section>
   );
 }

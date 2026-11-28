@@ -1,8 +1,15 @@
-import { memo, useRef, useEffect, useCallback, useMemo } from 'react';
+import { memo, useRef, useEffect, useCallback, useMemo, useState } from 'react';
 import { formatTime } from '../../services/ai/youtube';
 
 const LONG_PRESS_DURATION = 500;
 const TAP_MOVE_THRESHOLD = 10;
+// A finger that stays put this long is a press, not the start of a scroll, so
+// the word shows it is held. Quicker taps answer with the seek itself.
+const PRESS_FEEDBACK_DELAY = 80;
+// The playback clock is polled (200ms). Between polls the active line projects
+// it forward at the playback rate, but never more than this far past the last
+// real reading, so a stalled player can't run the highlight ahead.
+const MAX_PROJECTION_SEC = 0.25;
 const PUNCT_RE = /^[.,;:!?"'()[\]{}]+|[.,;:!?"'()[\]{}]+$/g;
 
 // Normalize a token for text-based matching between the caption text and the
@@ -14,13 +21,23 @@ const normalizeToken = (s) => (s || '').toLowerCase().replace(/[^a-z0-9']/g, '')
  * Touch handling is completely separate from Viewer's touch system:
  * - Short press on word: seek to that word's timestamp
  * - Long press on word: show word definition menu
+ * Keyboard (handled by the list, CaptionDisplay): Enter = seek, Shift+Enter = grammar.
+ * Playback is only paused once the gesture is known to be a tap or a hold, so a
+ * swipe that scrolls the transcript never stops (or, in slow mode, replays) it.
+ *
+ * `clockRate`: set on the active line when the clock is the polled player clock
+ * (normal mode); the word highlight then projects between polls. Undefined when
+ * the clock already ticks finely (slow mode engine) or the line is inactive.
  */
 function CaptionLine({
   segment,
   index,
   isActive,
   isPlaying,
+  // The one line of the list that Tab lands on (roving focus, see CaptionDisplay).
+  tabbable = false,
   currentTime,
+  clockRate,
   onSeek,
   onWordLongPress,
   onLineLongPress,
@@ -28,9 +45,16 @@ function CaptionLine({
   onPressEndNoMenu,
   savedWords,
   translation,
+  focusText,
+  onFocusShown,
 }) {
   const touchStateRef = useRef(null);
   const timerRef = useRef(null);
+  const pressTimerRef = useRef(null);
+  // Word index (or -1 for the line itself) under a finger that is holding still.
+  const [pressedIndex, setPressedIndex] = useState(null);
+  // Projected word index for the clock sample `base` (see clockRate).
+  const [projected, setProjected] = useState({ base: null, index: -1 });
   const lastTouchEndRef = useRef(0); // Prevent synthetic mouse events after touch
 
   // Word timings aligned 1:1 with the rendered words (punctuation stripped).
@@ -92,24 +116,52 @@ function CaptionLine({
   }, [segment]);
 
   // Find which word is currently active based on currentTime
-  const currentWordIndex = useMemo(() => {
-    if (!isActive || currentTime === undefined) return -1;
+  const wordIndexAt = useCallback((t) => {
     for (let i = 0; i < wordTimings.length; i++) {
-      if (currentTime >= wordTimings[i].start && currentTime < wordTimings[i].end) return i;
+      if (t >= wordTimings[i].start && t < wordTimings[i].end) return i;
     }
     return -1;
-  }, [isActive, currentTime, wordTimings]);
+  }, [wordTimings]);
+  const sampledWordIndex = useMemo(() => {
+    if (!isActive || currentTime === undefined) return -1;
+    return wordIndexAt(currentTime);
+  }, [isActive, currentTime, wordIndexAt]);
+
+  // Between clock polls, follow speech on display frames: t + elapsed * rate,
+  // capped, restarted from every new sample (a seek is a new sample too).
+  const projecting = isActive && isPlaying && clockRate > 0 && currentTime !== undefined;
+  useEffect(() => {
+    if (!projecting) return undefined;
+    const base = currentTime;
+    const wall = performance.now();
+    let frame = requestAnimationFrame(function tick(now) {
+      const t = Math.min(base + ((now - wall) / 1000) * clockRate, base + MAX_PROJECTION_SEC);
+      const index = wordIndexAt(t);
+      setProjected(prev => (prev.base === base && prev.index === index ? prev : { base, index }));
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [projecting, currentTime, clockRate, wordIndexAt]);
+  const currentWordIndex = projecting && projected.base === currentTime ? projected.index : sampledWordIndex;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    if (pressTimerRef.current) {
+      clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+    setPressedIndex(null);
   }, []);
 
   // Clear a pending long-press timer if the component unmounts mid-press
   // (e.g. user navigates back) so the stale callback never fires.
-  useEffect(() => () => clearTimer(), [clearTimer]);
+  useEffect(() => () => {
+    clearTimeout(timerRef.current);
+    clearTimeout(pressTimerRef.current);
+  }, []);
 
   const handlePointerDown = useCallback((e) => {
     // Ignore synthetic mouse events after touch
@@ -132,12 +184,21 @@ function CaptionLine({
       executed: false,
     };
 
-    // Pause video immediately on press
-    onPressStart?.();
+    // No pause here: a touch-down may be the start of a scroll. The tap and
+    // long-press branches below pause once the intent is clear.
+    const pressed = touchStateRef.current.wordIndex ?? -1;
+    pressTimerRef.current = setTimeout(() => {
+      pressTimerRef.current = null;
+      setPressedIndex(pressed);
+    }, PRESS_FEEDBACK_DELAY);
 
     timerRef.current = setTimeout(() => {
+      timerRef.current = null;
       if (touchStateRef.current && !touchStateRef.current.moved && !touchStateRef.current.executed) {
         touchStateRef.current.executed = true;
+        setPressedIndex(null);
+        // Remember whether it was playing and pause before the menu opens.
+        onPressStart?.();
         if (word) {
           // Word long-press → vocab search
           const wIdx = touchStateRef.current.wordIndex;
@@ -185,28 +246,25 @@ function CaptionLine({
     }
 
     if (!moved && duration < LONG_PRESS_DURATION) {
-      // Short tap → seek + resume if was playing
+      // Short tap → pause, seek, resume if it was playing, all in this one
+      // gesture (slow mode applies a pending seek on that pause → play).
+      onPressStart?.();
       if (wordIndex !== undefined && wordIndex >= 0 && wordTimings[wordIndex]) {
         onSeek?.(wordTimings[wordIndex].start);
       } else {
         onSeek?.(segment.start);
       }
       onPressEndNoMenu?.();
-    } else if (moved) {
-      // Drag cancelled, no menu opened → resume if was playing
-      onPressEndNoMenu?.();
     }
+    // A drag (scroll) never paused anything, so there is nothing to resume.
 
     touchStateRef.current = null;
-  }, [clearTimer, segment.start, onSeek, wordTimings, onPressEndNoMenu]);
+  }, [clearTimer, segment.start, onSeek, wordTimings, onPressStart, onPressEndNoMenu]);
 
   const handlePointerCancel = useCallback(() => {
     clearTimer();
-    if (touchStateRef.current && !touchStateRef.current.executed) {
-      onPressEndNoMenu?.();
-    }
     touchStateRef.current = null;
-  }, [clearTimer, onPressEndNoMenu]);
+  }, [clearTimer]);
 
   const renderWords = (text) => {
     if (!text) return null;
@@ -227,11 +285,13 @@ function CaptionLine({
 
       const isCurrentWord = isActive && isPlaying && thisWordIdx === currentWordIndex;
       const isSavedWord = savedWords?.has(cleanWord.toLowerCase());
+      const isFocusWord = focusText !== undefined && cleanWord.toLowerCase() === focusText.trim().toLowerCase();
+      const isPressed = pressedIndex === thisWordIdx;
 
       return (
         <span
           key={i}
-          className={`caption-word ${isCurrentWord ? 'reading' : ''} ${isSavedWord ? 'saved' : ''}`}
+          className={`caption-word ${isCurrentWord ? 'reading' : ''} ${isSavedWord ? 'saved' : ''} ${isPressed ? 'pressing' : ''}${isFocusWord ? ' focused' : ''}`}
           data-word={cleanWord}
           data-word-index={thisWordIdx}
         >
@@ -243,8 +303,12 @@ function CaptionLine({
 
   return (
     <div
-      className={`caption-line ${isActive ? 'active' : ''}`}
+      className={`caption-line ${isActive ? 'active' : ''} ${pressedIndex === -1 ? 'pressing' : ''}${focusText !== undefined ? ' focused' : ''}`}
+      onAnimationEnd={onFocusShown && (event => { if (event.animationName === 'caption-focus') onFocusShown(); })}
       data-segment-index={index}
+      role="option"
+      aria-selected={isActive}
+      tabIndex={tabbable ? 0 : -1}
       onMouseDown={handlePointerDown}
       onMouseMove={handlePointerMove}
       onMouseUp={handlePointerUp}
@@ -256,7 +320,7 @@ function CaptionLine({
     >
       <span className="caption-time">{formatTime(segment.start)}</span>
       <div className="caption-text">
-        <div className="caption-original">{renderWords(segment.text)}</div>
+        <div className="caption-original" lang="en">{renderWords(segment.text)}</div>
         {translation && <div className="caption-translation">{translation}</div>}
       </div>
     </div>

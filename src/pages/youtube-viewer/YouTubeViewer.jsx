@@ -1,31 +1,119 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useEffectEvent, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import YouTube from 'react-youtube';
 import BuddyLoader from '../../components/BuddyLoader';
-import { getSource, deleteSource } from '../../services/source';
-import { getAnnotations, deleteAnnotation } from '../../services/annotation';
+import { useToast, useConfirm } from '../../components/feedback';
+import { getSource, deleteSource, touchSource } from '../../services/source';
+import { getAnnotations, deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
 import useYouTubePlayer, { PLAYBACK_SPEEDS } from '../../hooks/useYouTubePlayer';
 import useCaptionSync from '../../hooks/useCaptionSync';
 import useGapExpandedPlayback from '../../hooks/useGapExpandedPlayback';
 import { formatTime } from '../../services/ai/youtube';
 import { useChat } from '../../hooks';
 import { getSetting, setSetting, SETTINGS_KEYS } from '../../services/settings';
-import { LANG_CODES } from '../../services/ai';
+import { LANG_CODES, buildCaptionContext } from '../../services/ai';
 import CaptionDisplay from '../../components/youtube/CaptionDisplay';
 import WordQuickMenu from '../../components/modals/WordQuickMenu';
+import { useUndoableDelete, withoutRow, withRow } from '../../components/modals/useUndoableDelete';
 import ChatPanel from '../../components/ChatPanel';
 import WhisperUpgradeBanner from '../../components/youtube/WhisperUpgradeBanner';
 import useWhisperUpgrade from '../../hooks/useWhisperUpgrade';
 import { getWordTimeline } from '../../utils/captionWords';
 import { buildPauseChunks } from '../../utils/pauseChunker';
+import { wordForm } from '../../utils/wordForms';
 import useReadingBookmark from '../../hooks/useReadingBookmark';
-import PlaybackBookmarkControl from '../../components/youtube/PlaybackBookmarkControl';
+import useReadingPosition from '../../hooks/useReadingPosition';
+import { latestPosition, resumeTarget } from '../../utils/resumePosition';
+import { safeJsonParse } from '../../utils/errors';
+import VideoTransport from '../../components/youtube/VideoTransport';
+import FirstHint from '../../components/FirstHint';
+import useFirstHint, { prefersPointerHints } from '../../hooks/useFirstHint';
+import { HINT_IDS, captionHintLines } from '../../services/firstHints';
+import { hasOpenLayer } from '../../hooks/useDismissable';
+import { mayTakeShortcut } from '../../utils/keyTargets';
+import { lineStepTime } from '../../utils/captionSteps';
 import '../../styles/pages/youtube-viewer.css';
+import { userFacingMessage } from '../../i18n/userMessage';
+
+// Caption word (lowercased) → its saved vocabulary row. A saved word's stored base form
+// ("run" for "running") maps to it too; an exact spelling match always wins over a
+// base-form match.
+function savedWordsOf(annotations) {
+  const exact = new Map();
+  const base = new Map();
+  for (const ann of annotations) {
+    try {
+      const json = JSON.parse(ann.ai_analysis_json || '{}');
+      if (!json.isVocabulary) continue;
+      const key = ann.selected_text.toLowerCase();
+      if (!exact.has(key)) exact.set(key, ann);
+      const { lemma } = wordForm(json, ann.selected_text);
+      if (lemma && !base.has(lemma.toLowerCase())) base.set(lemma.toLowerCase(), ann);
+    } catch { /* ignore */ }
+  }
+  for (const [key, ann] of base) if (!exact.has(key)) exact.set(key, ann);
+  return exact;
+}
 
 export default function YouTubeViewer() {
   const { id } = useParams();
   return <VideoSourceViewer key={id} id={id} />;
 }
+
+// Side-by-side needs room for a useful video next to the script: the script
+// panel keeps 300px (+ the 20px divider), so the player width is capped to
+// what is left (CSS mirrors this in .layout-right .youtube-player-container),
+// and below this width the layout is always stacked and the toggle is hidden.
+const SIDE_LAYOUT_QUERY = '(min-width: 600px)';
+const SIDE_PANEL_MIN_PX = 320;
+function subscribeSideLayout(onChange) {
+  const mql = typeof window !== 'undefined' ? window.matchMedia?.(SIDE_LAYOUT_QUERY) : null;
+  if (!mql?.addEventListener) return () => {};
+  mql.addEventListener('change', onChange);
+  return () => mql.removeEventListener('change', onChange);
+}
+const readSideLayout = () => typeof window !== 'undefined' && !!window.matchMedia?.(SIDE_LAYOUT_QUERY).matches;
+
+// Local status lines (slow-mode intro, a failed word delete) clear after this.
+const STATUS_MS = 6000;
+// The first time slow mode is turned on, say once what it does differently.
+// Device-local (localStorage), like the other viewer preferences.
+const readSlowIntroSeen = () => {
+  try { return getSetting(SETTINGS_KEYS.VIRTUAL_SLOW_INTRO_SEEN, 'false') === 'true'; } catch { return true; }
+};
+const markSlowIntroSeen = () => {
+  try { setSetting(SETTINGS_KEYS.VIRTUAL_SLOW_INTRO_SEEN, 'true'); } catch { /* storage blocked: show it again next time */ }
+};
+
+// Shown only once slow mode has been waiting for audio for a moment, so the
+// quick reloads after a caption tap (or a short mid-play stall) don't flash it.
+// Remounted per kind of wait (key), so each one gets its own delay.
+const SLOW_LOADING_DELAY_MS = 400;
+const SLOW_WAIT_TEXT = {
+  loading: '느린 소리를 준비하고 있어요. 영상은 잠시 멈춰 둘게요.',
+  buffering: '다음 소리를 받고 있어요. 영상은 잠시 멈춰 둘게요.',
+};
+function SlowLoadingNotice({ kind }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), SLOW_LOADING_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!shown) return null;
+  return (
+    <p className="virtual-slow-notice is-loading" role="status">
+      <span className="virtual-slow-ring" aria-hidden="true" />
+      {SLOW_WAIT_TEXT[kind]}
+    </p>
+  );
+}
+
+// YouTube IFrame player states this page reads (see useYouTubePlayer).
+const YT_BUFFERING = 3;
+// How long a play press waits for the embed to start (or buffer) before the button gives up.
+const PLAY_REQUEST_TIMEOUT_MS = 4000;
+
+const slowSpeedTitle = (speed) => (speed < 1 ? '또박또박 느리게' : undefined);
 
 function VideoSourceViewer({ id }) {
   const navigate = useNavigate();
@@ -58,10 +146,25 @@ function VideoSourceViewer({ id }) {
   const [source, setSource] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [annotations, setAnnotations] = useState([]);
-  // Always-current mirror of annotations for use inside async reconcile loops.
-  const annotationsRef = useRef([]);
-  useEffect(() => { annotationsRef.current = annotations; }, [annotations]);
+  // The source whose saved words have been read (a ?focus= word is found among them).
+  const [annotationsFor, setAnnotationsFor] = useState(null);
+  const removeUndoably = useUndoableDelete();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [deleting, setDeleting] = useState(false);
+
+  // One local status line (shares the slow-mode notice slot; the engine's own
+  // fallback notice wins it).
+  const [statusNotice, setStatusNotice] = useState('');
+  const statusTimerRef = useRef(null);
+  const showStatus = useCallback((text) => {
+    clearTimeout(statusTimerRef.current);
+    setStatusNotice(text);
+    statusTimerRef.current = setTimeout(() => setStatusNotice(''), STATUS_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(statusTimerRef.current), []);
 
   // Word menu state (separate from Viewer's touch system)
   const [selectedWord, setSelectedWord] = useState(null);
@@ -88,22 +191,24 @@ function VideoSourceViewer({ id }) {
     };
   }, []);
 
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-
   // Script panel position: 'right' = video left + script right (drag a vertical
   // divider to resize), 'bottom' = video top + script below (drag a horizontal
-  // divider). Toggled from the speed-control bar. Default to side-by-side on
+  // divider). Toggled from the transport's ⋯ menu. Default to side-by-side on
   // wide screens, stacked on narrow ones. In both cases the video keeps a
   // stable 16:9 ratio and letterboxes (never crops/zooms).
   const [layout, setLayout] = useState(
     () => (typeof window !== 'undefined' && window.innerWidth >= 900 ? 'right' : 'bottom')
   );
+  const canSide = useSyncExternalStore(subscribeSideLayout, readSideLayout, () => false);
+  const effectiveLayout = canSide ? layout : 'bottom';
 
   // Resizable split. `playerHeight` drives the bottom (stacked) layout, and
   // `playerWidth` drives the right (side-by-side) layout — kept independent so
   // switching layouts restores each split. Clamped so the script always keeps
-  // a usable amount of space.
-  const [playerHeight, setPlayerHeight] = useState(55);
+  // a usable amount of space. Until the learner drags, the stacked player is
+  // exactly as tall as its 16:9 video (CSS aspect-ratio, capped), so no rows of
+  // black bars take space from the transcript.
+  const [playerHeight, setPlayerHeight] = useState(null);
   const [playerWidth, setPlayerWidth] = useState(62);
   const [isDragging, setIsDragging] = useState(false);
   const containerRef = useRef(null);
@@ -119,18 +224,25 @@ function VideoSourceViewer({ id }) {
     const handleMove = (e) => {
       if (!containerRef.current) return;
       const containerRect = containerRef.current.getBoundingClientRect();
-      if (layout === 'right') {
+      if (!containerRect.width || !containerRect.height) return;
+      if (effectiveLayout === 'right') {
         const clientX = e.touches ? e.touches[0].clientX : e.clientX;
         const mouseX = clientX - containerRect.left;
         const newWidth = (mouseX / containerRect.width) * 100;
-        // Keep at least ~25% for the script on the right.
-        setPlayerWidth(Math.min(Math.max(newWidth, 35), 75));
+        // Keep the script panel's minimum width (and at least ~25%) on the right.
+        const maxWidth = Math.min(75, ((containerRect.width - SIDE_PANEL_MIN_PX) / containerRect.width) * 100);
+        const minWidth = Math.min(35, maxWidth);
+        setPlayerWidth(Math.min(Math.max(newWidth, minWidth), maxWidth));
       } else {
         const clientY = e.touches ? e.touches[0].clientY : e.clientY;
         const mouseY = clientY - containerRect.top;
         const newHeight = (mouseY / containerRect.height) * 100;
-        // Keep at least ~28% for the captions below.
-        setPlayerHeight(Math.min(Math.max(newHeight, 30), 72));
+        // Never taller than the 16:9 video itself (taller is only black bars),
+        // and keep at least ~28% for the captions below.
+        const fitPct = ((containerRect.width * 9) / 16 / containerRect.height) * 100;
+        const maxHeight = Math.min(72, fitPct);
+        const minHeight = Math.min(30, maxHeight);
+        setPlayerHeight(Math.min(Math.max(newHeight, minHeight), maxHeight));
       }
     };
 
@@ -147,11 +259,19 @@ function VideoSourceViewer({ id }) {
       document.removeEventListener('touchmove', handleMove);
       document.removeEventListener('touchend', handleEnd);
     };
-  }, [isDragging, layout]);
+  }, [isDragging, effectiveLayout]);
 
   const player = useYouTubePlayer();
   const readingBookmark = useReadingBookmark(id);
+  // The automatically remembered playback spot; the bookmark stays an explicit mark.
+  const remembered = useReadingPosition(id);
   const restoredBookmarkFor = useRef(null);
+  // Opened on one saved word ('원문에서 다시 살펴보기' in review, ?focus=<annotation id>):
+  // start at its scene and let the word glow once, instead of the remembered spot.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [focusId] = useState(() => searchParams.get('focus'));
+  const [focusShown, setFocusShown] = useState(false);
+  const markFocusShown = useCallback(() => setFocusShown(true), []);
   const {
     currentTime,
     isPlaying,
@@ -165,56 +285,57 @@ function VideoSourceViewer({ id }) {
     playbackRate,
     subRatesSupported,
   } = player;
+  // The timeline thumb is being dragged (cheap seeks; captions jump, not glide).
+  const [scrubbing, setScrubbing] = useState(false);
+  const [slowIntroSeen, setSlowIntroSeen] = useState(readSlowIntroSeen);
 
   // Track if video was playing before pause (to resume on menu close)
   const wasPlayingRef = useRef(false);
   const [isGrammarMode, setIsGrammarMode] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadSource() {
       try {
         setLoading(true);
+        setError(null);
         const data = await getSource(id);
+        if (cancelled) return;
 
-        if (data.type !== 'youtube') {
-          setError('이 소스는 YouTube 영상이 아닙니다');
+        // Opened through the wrong route (any non-video source): show it in the
+        // viewer that handles it instead of asking the learner to.
+        if (data && data.type !== 'youtube') {
+          navigate(`/viewer/${id}`, { replace: true });
           return;
         }
 
         setSource(data);
+        if (!data) return;
+        touchSource(data.id); // best-effort: feeds Home's 이어서 학습하기
         const annotationsData = await getAnnotations(id);
-        setAnnotations(annotationsData || []);
+        if (!cancelled) setAnnotations(annotationsData || []);
       } catch (err) {
         console.error('[YouTubeViewer] Load error:', err);
-        setError('소스를 불러올 수 없습니다');
+        if (!cancelled) setError('영상을 불러오지 못했어요.');
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setAnnotationsFor(id);
+        }
       }
     }
 
     if (id) loadSource();
-  }, [id]);
+    return () => { cancelled = true; };
+  }, [id, reloadKey, navigate]);
 
-  const savedWordsSet = useMemo(() => {
-    const set = new Set();
-    annotations.forEach(ann => {
-      try {
-        const json = JSON.parse(ann.ai_analysis_json || '{}');
-        if (json.isVocabulary) set.add(ann.selected_text.toLowerCase());
-      } catch { /* ignore */ }
-    });
-    return set;
-  }, [annotations]);
+  // One map drives both the "saved" underline and the long-press menu, so a word shown as
+  // saved always opens as saved.
+  const savedWordMap = useMemo(() => savedWordsOf(annotations), [annotations]);
+  // Saved words hidden while their delete waits out the undo window, by annotation id.
+  const pendingDeletesRef = useRef(new Map());
 
-  const findExistingAnnotation = useCallback((word) => {
-    const lowerWord = word.toLowerCase();
-    return annotations.find(ann => {
-      try {
-        const json = JSON.parse(ann.ai_analysis_json || '{}');
-        return json.isVocabulary && ann.selected_text.toLowerCase() === lowerWord;
-      } catch { return false; }
-    });
-  }, [annotations]);
+  const findExistingAnnotation = useCallback((word) => savedWordMap.get(word.toLowerCase()), [savedWordMap]);
 
   const videoId = source?.youtube_data?.video_id;
   const segments = useMemo(() => source?.captions_data?.segments || [], [source]);
@@ -247,7 +368,9 @@ function VideoSourceViewer({ id }) {
   const virtualEnabled = featureOn && hasWordTimeline && subRatesSupported;
   const gap = useGapExpandedPlayback({
     videoId,
-    videoDuration: source?.youtube_data?.duration || 0,
+    // The player knows the length even when the add flow couldn't store one;
+    // without it the audio cache would prefetch windows past the end.
+    videoDuration: player.duration || source?.youtube_data?.duration || 0,
     chunks: engineChunks,
     player,
     enabled: virtualEnabled,
@@ -262,9 +385,70 @@ function VideoSourceViewer({ id }) {
   const transportPlay = useCallback(() => {
     if (gap.virtualActive) gap.virtualPlay(); else playVideo();
   }, [gap.virtualActive, gap.virtualPlay, playVideo]);
-  const handleSeek = useCallback((t) => {
-    if (gap.virtualActive) gap.virtualSeek(t); else seekTo(t);
+
+  // Play pressed in normal mode: the embed answers asynchronously (and often
+  // through BUFFERING), so the button shows the request at once and keeps
+  // showing it until the player has moved on from the state it was pressed in.
+  const [playRequestedFrom, setPlayRequestedFrom] = useState(null);
+  if (playRequestedFrom !== null && player.playerState !== playRequestedFrom
+    && player.playerState !== YT_BUFFERING) {
+    setPlayRequestedFrom(null);
+  }
+  // An embed that never starts (embedding turned off, or iOS refusing a first play
+  // from script) must not leave the button saying 일시정지: the request gives up after
+  // a few seconds in which the player neither plays nor buffers (a slow load keeps it),
+  // or as soon as the player reports an error.
+  const playerState = player.playerState;
+  useEffect(() => {
+    if (playRequestedFrom === null || playerState === YT_BUFFERING) return undefined;
+    const timer = setTimeout(() => setPlayRequestedFrom(null), PLAY_REQUEST_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [playRequestedFrom, playerState]);
+  const handlePlayerError = useCallback(() => setPlayRequestedFrom(null), []);
+  // `scrubbing`: a timeline drag tick. Outside slow mode it seeks without
+  // fetching ahead (the release makes one full seek); slow mode's seek is
+  // already coalesced.
+  const handleSeek = useCallback((t, opts) => {
+    const isScrub = !!opts?.scrubbing;
+    setScrubbing(isScrub);
+    if (gap.virtualActive) gap.virtualSeek(t); else seekTo(t, !isScrub);
   }, [gap.virtualActive, gap.virtualSeek, seekTo]);
+
+  // Tapping the (shielded) video in slow mode is its play/pause. 'loading'
+  // counts as playing: the learner asked for playback and is waiting for it.
+  const slowPlayingOrLoading = gap.virtualIsPlaying || gap.virtualState === 'loading';
+  const toggleSlowPlayback = useCallback(() => {
+    if (slowPlayingOrLoading) transportPause(); else transportPlay();
+  }, [slowPlayingOrLoading, transportPause, transportPlay]);
+  // Slow mode waits on audio at entry/seek ('loading') or mid-play (buffering).
+  const slowWait = gap.virtualActive
+    ? (gap.virtualState === 'loading' ? 'loading' : gap.virtualBuffering ? 'buffering' : null)
+    : null;
+
+  // The transport's play/pause: what the learner asked for, not only what the
+  // embed reports this instant.
+  const transportShowsPlaying = gap.virtualActive
+    ? slowPlayingOrLoading
+    : isPlaying || playRequestedFrom !== null;
+  const toggleTransport = () => {
+    if (gap.virtualActive) { toggleSlowPlayback(); return; }
+    if (transportShowsPlaying) {
+      setPlayRequestedFrom(null);
+      pauseVideo();
+    } else {
+      setPlayRequestedFrom(player.playerState);
+      playVideo();
+    }
+  };
+
+  const handleSpeedClick = useCallback((speed) => {
+    if (virtualEnabled && speed < 1 && !gap.virtualActive && !slowIntroSeen) {
+      setSlowIntroSeen(true);
+      markSlowIntroSeen();
+      showStatus('소리는 원래 속도로, 단어 사이만 넓혀 또박또박 들려줘요.');
+    }
+    gap.requestRate(speed);
+  }, [virtualEnabled, gap, slowIntroSeen, showStatus]);
 
   // Clock/flags the captions render from — engine content time only once the
   // engine is actually PLAYING (during 'loading' the video plays via native
@@ -273,30 +457,113 @@ function VideoSourceViewer({ id }) {
   const displayTime = virtualClockLive ? gap.virtualTime : currentTime;
   const displayIsPlaying = virtualClockLive ? gap.virtualIsPlaying : isPlaying;
 
-  useEffect(() => {
-    if (!readingBookmark.ready || !player.isReady || String(source?.id) !== String(id)
-      || restoredBookmarkFor.current === id) return;
-    restoredBookmarkFor.current = id;
-    const bookmark = readingBookmark.bookmark;
-    if (bookmark?.kind === 'video') {
-      const duration = player.duration || source?.youtube_data?.duration;
-      handleSeek(duration > 0 ? Math.min(bookmark.time, duration) : bookmark.time);
+  // Desktop keys: Space plays and pauses, ←/→ go to the previous / next caption line.
+  // Never while typing, on Space/Enter meant for a button reached with the keyboard, or
+  // while a menu, panel or dialog is open (the timeline slider keeps its arrows while it
+  // was reached with the keyboard; after a drag they step lines again).
+  const onPageKey = useEffectEvent((event) => {
+    if (loading || !source || !mayTakeShortcut(event, { covered: hasOpenLayer() })) return;
+    if (event.code === 'Space') {
+      event.preventDefault();
+      if (!event.repeat) toggleTransport();
+      return;
     }
-  }, [id, source?.id, source?.youtube_data?.duration, readingBookmark.ready, readingBookmark.bookmark, player.isReady, player.duration, handleSeek]);
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const time = lineStepTime(rows, displayTime, event.key === 'ArrowRight' ? 1 : -1);
+      if (time === null) return;
+      event.preventDefault();
+      handleSeek(time);
+    }
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', onPageKey);
+    return () => window.removeEventListener('keydown', onPageKey);
+  }, []);
 
-  // Press start → pause playback (engine or video) only if playing
+  const focus = useMemo(() => {
+    const annotation = focusId ? annotations.find(item => String(item.id) === focusId) : null;
+    const rect = annotation ? safeJsonParse(annotation.selection_rect, null) : null;
+    const time = [rect?.timestamp, rect?.sceneStart].find(Number.isFinite);
+    return time === undefined ? null : { time, text: annotation.selected_text || '' };
+  }, [focusId, annotations]);
+
+  // Remember where playback is as it moves (throttled in useReadingPosition) and at
+  // once on pause or the end. Declared before the restore below, so the commit that
+  // restores never records the not-yet-moved start.
+  const { note: notePosition, flush: flushPosition } = remembered;
+  const videoDuration = player.duration || source?.youtube_data?.duration || 0;
+  useEffect(() => {
+    if (restoredBookmarkFor.current !== id) return;
+    notePosition({ kind: 'video', time: displayTime, ...(videoDuration > 0 && { duration: videoDuration }) });
+  }, [id, displayTime, videoDuration, notePosition]);
+  useEffect(() => {
+    if (!transportIsPlaying) flushPosition();
+  }, [transportIsPlaying, flushPosition]);
+
+  // Open at the focused word's line, else at the newer of the remembered spot and the
+  // bookmark (a video watched to the end starts over). A ?focus= word is looked up among
+  // the saved words first, so the player being ready sooner never skips it; a learner who
+  // already played or moved the video keeps their own place.
+  const learnerStarted = transportIsPlaying || displayTime > 1;
+  useEffect(() => {
+    if (!player.isReady || String(source?.id) !== String(id) || restoredBookmarkFor.current === id) return;
+    if (focusId && annotationsFor !== id) return;
+    const duration = player.duration || source?.youtube_data?.duration;
+    const seek = time => handleSeek(duration > 0 ? Math.min(time, duration) : time);
+    const clearFocus = () => {
+      if (focusId) setSearchParams(params => { params.delete('focus'); return params; }, { replace: true });
+    };
+    if (focus) {
+      restoredBookmarkFor.current = id;
+      const row = rows.find(item => item.start <= focus.time && focus.time < item.end);
+      seek(row ? row.start : focus.time);
+      clearFocus();
+      return;
+    }
+    if (!learnerStarted && (!readingBookmark.settled || !remembered.ready)) return;
+    restoredBookmarkFor.current = id;
+    clearFocus();
+    if (learnerStarted) return;
+    const bookmark = readingBookmark.bookmark?.kind === 'video' ? readingBookmark.bookmark : null;
+    const target = resumeTarget(latestPosition(bookmark, remembered.position));
+    if (target) seek(target.time);
+  }, [id, source?.id, source?.youtube_data?.duration, readingBookmark.settled, readingBookmark.bookmark,
+    remembered.ready, remembered.position, focus, focusId, annotationsFor, learnerStarted, rows, player.isReady,
+    player.duration, handleSeek, setSearchParams]);
+
+  // Press start → pause playback (engine or video) only if playing. Captions
+  // call it from a long-press timer, so it reads the transport at call time
+  // (through a ref), not from the render the press began in.
+  const transportRef = useRef({ isPlaying: false, pause: () => {} });
+  useEffect(() => {
+    transportRef.current = { isPlaying: transportIsPlaying, pause: transportPause };
+  });
   const handlePressStart = useCallback(() => {
-    wasPlayingRef.current = transportIsPlaying;
-    if (transportIsPlaying) transportPause();
-  }, [transportIsPlaying, transportPause]);
+    const transport = transportRef.current;
+    wasPlayingRef.current = transport.isPlaying;
+    if (transport.isPlaying) transport.pause();
+  }, []);
+
+  // The first video's captions: one note above the list on what a tap and a long
+  // press do, until it is closed or a caption is pressed. It sits in the list's flow, so
+  // it leaves only once that press is over (the finger lifted, or the menu it opened
+  // closed): the line under the finger never jumps while it is held.
+  const captionHint = useFirstHint(HINT_IDS.CAPTIONS, rows.length > 0);
+  const { done: finishCaptionHint } = captionHint;
+  const captionHintUsed = useRef(false);
+  const handleCaptionPressStart = useCallback(() => {
+    captionHintUsed.current = true;
+    handlePressStart();
+  }, [handlePressStart]);
 
   // Short tap or drag cancel (no menu opened) → resume playback
   const handlePressEndNoMenu = useCallback(() => {
+    if (captionHintUsed.current) finishCaptionHint();
     if (wasPlayingRef.current) {
       transportPlay();
       wasPlayingRef.current = false;
     }
-  }, [transportPlay]);
+  }, [transportPlay, finishCaptionHint]);
 
   // CaptionLine passes the DISPLAY row index. Translate it to the STORED-segment
   // index (chunk rows carry sourceSegmentIndex; cue rows are 1:1) and capture the
@@ -315,7 +582,14 @@ function VideoSourceViewer({ id }) {
   // Word long-press → vocab search
   const handleWordLongPress = useCallback((word, rect, rowIndex, wordIdx, timestamp, anchorEl) => {
     if (!word) return;
-    const existing = findExistingAnnotation(word);
+    let existing = findExistingAnnotation(word);
+    if (!existing) {
+      // The word was just deleted and its undo window is still open: opening it again takes
+      // the delete back (as 되돌리기 would), so it opens as saved with its review card, rather
+      // than offering a second save of a row that is about to go.
+      const waiting = savedWordsOf([...pendingDeletesRef.current.values()]).get(word.toLowerCase());
+      if (waiting && removeUndoably.undo(`annotation:${waiting.id}`)) existing = waiting;
+    }
     const scene = rowScene(rowIndex);
 
     const anchor = computeMenuAnchor(rect, 240);
@@ -331,7 +605,7 @@ function VideoSourceViewer({ id }) {
     setSelectedWordIndex(wordIdx);
     setSelectedTimestamp(timestamp);
     setExistingAnnotationForWord(existing || null);
-  }, [findExistingAnnotation, computeMenuAnchor, rowScene]);
+  }, [findExistingAnnotation, computeMenuAnchor, rowScene, removeUndoably]);
 
   // Line long-press → grammar search
   const handleLineLongPress = useCallback((sentenceText, rect, rowIndex, timestamp, anchorEl) => {
@@ -354,6 +628,7 @@ function VideoSourceViewer({ id }) {
   }, [computeMenuAnchor, rowScene]);
 
   const closeWordModal = useCallback(() => {
+    if (captionHintUsed.current) finishCaptionHint();
     setSelectedWord(null);
     setWordPosition(null);
     setWordAnchorEl(null);
@@ -371,124 +646,80 @@ function VideoSourceViewer({ id }) {
       transportPlay();
       wasPlayingRef.current = false;
     }
-  }, [transportPlay]);
+  }, [transportPlay, finishCaptionHint]);
 
-  // Reconcile optimistic temp rows with the real DB rows. The actual insert is
-  // done by useWordLookup's fire-and-forget createAnnotation(), so we poll
-  // getAnnotations() a few times and swap each temp-<ts> row for its real row
-  // (with a real UUID) as it lands. Without this the temp id sticks around and
-  // deleting the just-saved word fails with a Postgres uuid error.
-  const reconcileAnnotations = useCallback(async () => {
-    let pendingTemps = [];
-    for (let attempt = 0; attempt < 6; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+  // The lookup/grammar hooks await the insert and hand back the persisted row
+  // (real id), so it can go straight into the list.
+  const handleWordSaved = useCallback((saved) => {
+    if (!saved) return;
+    setAnnotations(prev => (prev.some(a => a.id === saved.id) ? prev : [...prev, saved]));
+  }, []);
 
-      let fresh;
-      try {
-        fresh = await getAnnotations(id);
-      } catch {
-        continue;
-      }
+  // Deleting a saved word from its menu: it disappears at once and "되돌리기" brings it
+  // back; the server delete runs once that window closes (same as the PDF/image viewer).
+  const handleWordDeleted = useCallback(() => {
+    const target = existingAnnotationForWord;
+    if (!target) return;
+    closeWordModal();
+    removeUndoably({
+      key: `annotation:${target.id}`,
+      message: '단어를 삭제했어요',
+      failMessage: '단어를 지우지 못했어요. 다시 시도해 주세요.',
+      hide: () => {
+        pendingDeletesRef.current.set(target.id, target);
+        markAnnotationDeletesPending([target.id], true);
+        setAnnotations(prev => withoutRow(prev, target.id));
+      },
+      restore: () => {
+        pendingDeletesRef.current.delete(target.id);
+        markAnnotationDeletesPending([target.id], false);
+        setAnnotations(prev => withRow(prev, target));
+      },
+      commit: async () => {
+        try {
+          await deleteAnnotation(target.id);
+        } finally {
+          pendingDeletesRef.current.delete(target.id);
+        }
+      },
+    });
+  }, [existingAnnotationForWord, closeWordModal, removeUndoably]);
 
-      const serverTexts = new Set(
-        (fresh || []).map(a => (a.selected_text || '').toLowerCase())
-      );
-      pendingTemps = annotationsRef.current.filter(a =>
-        typeof a.id === 'string' &&
-        a.id.startsWith('temp-') &&
-        !serverTexts.has((a.selected_text || '').toLowerCase())
-      );
-      setAnnotations([...(fresh || []), ...pendingTemps]);
-      if (pendingTemps.length === 0) return;
-    }
-
-    // Still unresolved after retries → the background save likely failed
-    // (createAnnotation swallows its own error). Surface it instead of leaving a
-    // phantom "saved" word that can't be deleted.
-    if (pendingTemps.length > 0) {
-      console.warn('[YouTubeViewer] Saved word did not persist to server');
-      alert('단어 저장이 서버에 반영되지 않았을 수 있습니다. 새로고침 후 다시 확인해주세요.');
-    }
-  }, [id]);
-
-  const handleWordSaved = useCallback((tempAnnotation) => {
-    // Optimistic insert for instant "saved" feedback, then reconcile the temp
-    // id with the real server row.
-    setAnnotations(prev => [...prev, tempAnnotation]);
-    reconcileAnnotations();
-  }, [reconcileAnnotations]);
-
-  const handleWordDeleted = useCallback(async () => {
-    if (!existingAnnotationForWord) return;
-    const annId = existingAnnotationForWord.id;
-
-    // Not-yet-persisted temp row: never call the server (a temp-<ts> id would
-    // trigger a Postgres "invalid input syntax for type uuid" error). Just drop
-    // it locally.
-    if (typeof annId === 'string' && annId.startsWith('temp-')) {
-      setAnnotations(prev => prev.filter(a => a.id !== annId));
-      closeWordModal();
-      return;
-    }
-
-    try {
-      await deleteAnnotation(annId);
-      setAnnotations(prev => prev.filter(a => a.id !== annId));
-      closeWordModal();
-    } catch (err) {
-      console.error('[YouTubeViewer] Delete annotation error:', err);
-      alert('단어 삭제에 실패했습니다');
-      closeWordModal();
-    }
-  }, [existingAnnotationForWord, closeWordModal]);
-
-  const handleDelete = async () => {
+  // Deleting a source cannot be undone: ask once in the app's own sheet; a retry from the
+  // status line after a failure does not ask again.
+  const handleDelete = async ({ confirmed = false } = {}) => {
+    if (deleting) return;
+    if (!confirmed && !(await confirm({
+      title: '이 자료를 삭제할까요?',
+      message: '저장한 단어와 표현, 그 복습 기록도 함께 사라지고 되돌릴 수 없어요.',
+      confirmLabel: '삭제',
+      tone: 'danger',
+    }))) return;
+    setDeleting(true);
     try {
       await deleteSource(id);
       navigate('/');
     } catch (error) {
-      alert(error?.message || '삭제에 실패했습니다. 다시 시도해 주세요.');
+      setDeleting(false);
+      toast.show({
+        tone: 'error',
+        message: userFacingMessage(error, { fallback: '삭제하지 못했어요. 다시 시도해 주세요.' }),
+        action: { label: '다시 시도', onClick: () => handleDelete({ confirmed: true }) },
+      });
     }
   };
 
   const { currentSegmentIndex } = useCaptionSync(segments, currentTime);
 
-  // Chat integration.
-  // Instead of shipping the full transcript on every chat turn (thousands of
-  // tokens per message for long videos), send a sampled overview of the whole
-  // video plus the segments around the current playback position.
-  const CONTEXT_CHAR_BUDGET = 1500;
+  // Chat integration. Rather than the full transcript on every turn, send the
+  // captions around the playback position plus timestamped samples spread over
+  // the whole video, built when a message is sent.
+  const getChatContext = useCallback(
+    () => buildCaptionContext(segments, currentSegmentIndex, { stamp: formatTime }),
+    [segments, currentSegmentIndex],
+  );
 
-  const captionOverview = useMemo(() => {
-    if (segments.length === 0) return '';
-    const full = segments.map(s => s.text).join(' ');
-    if (full.length <= CONTEXT_CHAR_BUDGET) return full;
-    const step = Math.ceil(segments.length / 50);
-    return segments
-      .filter((_, i) => i % step === 0)
-      .map(s => s.text)
-      .join(' ')
-      .slice(0, CONTEXT_CHAR_BUDGET);
-  }, [segments]);
-
-  const captionContext = useMemo(() => {
-    if (segments.length === 0) return '';
-    const full = segments.map(s => s.text).join(' ');
-    // Short transcript: cheap enough to send whole.
-    if (full.length <= CONTEXT_CHAR_BUDGET) return full;
-
-    // Long transcript: overview + a window around the current position.
-    const idx = currentSegmentIndex >= 0 ? currentSegmentIndex : 0;
-    const from = Math.max(0, idx - 6);
-    const to = Math.min(segments.length, idx + 10);
-    const windowText = segments
-      .slice(from, to)
-      .map(s => `[${formatTime(s.start)}] ${s.text}`)
-      .join('\n');
-    return `[영상 전체 개요]\n${captionOverview}\n\n[현재 위치(${formatTime(segments[idx]?.start ?? 0)}) 부근 자막]\n${windowText}`;
-  }, [segments, currentSegmentIndex, captionOverview]);
-
-  const chatHook = useChat({ sourceId: id, sourceContext: captionContext, topicTitle: source?.title || '' });
+  const chatHook = useChat({ sourceId: id, sourceContext: getChatContext, topicTitle: source?.title || '', citationStyle: 'timestamp' });
 
   // Auto-pause video when chat panel opens
   const chatWasPlayingRef = useRef(false);
@@ -521,24 +752,72 @@ function VideoSourceViewer({ id }) {
   if (error || !source) {
     return (
       <div className="youtube-viewer-error">
-        <p>{error || '소스를 찾을 수 없습니다'}</p>
-        <button onClick={() => navigate('/')}>홈으로</button>
+        <p role="alert">{error || '자료를 찾지 못했어요'}</p>
+        <div className="youtube-viewer-error-actions">
+          {error && (
+            <button type="button" onClick={() => setReloadKey(k => k + 1)}>다시 시도</button>
+          )}
+          <button type="button" className="secondary" onClick={() => navigate('/')}>홈으로</button>
+        </div>
       </div>
     );
   }
 
+  // One status slot under the transport: slow mode's fallback notice first,
+  // then local status, then the (delayed) wait line. Bookmark results use the status line.
+  const slotNotice = gap.virtualNotice || statusNotice;
+
+  // ⋯ menu entries this page owns (the transport adds slower speeds and the
+  // bookmark itself). Destructive last.
+  const menuSections = [
+    {
+      label: '자막',
+      items: [
+        featureOn && hasWordTimeline && {
+          key: 'row-mode',
+          label: '호흡 단위로 나누기',
+          meta: '말이 쉬는 곳마다 줄을 나눠요',
+          kind: 'check',
+          checked: rowMode === 'chunks',
+          onSelect: () => {
+            const next = rowMode === 'chunks' ? 'cues' : 'chunks';
+            setRowMode(next);
+            setSetting(SETTINGS_KEYS.CAPTION_ROW_MODE, next);
+          },
+        },
+        canSide && {
+          key: 'layout-right', label: '자막을 오른쪽에', kind: 'radio',
+          checked: layout === 'right', onSelect: () => setLayout('right'),
+        },
+        canSide && {
+          key: 'layout-bottom', label: '자막을 아래에', kind: 'radio',
+          checked: layout !== 'right', onSelect: () => setLayout('bottom'),
+        },
+      ].filter(Boolean),
+    },
+    {
+      label: '자료',
+      items: [{
+        key: 'delete', label: deleting ? '삭제 중…' : '이 자료 삭제', tone: 'danger',
+        disabled: deleting, onSelect: () => handleDelete(),
+      }],
+    },
+  ];
+
   return (
     <div className="youtube-viewer">
       <header className="youtube-viewer-header">
-        <button className="back-button" onClick={() => navigate('/')}>←</button>
+        <button type="button" className="back-button" aria-label="뒤로" onClick={() => navigate('/')}>←</button>
         <h1 className="title">{source.title}</h1>
-        <button className="delete-button" onClick={() => setShowDeleteConfirm(true)}>삭제</button>
       </header>
 
-      <div className={`youtube-content layout-${layout}`} ref={containerRef}>
+      <div className={`youtube-content layout-${effectiveLayout}`} ref={containerRef}>
         <div
-          className="youtube-player-container"
-          style={{ '--player-height': `${playerHeight}%`, '--player-width': `${playerWidth}%` }}
+          className={`youtube-player-container${playerHeight !== null ? ' sized' : ''}`}
+          style={{
+            ...(playerHeight !== null && { '--player-height': `${playerHeight}%` }),
+            '--player-width': `${playerWidth}%`,
+          }}
         >
           {videoId && (
             <YouTube
@@ -548,13 +827,29 @@ function VideoSourceViewer({ id }) {
               onStateChange={onStateChange}
               onEnd={onEnd}
               onPlaybackRateChange={onPlaybackRateChange}
+              onError={handlePlayerError}
               className="youtube-player"
             />
           )}
           {/* While virtual-slow is active the video is muted and engine-driven.
               A transparent overlay blocks the embed's own controls, whose tap
-              would auto-unmute the player (double audio). */}
-          {gap.virtualActive && <div className="virtual-slow-overlay" aria-hidden="true" />}
+              would auto-unmute the player (double audio), and is itself the
+              play/pause control, so playback can always be stopped and restarted
+              (e.g. after the screen locked) without leaving slow mode. */}
+          {gap.virtualActive && (
+            <button
+              type="button"
+              className={`virtual-slow-overlay${slowPlayingOrLoading ? '' : ' is-paused'}`}
+              aria-label={slowPlayingOrLoading ? '일시정지' : '재생'}
+              onClick={toggleSlowPlayback}
+            >
+              {!slowPlayingOrLoading && (
+                <span className="virtual-slow-play" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 20 20"><path d="M6 3.5v13l11-6.5z" fill="currentColor" /></svg>
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* 영상/자막 크기 조절 핸들. 오른쪽 배치=세로 구분선(좌우 드래그),
@@ -568,61 +863,24 @@ function VideoSourceViewer({ id }) {
         </div>
 
         <div className="youtube-side">
-        <PlaybackBookmarkControl currentTime={displayTime}
+        <VideoTransport
+          currentTime={displayTime}
           duration={player.duration || source.youtube_data?.duration || 0}
-          onSeek={handleSeek} reading={readingBookmark} />
-        <div className="speed-control">
-          <span className="speed-label">속도</span>
-          <div className="speed-buttons">
-            {PLAYBACK_SPEEDS.map((speed) => {
-              const isVirtualLoading = gap.virtualActive && gap.virtualState === 'loading' && playbackRate === speed;
-              return (
-                <button
-                  key={speed}
-                  className={`speed-button ${playbackRate === speed ? 'active' : ''} ${isVirtualLoading ? 'loading' : ''}`}
-                  onClick={() => gap.requestRate(speed)}
-                  title={virtualEnabled && speed < 1 ? '또박또박 느리게 (원속 유지·간격 확장)' : undefined}
-                >
-                  {speed === 1 ? '1.0x' : `${speed}x`}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            className="layout-toggle"
-            onClick={() => setLayout((l) => (l === 'right' ? 'bottom' : 'right'))}
-            title={layout === 'right' ? '자막을 하단으로' : '자막을 오른쪽으로'}
-            aria-label={layout === 'right' ? '자막을 하단으로 이동' : '자막을 오른쪽으로 이동'}
-          >
-            {layout === 'right' ? (
-              /* 현재: 오른쪽 배치 (영상 좌 · 자막 우) */
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <rect x="2" y="3.5" width="14" height="11" rx="1.5" />
-                <line x1="11" y1="3.5" x2="11" y2="14.5" />
-              </svg>
-            ) : (
-              /* 현재: 하단 배치 (영상 상 · 자막 하) */
-              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <rect x="2" y="3.5" width="14" height="11" rx="1.5" />
-                <line x1="2" y1="10" x2="16" y2="10" />
-              </svg>
-            )}
-          </button>
-          {featureOn && hasWordTimeline && (
-            <button
-              className={`row-mode-toggle ${rowMode === 'chunks' ? 'active' : ''}`}
-              onClick={() => {
-                const next = rowMode === 'chunks' ? 'cues' : 'chunks';
-                setRowMode(next);
-                setSetting(SETTINGS_KEYS.CAPTION_ROW_MODE, next);
-              }}
-              title={rowMode === 'chunks' ? '원본 자막으로' : '호흡 단위로'}
-              aria-label={rowMode === 'chunks' ? '원본 자막으로' : '호흡 단위로'}
-            >
-              {rowMode === 'chunks' ? '호흡' : '원본'}
-            </button>
-          )}
-        </div>
+          onSeek={handleSeek}
+          reading={readingBookmark}
+          playing={transportShowsPlaying}
+          waiting={!!slowWait}
+          onTogglePlay={toggleTransport}
+          speeds={PLAYBACK_SPEEDS}
+          rate={playbackRate}
+          rateLoading={!!slowWait}
+          onRate={handleSpeedClick}
+          speedTitle={virtualEnabled ? slowSpeedTitle : undefined}
+          menuSections={menuSections}
+        />
+        {slotNotice
+          ? <p className="virtual-slow-notice" role="status">{slotNotice}</p>
+          : slowWait && <SlowLoadingNotice key={slowWait} kind={slowWait} />}
 
         {featureOn && source.type === 'youtube' && !hasWordTimeline && !upgradeDismissed && (
           <WhisperUpgradeBanner
@@ -633,6 +891,13 @@ function VideoSourceViewer({ id }) {
         )}
 
         <div className="captions-container">
+          {captionHint.shown && (
+            <FirstHint
+              className="above-captions"
+              lines={captionHintLines({ pointer: prefersPointerHints() })}
+              onClose={finishCaptionHint}
+            />
+          )}
           <CaptionDisplay
             // Remount on source change, row-mode toggle, AND a mid-session
             // upgrade flipping chunks on (useChunks), so the index-keyed
@@ -641,12 +906,19 @@ function VideoSourceViewer({ id }) {
             segments={rows}
             currentTime={displayTime}
             isPlaying={displayIsPlaying}
+            // Normal mode's clock is a 200ms poll, so the word highlight
+            // projects between polls; slow mode's engine clock ticks finely and
+            // doesn't advance linearly (gaps are stretched), so it is used as is.
+            clockRate={gap.virtualActive ? undefined : playbackRate}
+            scrubbing={scrubbing}
             onSeek={handleSeek}
             onWordLongPress={handleWordLongPress}
             onLineLongPress={handleLineLongPress}
-            onPressStart={handlePressStart}
+            onPressStart={handleCaptionPressStart}
             onPressEndNoMenu={handlePressEndNoMenu}
-            savedWords={savedWordsSet}
+            savedWords={savedWordMap}
+            focus={focusShown ? null : focus}
+            onFocusShown={markFocusShown}
             showTranslation={showCaptionTranslation}
             translationLang={translationLangCode}
           />
@@ -679,18 +951,6 @@ function VideoSourceViewer({ id }) {
 
       <ChatPanel chat={chatHook} sourceTitle={source?.title} />
 
-      {showDeleteConfirm && (
-        <div className="modal-overlay" onClick={() => setShowDeleteConfirm(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <h3>삭제 확인</h3>
-            <p>이 소스를 삭제하시겠습니까?</p>
-            <div className="modal-actions">
-              <button onClick={() => setShowDeleteConfirm(false)}>취소</button>
-              <button className="danger" onClick={handleDelete}>삭제</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

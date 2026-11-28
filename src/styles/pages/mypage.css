@@ -166,7 +166,7 @@
   min-height: 4px;
   /* 라벨(약 22px)이 컨테이너 하단을 차지하므로 그만큼 빼서 최대 막대가 넘치지 않게 */
   max-height: calc(100% - 22px);
-  background: linear-gradient(180deg, var(--color-signature) 0%, var(--color-signature-dark) 100%);
+  background: linear-gradient(180deg, var(--dust-orange) 0%, var(--dust-ink) 100%);
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   transition: height var(--transition-normal);
 }
@@ -202,6 +202,7 @@
 
 .menu-item {
   display: flex;
+  min-height: 52px;
   align-items: center;
   justify-content: space-between;
   width: 100%;
@@ -216,8 +217,22 @@
   border-bottom: 1px solid var(--color-accent);
 }
 
-.menu-item:hover {
+@media (hover: hover) and (pointer: fine) {
+  .menu-item:hover {
+    background-color: var(--color-base-sub-light);
+  }
+
+  .menu-item.logout-item:hover {
+    background-color: color-mix(in srgb, var(--color-error) 8%, transparent);
+  }
+}
+
+.menu-item:not(:disabled):active {
   background-color: var(--color-base-sub-light);
+}
+
+.menu-item.logout-item:not(:disabled):active {
+  background-color: color-mix(in srgb, var(--color-error) 10%, transparent);
 }
 
 .menu-item span {
@@ -235,6 +250,360 @@
   color: var(--color-error);
 }
 
-.menu-item.logout-item:hover {
-  background-color: rgba(255, 69, 58, 0.08);
+
+/* My Dictionary (mounted only on My Page): 44pt touch targets, one scroller per screen. */
+.mypage-screen .dictionary-tabs .tab-btn,
+.mypage-screen .add-word-btn {
+  min-height: 44px;
+}
+
+.mypage-screen .dictionary-item .delete-btn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex-shrink: 0;
+  /* The hit area grows into the row's padding; the glyph stays where it was. */
+  margin: -6px -8px -6px 0;
+}
+
+@media (pointer: coarse) {
+  .mypage-screen .dictionary-list {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* Saved forms of one word, under its base form: "go" · went 과거형 · goes 3인칭 단수 */
+.my-dictionary .item-forms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0 0 4px;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-sub);
+}
+
+.my-dictionary .item-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.my-dictionary .item-form-dot {
+  color: var(--color-text-light);
+}
+
+.my-dictionary .item-example {
+  margin-top: 4px;
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  color: var(--color-text-sub);
+}
+
+/* "3번 저장했어요 ›": opens the list of saves, each deletable on its own. */
+.my-dictionary .dictionary-occurrences-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin: 0 0 -8px -8px;
+  padding: 0 8px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--color-text-sub);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.my-dictionary .dictionary-occurrences-toggle .chevron {
+  display: inline-block;
+  color: var(--color-text-light);
+  transition: transform 200ms var(--dust-ease, ease-out);
+}
+
+.my-dictionary .dictionary-occurrences-toggle[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.my-dictionary .dictionary-occurrences-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.my-dictionary .dictionary-occurrences {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 4px 0 0;
+  border-top: 1px solid var(--color-accent);
+}
+
+.my-dictionary .dictionary-occurrence {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: 8px 0;
+}
+
+.my-dictionary .dictionary-occurrence + .dictionary-occurrence {
+  border-top: 1px solid var(--color-accent);
+}
+
+.my-dictionary .occurrence-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.my-dictionary .occurrence-word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.my-dictionary .occurrence-content .item-sentence {
+  margin-top: 2px;
+}
+
+.my-dictionary .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+/* Add-word / add-pattern sheets: 44pt buttons, 16px fields (no iOS focus zoom), visible focus. */
+.my-dictionary .add-word-modal {
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.my-dictionary .add-word-modal:focus-visible {
+  outline: none;
+}
+
+.my-dictionary .add-word-modal input,
+.my-dictionary .add-word-modal textarea {
+  font-size: max(16px, var(--font-base));
+}
+
+.my-dictionary .add-word-modal input:focus-visible,
+.my-dictionary .add-word-modal textarea:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.my-dictionary .add-word-modal .modal-buttons button {
+  min-height: 44px;
+  min-width: 64px;
+  padding: 0 var(--spacing-md);
+  font-size: var(--font-base);
+}
+
+.my-dictionary .dictionary-item .delete-btn:active,
+.my-dictionary .dictionary-occurrences-toggle:active {
+  background-color: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-dictionary .dictionary-occurrences-toggle .chevron {
+    transition: none;
+  }
+}
+
+/* ===========================================
+ * My Page / Settings headers: 44pt back and settings buttons
+ * =========================================== */
+.mypage-header .back-button,
+.settings-header .back-button,
+.mypage-header .settings-button {
+  min-width: 44px;
+  min-height: 44px;
+  margin: -6px -8px;
+  padding: 0 8px;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--color-text-sub);
+  font-size: var(--font-base);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mypage-header .back-button:focus-visible,
+.settings-header .back-button:focus-visible,
+.mypage-header .settings-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Keeps the title centred opposite the back button. */
+.settings-header .settings-header-spacer {
+  width: 44px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mypage-header .settings-button:hover {
+    color: var(--color-text);
+  }
+}
+
+/* ===========================================
+ * Settings
+ * =========================================== */
+.settings-screen .setting-row {
+  gap: var(--spacing-md);
+  min-height: 56px;
+}
+
+.settings-screen .setting-label,
+.settings-screen .setting-row label {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-base);
+  color: var(--color-text);
+}
+
+/* A switch-like row: the whole label is the 44pt target, the box itself reads at 22px. */
+.settings-screen .setting-row label[for] {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.settings-screen .setting-row input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--color-highlight);
+  cursor: pointer;
+}
+
+.settings-mode-group {
+  display: flex;
+  gap: 8px;
+}
+
+.settings-mode-button {
+  min-height: 44px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-sub);
+  font-size: var(--font-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.settings-mode-button.is-active {
+  background: var(--color-highlight);
+  color: var(--color-on-highlight);
+}
+
+.settings-mode-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.settings-mode-button:focus-visible,
+.settings-swatch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.settings-swatches {
+  display: flex;
+  gap: 14px;
+  /* The swatches' -7px margins sit inside the row's padding. */
+  margin-right: 7px;
+}
+
+.settings-swatch {
+  width: 44px;
+  height: 44px;
+  margin: -7px;
+  padding: 7px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-swatch > span {
+  display: block;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text) 15%, transparent);
+  transition: transform 100ms ease-out;
+}
+
+.settings-swatch.is-active > span {
+  border-color: var(--color-text);
+  box-shadow: 0 0 0 2px var(--color-base-sub);
+}
+
+.settings-swatch:not(:disabled):active > span {
+  transform: scale(0.92);
+}
+
+.settings-screen .section-header {
+  min-height: 52px;
+}
+
+.settings-screen :is(form.section-content, .section-content form) button[type="submit"] {
+  min-height: 44px;
+  padding: 0 var(--spacing-lg);
+  color: var(--color-on-highlight);
+  font-size: var(--font-base);
+}
+
+.settings-screen .info-content a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  align-self: flex-start;
+}
+
+.settings-screen .danger-button,
+.settings-screen .logout-button {
+  min-height: 52px;
+}
+
+.settings-screen .danger-button:active:not(:disabled) {
+  background-color: color-mix(in srgb, var(--color-error) 10%, transparent);
+}
+
+.settings-screen .logout-button:active:not(:disabled),
+.settings-screen .section-header:active {
+  background-color: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-mode-button,
+  .settings-swatch > span {
+    transition: none;
+  }
 }

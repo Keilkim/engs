@@ -1,5 +1,7 @@
 // Gemini word lookup: the prompt, and turning its JSON reply into the
-// plain-string `definition` that annotations and review cards store.
+// plain-string `definition` that annotations and review cards store, plus the
+// word's dictionary form ("went" → go, past).
+import { WORD_FORMS } from '../../utils/lemmaForms.js';
 
 const OTHER_MEANINGS_LABEL = {
   Korean: '다른 뜻',
@@ -13,9 +15,10 @@ const MAX_SENTENCE_CHARS = 500;
 
 export function buildWordLookupPrompt(word, sentence, langName) {
   const context = typeof sentence === 'string' ? sentence.trim().slice(0, MAX_SENTENCE_CHARS) : '';
-  const meaningRule = context
+  const meaningRule = (context
     ? 'the meaning of the word AS USED IN THE SENTENCE (not a generic list of senses)'
-    : 'its most common meaning';
+    : 'its most common meaning')
+    + ', given for its dictionary form in "lemma" (for "went", the meaning of "go"), not as a conjugated translation';
   const expressionRule = context
     ? `if, in the sentence, the word is part of an idiom, phrasal verb or fixed collocation, give its dictionary form in "phrase" (use A/B for variable parts, e.g. "take A into account") and its meaning in ${langName}. Otherwise null.`
     : 'null.';
@@ -30,6 +33,8 @@ RULES:
 - "phonetic": IPA between slashes, e.g. "/əˈkaʊnt/".
 - "expression": ${expressionRule}
 - "otherMeanings": up to 2 other common meanings in ${langName}, different from "meaning". Empty array if none.
+- "lemma": the dictionary headword of this word${context ? ' as used in the sentence' : ''} (e.g. "went" → "go", "mice" → "mouse", "better" → "good"). The word itself if it is not inflected.
+- "form": how the word is inflected from "lemma", exactly one of ${WORD_FORMS.map(form => `"${form}"`).join(', ')}. "base" if it is not inflected.
 
 Return ONLY valid JSON, no markdown:
 {
@@ -37,11 +42,33 @@ Return ONLY valid JSON, no markdown:
   "partOfSpeech": "...",
   "meaning": "...",
   "expression": { "phrase": "...", "meaning": "..." },
-  "otherMeanings": ["..."]
+  "otherMeanings": ["..."],
+  "lemma": "...",
+  "form": "..."
 }`;
 }
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+// A headword is a word or a short phrase of letters ("look up", "mother-in-law").
+const LEMMA_SHAPE = /^\p{L}[\p{L}'’ -]*$/u;
+const MAX_LEMMA_WORDS = 4;
+
+/**
+ * The reply's base form, checked. `form: 'base'` is kept as an explicit "not
+ * inflected" so later code can tell it from a reply (or a legacy row) that
+ * says nothing; { lemma: '', form: '' } means the reply had nothing usable.
+ */
+export function readWordForm(data, word = '') {
+  const form = WORD_FORMS.includes(data?.form) ? data.form : '';
+  const raw = text(data?.lemma).replace(/\s+/g, ' ');
+  const lemma = LEMMA_SHAPE.test(raw) && raw.split(' ').length <= MAX_LEMMA_WORDS ? raw : '';
+  if (form === 'base' || (lemma && word && same(lemma, text(word)))) return { lemma: '', form: 'base' };
+  // An inflection without the word it inflects says nothing useful.
+  if (!lemma) return { lemma: '', form: '' };
+  return { lemma, form };
+}
 
 /**
  * Format a parsed Gemini reply, e.g.
@@ -49,8 +76,9 @@ const text = (value) => (typeof value === 'string' ? value.trim() : '');
  *   ▸ take A into account: A를 고려하다
  *   다른 뜻: 계좌, 설명
  * Returns null when the reply has no usable meaning (caller falls back).
+ * `word` is the looked-up surface form, to recognise a lemma equal to it.
  */
-export function formatWordDefinition(data, translationLang = 'Korean') {
+export function formatWordDefinition(data, translationLang = 'Korean', word = '') {
   const meaning = text(data?.meaning);
   if (!meaning) return null;
 
@@ -70,5 +98,5 @@ export function formatWordDefinition(data, translationLang = 'Korean') {
     lines.push(`${label}: ${others.join(', ')}`);
   }
 
-  return { phonetic: text(data.phonetic), definition: lines.join('\n') };
+  return { phonetic: text(data.phonetic), definition: lines.join('\n'), ...readWordForm(data, word) };
 }

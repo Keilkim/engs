@@ -5,6 +5,7 @@ import { TranslationProvider } from './i18n';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import BuddyLoader from './components/BuddyLoader';
+import { FeedbackProvider } from './components/feedback';
 import ThemeSwitcher from './components/dev/ThemeSwitcher'; // dev-only theme preview + auth bypass
 
 // Lazy-loaded pages
@@ -34,6 +35,7 @@ function App() {
   return (
     <ErrorBoundary>
       <TranslationProvider>
+      <FeedbackProvider>
         <AuthProvider>
           <BrowserRouter>
           <Suspense fallback={<BuddyLoader fullScreen />}>
@@ -112,6 +114,7 @@ function App() {
           </Suspense>
           </BrowserRouter>
         </AuthProvider>
+      </FeedbackProvider>
       </TranslationProvider>
       {import.meta.env.DEV && <ThemeSwitcher />}
     </ErrorBoundary>

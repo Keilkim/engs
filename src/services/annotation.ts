@@ -3,7 +3,9 @@ import { safeJsonParse } from '../utils/errors';
 import { localDateString } from '../utils/dateUtils';
 import { captureSessionScope, assertSessionScope } from './sessionScope.js';
 import { createAnnotationWriter } from './annotationWriter.js';
-import type { Annotation, SelectionRect, BBox } from '../types';
+import { noteReviewItemsChanged } from './homeCache.js';
+import { vocabularyKey, needsInference, findSameVocabulary, baseWordOf, reviewCardHeir } from './vocabularyKey.js';
+import type { Annotation, SelectionRect } from '../types';
 
 function parseAnalysis(value: string | null | undefined): Record<string, unknown> {
   const parsed = safeJsonParse<unknown>(value, {});
@@ -12,6 +14,9 @@ function parseAnalysis(value: string | null | undefined): Record<string, unknown
     : {};
 }
 
+// Writes re-check the login with the Auth server. Reads use the local session snapshot:
+// RLS already scopes every row to the caller, and getUser() holds the auth lock for a
+// network round trip, which serialized the parallel dictionary/viewer reads behind it.
 async function requireSessionUser() {
   const scope = await captureSessionScope();
   const { data: { user }, error } = await supabase.auth.getUser();
@@ -64,16 +69,26 @@ function hasReviewableAnalysis(aiAnalysisJson: string | null | undefined): boole
   return false;
 }
 
-export async function getAnnotations(sourceId: string): Promise<Annotation[]> {
-  const { data, error } = await supabase
-    .from('annotations')
-    .select('*')
-    .eq('source_id', sourceId)
-    .order('created_at', { ascending: true })
-    .limit(500);
+// Pen strokes and reading bookmarks share this table, so a fixed cap would push a
+// busy source's newest highlights out of the window. Read every row in pages
+// (each page stays under the server's max-rows cap) until a short page arrives.
+const ANNOTATION_PAGE = 500;
 
-  if (error) throw error;
-  return data as Annotation[];
+export async function getAnnotations(sourceId: string): Promise<Annotation[]> {
+  const rows: Annotation[] = [];
+  for (let offset = 0; ; offset += ANNOTATION_PAGE) {
+    const { data, error } = await supabase
+      .from('annotations')
+      .select('*')
+      .eq('source_id', sourceId)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }) // stable order across page boundaries
+      .range(offset, offset + ANNOTATION_PAGE - 1);
+
+    if (error) throw error;
+    rows.push(...((data || []) as Annotation[]));
+    if (!data || data.length < ANNOTATION_PAGE) return rows;
+  }
 }
 
 interface CreateAnnotationInput {
@@ -85,20 +100,194 @@ interface CreateAnnotationInput {
   memo_content?: string | null;
 }
 
-export async function createAnnotation(annotation: CreateAnnotationInput): Promise<Annotation> {
-  return writeAnnotation(
-    annotation,
-    annotation.type === 'highlight' && hasReviewableAnalysis(annotation.ai_analysis_json),
-  );
+type InferLemma = (word: string, sentence: string) => { lemma: string; form: string };
+
+// The NLP tagger is loaded only when a row predates stored base forms.
+let inferLoader: Promise<InferLemma> | null = null;
+const loadInfer = () => {
+  inferLoader ??= import('../utils/lemma.js').then(module => module.inferLemma as InferLemma);
+  return inferLoader;
+};
+// Base-form keys inferred for legacy rows, by annotation id (they never change).
+const inferredKeys = new Map<string, string>();
+
+const SCAN_PAGE = 500;
+
+// Annotations hidden on screen while their delete waits out the undo window
+// (useUndoableDelete). Until the delete runs or is taken back, they are not the learner's
+// entry for a word: saving that word again gets its own review card, and a card one of
+// them owns is not handed to another of them.
+const pendingDeletes = new Set<string>();
+
+/** Marks (`on`) or clears annotations whose undoable delete is waiting. */
+export function markAnnotationDeletesPending(ids: Array<string | number>, on: boolean) {
+  for (const id of ids) {
+    if (on) pendingDeletes.add(String(id));
+    else pendingDeletes.delete(String(id));
+  }
 }
 
-export async function deleteAnnotation(id: string): Promise<void> {
-  const { error } = await supabase
-    .from('annotations')
-    .delete()
-    .eq('id', id);
+// Every vocabulary word of this learner, oldest first, and every review card's owner.
+function readVocabularyAndCards(scope: { userId: string; signal?: AbortSignal }, { activeOnly = true } = {}) {
+  return Promise.all([
+    readAll(() => supabase
+      .from('annotations')
+      .select('id, selected_text, ai_analysis_json')
+      .eq('user_id', scope.userId)
+      .eq('type', 'highlight')
+      .ilike('ai_analysis_json', '%"isVocabulary":true%'), scope.signal),
+    readAll(() => {
+      const query = supabase
+        .from('review_items')
+        .select('annotation_id, status')
+        .eq('user_id', scope.userId);
+      return activeOnly ? query.eq('status', 'active') : query;
+    }, scope.signal),
+  ]);
+}
 
+// Every row of a small per-user listing, in stable pages.
+async function readAll(query: () => any, signal?: AbortSignal): Promise<any[]> {
+  const rows = [];
+  for (let offset = 0; ; offset += SCAN_PAGE) {
+    let request = query().order('id', { ascending: true }).range(offset, offset + SCAN_PAGE - 1);
+    if (signal) request = request.abortSignal(signal);
+    const { data, error } = await request;
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < SCAN_PAGE) return rows;
+  }
+}
+
+/**
+ * A saved word of this learner that is the same dictionary entry as `key` and still
+ * has an active review card, or null. Two light reads (word text, active card ids):
+ * a learner has hundreds of these, not millions.
+ */
+async function findActiveVocabulary(key: string, scope: { userId: string; signal?: AbortSignal }) {
+  const [words, reviews] = await readVocabularyAndCards(scope);
+  const active = new Set(reviews.map(review => String(review.annotation_id)));
+  const candidates = words.filter(row => active.has(String(row.id)) && !pendingDeletes.has(String(row.id)));
+  // Stored keys and plain spellings first; the tagger only for what is left.
+  const direct = findSameVocabulary(key, candidates);
+  if (direct) return direct;
+  const legacy = candidates.filter(row => needsInference(parseAnalysis(row.ai_analysis_json)));
+  if (!legacy.length) return null;
+  return findSameVocabulary(key, legacy, await loadInfer(), inferredKeys);
+}
+
+export interface SaveAnnotationResult {
+  annotation: Annotation;
+  /** Base word of the entry the dictionary already had; '' when this save made a new one. */
+  alreadySaved: string;
+}
+
+/**
+ * Saves the annotation. A vocabulary word whose base word ("went" → go) is already in the
+ * learner's dictionary with an active review card is still saved, so it is marked on this
+ * page, but gets no second review card. New words store their key as analysis.lemmaKey.
+ */
+export async function saveAnnotation(annotation: CreateAnnotationInput): Promise<SaveAnnotationResult> {
+  const reviewable = annotation.type === 'highlight' && hasReviewableAnalysis(annotation.ai_analysis_json);
+  const analysis = reviewable ? parseAnalysis(annotation.ai_analysis_json) : null;
+  let input = annotation;
+  let key = '';
+  if (analysis?.isVocabulary === true) {
+    key = vocabularyKey(analysis, annotation.selected_text, needsInference(analysis) ? await loadInfer() : undefined);
+    if (key && analysis.lemmaKey !== key) {
+      input = { ...annotation, ai_analysis_json: JSON.stringify({ ...analysis, lemmaKey: key }) };
+    }
+  }
+  let alreadySaved = '';
+  const needsReview = key
+    ? async (scope: { userId: string; signal?: AbortSignal }) => {
+      let match = null;
+      try {
+        match = await findActiveVocabulary(key, scope);
+      } catch (error) {
+        // An unanswered check must not lose the card: save as a new entry.
+        if (scope.signal?.aborted) throw error;
+      }
+      alreadySaved = match ? baseWordOf(key) : '';
+      return !match;
+    }
+    : reviewable;
+  try {
+    return { annotation: await writeAnnotation(input, needsReview), alreadySaved };
+  } finally {
+    // Even a failed save may have added (then compensated) a review card.
+    if (reviewable) noteReviewItemsChanged();
+  }
+}
+
+export async function createAnnotation(annotation: CreateAnnotationInput): Promise<Annotation> {
+  return (await saveAnnotation(annotation)).annotation;
+}
+
+/**
+ * Only the first save of a word owns its review card, and the card cascades with it. Before
+ * that save is deleted, move an active card to the oldest other save of the same entry, so
+ * "went" keeps "go"'s review (and its schedule) when "go" is deleted. Best effort: when it
+ * cannot run, the delete goes ahead as before.
+ */
+async function handOverReviewCard(id: string) {
+  const scope = await captureSessionScope();
+  const { data: card, error: cardError } = await supabase
+    .from('review_items')
+    .select('id')
+    .eq('user_id', scope.userId)
+    .eq('annotation_id', id)
+    .eq('status', 'active')
+    .limit(1)
+    .maybeSingle();
+  if (cardError) throw cardError;
+  if (!card) return;
+  const { data: row, error: rowError } = await supabase
+    .from('annotations')
+    .select('id, type, selected_text, ai_analysis_json')
+    .eq('id', id)
+    .maybeSingle();
+  if (rowError) throw rowError;
+  const analysis = parseAnalysis(row?.ai_analysis_json);
+  if (!row || row.type !== 'highlight' || analysis.isVocabulary !== true) return;
+  const [words, cards] = await readVocabularyAndCards(scope, { activeOnly: false });
+  const legacy = needsInference(analysis) || words.some(word => needsInference(parseAnalysis(word.ai_analysis_json)));
+  const infer = legacy ? await loadInfer() : undefined;
+  const key = vocabularyKey(analysis, row.selected_text, needsInference(analysis) ? infer : undefined);
+  const heir = reviewCardHeir(key, id, words, cards, { leaving: pendingDeletes, infer, cache: inferredKeys });
+  if (!heir) return;
+  assertSessionScope(scope);
+  const { error } = await supabase
+    .from('review_items')
+    .update({ annotation_id: heir.id })
+    .eq('id', card.id)
+    .eq('user_id', scope.userId);
   if (error) throw error;
+}
+
+// Review cards show the annotation and cascade with it, so both writes below
+// retire anything read from the review queue before them.
+export async function deleteAnnotation(id: string): Promise<void> {
+  try {
+    try {
+      await handOverReviewCard(String(id));
+    } catch (error) {
+      console.warn('[annotation] review card was not handed over:', error);
+    }
+    // Row security turns a delete without a valid login into "nothing matched" with no
+    // error, so the deleted row is read back: no row means the word is still there.
+    const { data, error } = await supabase
+      .from('annotations')
+      .delete()
+      .eq('id', id)
+      .select('id');
+
+    noteReviewItemsChanged();
+    if (error) throw error;
+    if (!data?.length) throw new Error('The annotation was not deleted.');
+  } finally {
+    pendingDeletes.delete(String(id));
+  }
 }
 
 export async function updateAnnotation(id: string, updates: Partial<Annotation>) {
@@ -109,6 +298,7 @@ export async function updateAnnotation(id: string, updates: Partial<Annotation>)
     .select()
     .single();
 
+  noteReviewItemsChanged();
   if (error) throw error;
   return data as Annotation;
 }
@@ -134,7 +324,7 @@ async function createReviewItem(annotationId: number, userId: string): Promise<v
 }
 
 export async function getVocabulary(): Promise<Annotation[]> {
-  const scope = await requireSessionUser();
+  const scope = await captureSessionScope();
 
   // 서버측에서 vocabulary만 필터: 펜 스트로크(ai_analysis_json=null) 등이
   // limit 창을 잠식해 저장 단어가 사전에서 사라지는 것을 방지한다.
@@ -171,44 +361,59 @@ export async function createVocabularyItem(
   });
 }
 
-export async function getVocabularyWithSource() {
-  const scope = await requireSessionUser();
+// The dictionary lists show text only — never selection_rect, which on a grammar save holds
+// every word's OCR box — and read to the end: a fixed cap silently hid the oldest saves.
+const DICTIONARY_COLUMNS = 'id, source_id, selected_text, ai_analysis_json, memo_content, created_at, sources(title)';
+const DICTIONARY_PAGE = 500;
+
+// Newest first, in stable pages; `limit` is for callers that only want the newest few.
+async function readDictionary(query: () => any, limit = Infinity): Promise<any[]> {
+  const rows = [];
+  for (let offset = 0; offset < limit; offset += DICTIONARY_PAGE) {
+    const size = Math.min(DICTIONARY_PAGE, limit - offset);
+    const { data, error } = await query()
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + size - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < size) break;
+  }
+  return rows;
+}
+
+export async function getVocabularyWithSource({ limit = Infinity }: { limit?: number } = {}) {
+  const scope = await captureSessionScope();
 
   // 서버측에서 vocabulary만 필터 (getVocabulary와 동일한 이유)
-  const { data, error } = await supabase
+  const data = await readDictionary(() => supabase
     .from('annotations')
-    .select('*, sources(title)')
+    .select(DICTIONARY_COLUMNS)
     .eq('user_id', scope.userId)
     .eq('type', 'highlight')
-    .ilike('ai_analysis_json', '%"isVocabulary":true%')
-    .order('created_at', { ascending: false })
-    .limit(200);
+    .ilike('ai_analysis_json', '%"isVocabulary":true%'), limit);
 
   assertSessionScope(scope);
-  if (error) throw error;
 
-  return (data || []).filter(item => {
+  return data.filter(item => {
     const json = parseAnalysis(item.ai_analysis_json);
     return json.isVocabulary === true;
   });
 }
 
-export async function getGrammarPatterns() {
-  const scope = await requireSessionUser();
+export async function getGrammarPatterns({ limit = Infinity }: { limit?: number } = {}) {
+  const scope = await captureSessionScope();
 
-  const { data, error } = await supabase
+  const data = await readDictionary(() => supabase
     .from('annotations')
-    .select('*, sources(title)')
+    .select(DICTIONARY_COLUMNS)
     .eq('user_id', scope.userId)
     .eq('type', 'highlight')
-    .ilike('ai_analysis_json', '%"type":"grammar"%')
-    .order('created_at', { ascending: false })
-    .limit(200);
+    .ilike('ai_analysis_json', '%"type":"grammar"%'), limit);
 
   assertSessionScope(scope);
-  if (error) throw error;
 
-  return (data || []).filter(item => {
+  return data.filter(item => {
     const json = parseAnalysis(item.ai_analysis_json);
     return json.type === 'grammar';
   });
@@ -221,22 +426,21 @@ export async function addManualVocabulary(word: string, definition: string) {
 // Sentence pattern functions
 
 export async function getSentencePatterns(): Promise<Annotation[]> {
-  const scope = await requireSessionUser();
+  const scope = await captureSessionScope();
 
-  const { data, error } = await supabase
+  // Filtered on the server: manually added words are source-less too and used to fill
+  // a fixed window before the patterns were even looked at.
+  const data = await readDictionary(() => supabase
     .from('annotations')
     .select('*')
     .eq('user_id', scope.userId)
     .eq('type', 'highlight')
     .is('source_id', null)
-    .not('ai_analysis_json', 'is', null)
-    .order('created_at', { ascending: false })
-    .limit(100);
+    .ilike('ai_analysis_json', '%"type":"sentence_pattern"%'));
 
   assertSessionScope(scope);
-  if (error) throw error;
 
-  return (data || []).filter(item => {
+  return data.filter(item => {
     const json = parseAnalysis(item.ai_analysis_json);
     return json.type === 'sentence_pattern';
   }) as Annotation[];
@@ -261,87 +465,4 @@ export async function createSentencePattern(
 
 export async function deleteSentencePattern(id: string): Promise<void> {
   return deleteAnnotation(id);
-}
-
-// Pen stroke types
-
-interface PenStrokeData {
-  points: Array<{ x: number; y: number }>;
-  color: string;
-  strokeWidth: number;
-  bounds: BBox;
-  page: number;
-}
-
-interface PenStroke extends PenStrokeData {
-  id: number;
-  createdAt: string;
-}
-
-export async function getPenStrokes(sourceId: string): Promise<PenStroke[]> {
-  const { data, error } = await supabase
-    .from('annotations')
-    .select('*')
-    .eq('source_id', sourceId)
-    .eq('type', 'highlight')
-    .order('created_at', { ascending: true });
-
-  if (error) throw error;
-
-  return (data || []).reduce<PenStroke[]>((acc, item) => {
-    const rect = safeJsonParse(item.selection_rect, {} as SelectionRect);
-    if (rect.type === 'pen_stroke') {
-      acc.push({
-        id: item.id,
-        points: rect.points!,
-        color: rect.color!,
-        strokeWidth: rect.strokeWidth!,
-        bounds: rect.bounds as unknown as BBox,
-        page: rect.page!,
-        createdAt: item.created_at,
-      });
-    }
-    return acc;
-  }, []);
-}
-
-export async function createPenStroke(sourceId: string, strokeData: PenStrokeData): Promise<PenStroke> {
-  const selectionRect = JSON.stringify({
-    type: 'pen_stroke',
-    points: strokeData.points,
-    color: strokeData.color,
-    strokeWidth: strokeData.strokeWidth,
-    bounds: strokeData.bounds,
-    page: strokeData.page,
-  });
-
-  const data = await createAnnotation({
-    source_id: sourceId,
-    type: 'highlight',
-    selected_text: null,
-    ai_analysis_json: null,
-    selection_rect: selectionRect,
-  });
-
-  const rect = safeJsonParse(data.selection_rect, {} as SelectionRect);
-  return {
-    id: data.id,
-    points: rect.points!,
-    color: rect.color!,
-    strokeWidth: rect.strokeWidth!,
-    bounds: rect.bounds as unknown as BBox,
-    page: rect.page!,
-    createdAt: data.created_at,
-  };
-}
-
-export async function deletePenStrokes(strokeIds: string[]): Promise<void> {
-  if (!strokeIds || strokeIds.length === 0) return;
-
-  const { error } = await supabase
-    .from('annotations')
-    .delete()
-    .in('id', strokeIds);
-
-  if (error) throw error;
 }

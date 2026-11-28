@@ -1,10 +1,12 @@
 import { supabase, uploadStorageObject } from './supabase';
-import type { Source, SourceListItem, OcrData, YouTubeData, CaptionsData, CaptionSegment } from '../types';
+import type { Source, OcrData, YouTubeData, CaptionsData, CaptionSegment } from '../types';
 import { candidateId } from '../lib/discover-core/rank';
 import { apiFetch } from './apiFetch';
 import { readBlobAsDataURL } from '../utils/abort';
 import { createCaptionCache } from './captionCache';
+import { classifyMediaUrl } from '../lib/mediaUrl.js';
 import { captureSessionScope, assertSessionScope, subscribeSessionScope } from './sessionScope';
+import { noteSourceChange, noteSourceCreated, noteSourceDeleted } from './homeCache';
 
 const STORAGE_BUCKET = 'sources';
 type SessionScope = Awaited<ReturnType<typeof captureSessionScope>>;
@@ -47,27 +49,123 @@ export function storagePathFromPublicUrl(
   }
 }
 
-export async function getSources(): Promise<SourceListItem[]> {
-  const { data, error } = await supabase
-    .from('sources')
-    .select('id, title, type, pinned, created_at, last_accessed, thumbnail, screenshot')
-    .order('created_at', { ascending: false });
+// The API caps every response (1000 rows by default), so one unbounded select silently
+// drops whatever falls past it. List reads go in stable pages until a short page arrives.
+const LIST_PAGE = 500;
 
-  if (error) throw error;
-  return data as SourceListItem[];
+async function readAllRows<T>(query: () => any): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += LIST_PAGE) {
+    const { data, error } = await query().range(offset, offset + LIST_PAGE - 1);
+    if (error) throw error;
+    rows.push(...((data || []) as T[]));
+    if (!data || data.length < LIST_PAGE) return rows;
+  }
+}
+
+/**
+ * One row of the library list: text only. Previews come separately and only for
+ * the rows a screen has not cached (getSourceThumbnails), so listing never pulls
+ * an inline image. file_path lets the grid recognise video links (e.g. Instagram
+ * posts saved as 'url'); video_id gives a YouTube card its still without a read.
+ */
+export interface SourceListRow {
+  id: number;
+  title: string;
+  type: Source['type'];
+  pinned: boolean;
+  created_at: string;
+  last_accessed: string | null;
+  file_path: string | null;
+  video_id: string | null;
+  /** Present only when the list was read with `withThumbnails`. */
+  thumbnail?: string | null;
+}
+
+export const SOURCE_LIST_COLUMNS = 'id, title, type, pinned, created_at, last_accessed, file_path, video_id:youtube_data->>video_id';
+
+// Home and the discovery shelf ask for the list at the same moment; one request serves both.
+let listing: { userId: string; withThumbnails: boolean; promise: Promise<SourceListRow[]> } | null = null;
+
+/**
+ * `withThumbnails` also reads the thumbnail column. Only callers that know no inline
+ * previews are left (Home, once its backfill has finished) ask for it, so the list
+ * never pulls an inline image. A request already in flight is shared when it carries
+ * at least what the caller needs.
+ */
+export async function getSources({ withThumbnails = false }: { withThumbnails?: boolean } = {}): Promise<SourceListRow[]> {
+  const scope = await captureSessionScope();
+  assertSessionScope(scope);
+  if (listing?.userId === scope.userId && (listing.withThumbnails || !withThumbnails)) return listing.promise;
+  const request = {
+    userId: scope.userId,
+    withThumbnails,
+    promise: readAllRows<SourceListRow>(() => supabase
+      .from('sources')
+      .select(withThumbnails ? `${SOURCE_LIST_COLUMNS}, thumbnail` : SOURCE_LIST_COLUMNS)
+      .eq('user_id', scope.userId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .abortSignal(scope.signal))
+      .then(rows => { assertSessionScope(scope); return rows; }),
+  };
+  listing = request;
+  request.promise.then(
+    () => { if (listing === request) listing = null; },
+    () => { if (listing === request) listing = null; },
+  );
+  return request.promise;
+}
+
+// After a write, a list read already in flight may predate it: the next caller
+// starts a new one instead of sharing it.
+function dropListing() {
+  listing = null;
+}
+
+const THUMBNAIL_BATCH = 50;
+
+/**
+ * Card previews for the given ids, by id: the stored thumbnail, else (rows saved
+ * before thumbnails were files) the inline screenshot, else null. Ids that no
+ * longer exist are absent from the result.
+ */
+export async function getSourceThumbnails(ids: Array<string | number>): Promise<Record<string, string | null>> {
+  const wanted = [...new Set(ids.map(String))];
+  if (wanted.length > THUMBNAIL_BATCH) throw new Error(`At most ${THUMBNAIL_BATCH} previews per request`);
+  if (!wanted.length) return {};
+  const scope = await captureSessionScope();
+  assertSessionScope(scope);
+  const read = async (columns: string, list: string[]) => {
+    const { data, error } = await supabase.from('sources').select(columns)
+      .eq('user_id', scope.userId).in('id', list).abortSignal(scope.signal);
+    assertSessionScope(scope);
+    if (error) throw error;
+    return (data || []) as unknown as Array<Record<string, any>>;
+  };
+  const found: Record<string, string | null> = {};
+  const missing: string[] = [];
+  for (const row of await read('id, thumbnail', wanted)) {
+    if (row.thumbnail) found[String(row.id)] = row.thumbnail;
+    else missing.push(String(row.id));
+  }
+  if (missing.length) {
+    for (const row of await read('id, screenshot', missing)) found[String(row.id)] = row.screenshot || null;
+  }
+  return found;
 }
 
 // Build the set of discovery candidate-ids the user ALREADY has in their library,
 // so the discovery shelf never recommends something already saved. Keys match the
 // discover-core candidateId() format: yt:<video_id>, web:<hash>, pdf:<hash>.
 export async function getSavedExternalKeys(): Promise<Set<string>> {
-  const { data, error } = await supabase
+  const data = await readAllRows<{ type: string; file_path: string | null; youtube_data: YouTubeData | null }>(() => supabase
     .from('sources')
-    .select('type, file_path, youtube_data');
-  if (error) throw error;
+    .select('type, file_path, youtube_data')
+    .order('id', { ascending: true }));
 
   const keys = new Set<string>();
-  for (const row of (data || []) as Array<{ type: string; file_path: string | null; youtube_data: YouTubeData | null }>) {
+  for (const row of data) {
     if (row.type === 'youtube') {
       const vid = row.youtube_data?.video_id;
       if (vid) keys.add(candidateId({ kind: 'youtube', videoId: vid }));
@@ -75,26 +173,91 @@ export async function getSavedExternalKeys(): Promise<Set<string>> {
     }
     const fp = row.file_path;
     if (!fp || !/^https?:\/\//i.test(fp)) continue; // only external URLs can collide with candidates
-    if (row.type === 'pdf') keys.add(candidateId({ kind: 'pdf', url: fp }));
+    // A video saved as a page (legacy screenshot) is still that video for dedup.
+    const media = classifyMediaUrl(fp);
+    if (media?.provider === 'youtube') keys.add(candidateId({ kind: 'youtube', videoId: media.id }));
+    else if (row.type === 'pdf') keys.add(candidateId({ kind: 'pdf', url: fp }));
     else keys.add(candidateId({ kind: 'web', url: fp })); // url / screenshot
   }
   return keys;
 }
 
-export async function getSource(id: string): Promise<Source> {
+// `columns` lets a screen skip heavy columns it never reads (e.g. the document
+// viewer has no use for captions_data).
+export async function getSource(id: string, columns = '*'): Promise<Source> {
+  const warm = takeWarmSource(id);
+  if (warm) {
+    const row = await warm.catch(() => null);
+    if (row) return row;
+  }
   const { data, error } = await supabase
     .from('sources')
-    .select('*')
+    .select(columns)
     .eq('id', id)
     .single();
 
   if (error) throw error;
+  return data as unknown as Source;
+}
 
-  console.log('[DB] getSource returned ocr_data:', data.ocr_data ?
-    `${data.ocr_data.pages?.length} pages, first page: ${data.ocr_data.pages?.[0]?.words?.length || 0} words` :
-    'null or undefined');
+// Opening a source starts reading it on press, so the viewer's own read (a moment
+// later, after navigation and its code load) finds the row already on its way.
+// One full row ('*' is a superset of every viewer's columns), used once and only
+// while fresh; any write to the row or an account change drops it.
+const WARM_SOURCE_MS = 15_000;
+const warmSources = new Map<string, { at: number; promise: Promise<Source> }>();
 
-  return data as Source;
+function takeWarmSource(id: string | number) {
+  const key = String(id);
+  const entry = warmSources.get(key);
+  warmSources.delete(key);
+  return entry && Date.now() - entry.at < WARM_SOURCE_MS ? entry.promise : null;
+}
+
+function dropWarmSource(id: string | number) {
+  warmSources.delete(String(id));
+}
+
+export function prefetchSource(id: string | number): void {
+  const key = String(id);
+  const entry = warmSources.get(key);
+  if (entry && Date.now() - entry.at < WARM_SOURCE_MS) return;
+  const warm = {
+    at: Date.now(),
+    promise: (async () => {
+      const scope = await captureSessionScope();
+      const { data, error } = await supabase.from('sources').select('*')
+        .eq('id', key).eq('user_id', scope.userId).abortSignal(scope.signal).single();
+      assertSessionScope(scope);
+      if (error) throw error;
+      return data as unknown as Source;
+    })(),
+  };
+  warm.promise.catch(() => { if (warmSources.get(key) === warm) warmSources.delete(key); });
+  warmSources.set(key, warm);
+}
+
+/**
+ * Best-effort "last opened" stamp for Home's 이어서 학습하기 card. Writes one column
+ * and asks for nothing back; never throws, so a failed stamp can't disturb a viewer.
+ */
+export async function touchSource(id: string | number): Promise<void> {
+  try {
+    const scope = await captureSessionScope();
+    assertSessionScope(scope);
+    const lastAccessed = new Date().toISOString();
+    const { error } = await supabase
+      .from('sources')
+      .update({ last_accessed: lastAccessed })
+      .eq('id', id)
+      .eq('user_id', scope.userId)
+      .abortSignal(scope.signal);
+    if (error) throw error;
+    dropListing();
+    noteSourceChange(scope.userId, id, { last_accessed: lastAccessed });
+  } catch (err) {
+    console.warn('[source] last_accessed update failed:', err);
+  }
 }
 
 // Captions can be large (word-level Whisper timings for the whole video), so the
@@ -107,11 +270,14 @@ const captionLoads = new Map<string, { promise: Promise<CaptionsData | null> | n
 export function clearSourceCaptionsCache() {
   captionsCache.clear();
   captionLoads.clear();
+  warmSources.clear();
+  listing = null;
 }
 
 function invalidateSourceCaptions(id: string | number) {
   captionsCache.delete(String(id));
   captionLoads.delete(String(id));
+  dropWarmSource(id);
 }
 
 subscribeSessionScope(clearSourceCaptionsCache);
@@ -172,7 +338,8 @@ export async function attachWhisperTimings(
       segments: result.segments,
     },
   };
-  const row = await updateSource(String(id), { captions_data: merged });
+  // The YouTube viewer replaces its source with this row, so ask for all of it.
+  const row = await updateSource(String(id), { captions_data: merged }, undefined, '*');
   return row;
 }
 
@@ -180,6 +347,8 @@ interface CreateSourceInput {
   title: string;
   type: string;
   file_path: string;
+  // Card preview: a Storage URL (uploadThumbnail), or a small inline image when that upload failed.
+  thumbnail?: string | null;
   screenshot?: string | null;
   pages?: string | null;
   ocr_data?: OcrData | null;
@@ -189,14 +358,12 @@ interface CreateSourceInput {
   to_read?: boolean;
 }
 
-export async function createSource(source: CreateSourceInput, sessionScope?: SessionScope): Promise<Source> {
+// Returns only the new id: echoing the inserted row back would re-download every
+// inline page image right after uploading it.
+export async function createSource(source: CreateSourceInput, sessionScope?: SessionScope): Promise<Pick<Source, 'id'>> {
   const scope = sessionScope || await captureSessionScope();
   assertSessionScope(scope);
   const userId = scope.userId;
-
-  console.log('[DB] Creating source with ocr_data:', source.ocr_data ?
-    `${source.ocr_data.pages?.length} pages, first page words: ${source.ocr_data.pages?.[0]?.words?.length || 0}` :
-    'null');
 
   const { data, error } = await supabase
     .from('sources')
@@ -204,18 +371,16 @@ export async function createSource(source: CreateSourceInput, sessionScope?: Ses
       ...source,
       user_id: userId,
     })
-    .select()
+    .select('id')
     .single();
 
   if (error) {
     console.error('[DB] Error creating source:', error);
     throw error;
   }
-
-  console.log('[DB] Source created, returned ocr_data:', data.ocr_data ?
-    `${data.ocr_data.pages?.length} pages` : 'null');
-
-  return data as Source;
+  dropListing();
+  noteSourceCreated();
+  return data as Pick<Source, 'id'>;
 }
 
 export async function deleteSource(id: string, sessionScope?: SessionScope): Promise<void> {
@@ -224,20 +389,22 @@ export async function deleteSource(id: string, sessionScope?: SessionScope): Pro
   invalidateSourceCaptions(id);
   const { data: row, error: lookupError } = await supabase
     .from('sources')
-    .select('type, file_path')
+    .select('type, file_path, thumbnail')
     .eq('id', id)
     .eq('user_id', scope.userId)
     .maybeSingle();
   assertSessionScope(scope);
   if (lookupError) throw lookupError;
-  if (!row) return;
-
-  // Keep the row/path available for a retry if Storage fails. Once removed, the
-  // inline pages/preview remain usable until the database deletion completes.
-  if (row.type === 'pdf' || row.type === 'image') {
-    const path = storagePathFromPublicUrl(row.file_path);
-    if (path) await removeUploadedFile(path, STORAGE_BUCKET, scope);
+  if (!row) {
+    dropListing();
+    noteSourceDeleted(scope.userId, id);
+    return;
   }
+
+  // Keep the row/paths available for a retry if Storage fails. Once removed, the
+  // inline pages remain usable until the database deletion completes.
+  const paths = sourceStoragePaths(row, scope.userId);
+  if (paths.length) await removeUploadedFiles(paths, STORAGE_BUCKET, scope);
   assertSessionScope(scope);
 
   // Remove chat logs tied to this source. chat_logs.source_id is ON DELETE SET NULL,
@@ -256,35 +423,186 @@ export async function deleteSource(id: string, sessionScope?: SessionScope): Pro
   assertSessionScope(scope);
   if (error) throw error;
   invalidateSourceCaptions(id);
+  dropListing();
+  noteSourceDeleted(scope.userId, id);
 }
 
-export async function updateSource(id: string, updates: Partial<Source>, signal?: AbortSignal) {
+/**
+ * The Storage objects a source row owns: its uploaded file (pdf/image only; other
+ * types keep an external link in file_path) and its card thumbnail. Only paths in
+ * this account's own folder qualify, so a foreign or lookalike URL is never sent
+ * to remove().
+ */
+export function sourceStoragePaths(
+  row: { type?: string | null; file_path?: string | null; thumbnail?: string | null },
+  userId: string
+): string[] {
+  const own = (path: string | null) => (path && path.startsWith(`${userId}/`) ? path : null);
+  const file = row.type === 'pdf' || row.type === 'image' ? storagePathFromPublicUrl(row.file_path) : null;
+  const thumbnail = own(storagePathFromPublicUrl(row.thumbnail));
+  return [...new Set([file, thumbnail].filter((path): path is string => !!path))];
+}
+
+// `columns` is what the caller reads back (default just the id): a pin toggle must
+// not download the row's pages, OCR and captions.
+export async function updateSource(id: string, updates: Partial<Source>, signal?: AbortSignal, columns = 'id') {
   const scope = await captureSessionScope();
   signal?.throwIfAborted();
   assertSessionScope(scope);
+  const abortSignal = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;
+  // A replaced card thumbnail is a file of its own: note which one it was, so it does
+  // not stay behind in Storage once the row points at the new one (any caller: a
+  // recovered web capture, a re-made preview).
+  let previousThumbnail: string | null = null;
+  if ('thumbnail' in updates) {
+    const { data: before } = await supabase
+      .from('sources')
+      .select('thumbnail')
+      .eq('id', id)
+      .eq('user_id', scope.userId)
+      .abortSignal(abortSignal)
+      .maybeSingle();
+    signal?.throwIfAborted();
+    assertSessionScope(scope);
+    previousThumbnail = (before as { thumbnail?: string | null } | null)?.thumbnail ?? null;
+  }
   invalidateSourceCaptions(id);
   const { data, error } = await supabase
     .from('sources')
     .update(updates)
     .eq('id', id)
     .eq('user_id', scope.userId)
-    .select()
-    .abortSignal(signal ? AbortSignal.any([signal, scope.signal]) : scope.signal)
+    .select(columns)
+    .abortSignal(abortSignal)
     .single();
 
   signal?.throwIfAborted();
   assertSessionScope(scope);
   if (error) throw error;
   invalidateSourceCaptions(id);
-  return data as Source;
+  dropListing();
+  noteSourceChange(scope.userId, id, updates);
+  const replaced = previousThumbnail !== updates.thumbnail ? storagePathFromPublicUrl(previousThumbnail) : null;
+  // Only a file in this account's thumbnail folder: a row's uploaded image itself is never removed here.
+  if (replaced && replaced.startsWith(`${scope.userId}/thumbnails/`)) {
+    removeUploadedFile(replaced, STORAGE_BUCKET, scope).catch(() => {});
+  }
+  return data as unknown as Source;
 }
 
 export async function removeUploadedFile(path: string, bucket = STORAGE_BUCKET, sessionScope?: SessionScope) {
+  await removeUploadedFiles([path], bucket, sessionScope);
+}
+
+async function removeUploadedFiles(paths: string[], bucket = STORAGE_BUCKET, sessionScope?: SessionScope) {
   const scope = sessionScope || await captureSessionScope();
   assertSessionScope(scope);
-  const { error } = await supabase.storage.from(bucket).remove([path]);
+  const { error } = await supabase.storage.from(bucket).remove(paths);
   assertSessionScope(scope);
   if (error) throw error;
+}
+
+const USER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const THUMBNAIL_EXT: Record<string, string> = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' };
+
+/**
+ * Where a card thumbnail lives: inside the account's own folder (the Storage
+ * policies only accept a first folder equal to auth.uid()), in a subfolder so
+ * thumbnails never mix with uploaded documents, under a name nobody can guess.
+ */
+export function thumbnailStoragePath(userId: string, contentType: string, now = Date.now(), nonce: string = crypto.randomUUID()): string {
+  if (!USER_ID_RE.test(userId)) throw new Error('Invalid account ID');
+  const ext = THUMBNAIL_EXT[contentType];
+  if (!ext) throw new Error('Unsupported thumbnail type');
+  if (!/^[\w-]+$/.test(nonce)) throw new Error('Invalid thumbnail name');
+  return `${userId}/thumbnails/${now}-${nonce}.${ext}`;
+}
+
+/** Upload a card thumbnail; returns its Storage path and public URL. */
+export async function uploadThumbnail(blob: Blob, signal?: AbortSignal, sessionScope?: SessionScope) {
+  const scope = sessionScope || await captureSessionScope();
+  assertSessionScope(scope);
+  const path = thumbnailStoragePath(scope.userId, blob.type);
+  const file = new File([blob], path.split('/').pop()!, { type: blob.type });
+  const combined = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;
+  try {
+    // Thumbnail paths are unique and never overwritten, so they can be cached for a year.
+    await uploadStorageObject(STORAGE_BUCKET, path, file, combined, scope.userId, 31536000);
+    combined.throwIfAborted();
+  } catch (error) {
+    // The server may have stored it just before the connection closed; never keep a stray copy.
+    await removeUploadedFile(path, STORAGE_BUCKET, scope).catch(() => {});
+    throw error;
+  }
+  const { data: { publicUrl } } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+  return { path, url: publicUrl };
+}
+
+// ---- Legacy preview backfill (rows whose card image is still inline) ----
+
+/**
+ * Ids of rows whose preview is still an inline image: a data-URL thumbnail, or no
+ * thumbnail but an inline screenshot. Reads ids only (the filters run in the
+ * database), newest first.
+ */
+export async function findLegacyThumbnailIds(limit = 20): Promise<string[]> {
+  const scope = await captureSessionScope();
+  assertSessionScope(scope);
+  const base = () => supabase.from('sources').select('id').eq('user_id', scope.userId)
+    .order('id', { ascending: false }).limit(limit).abortSignal(scope.signal);
+  const [inlineThumbs, inlineScreens] = await Promise.all([
+    base().like('thumbnail', 'data:%'),
+    base().is('thumbnail', null).like('screenshot', 'data:%'),
+  ]);
+  assertSessionScope(scope);
+  if (inlineThumbs.error) throw inlineThumbs.error;
+  if (inlineScreens.error) throw inlineScreens.error;
+  const ids = [...(inlineThumbs.data || []), ...(inlineScreens.data || [])].map(row => String(row.id));
+  return [...new Set(ids)].sort((a, b) => Number(b) - Number(a)).slice(0, limit);
+}
+
+/** The one inline image a legacy row's card shows, read column by column. */
+export async function readLegacyPreview(id: string | number): Promise<{ from: 'thumbnail' | 'screenshot'; image: string } | null> {
+  const scope = await captureSessionScope();
+  const one = async (column: 'thumbnail' | 'screenshot') => {
+    const { data, error } = await supabase.from('sources').select(column)
+      .eq('id', id).eq('user_id', scope.userId).abortSignal(scope.signal).maybeSingle();
+    assertSessionScope(scope);
+    if (error) throw error;
+    return (data as Record<string, string | null> | null)?.[column] ?? null;
+  };
+  const thumbnail = await one('thumbnail');
+  if (thumbnail) return /^data:image\//i.test(thumbnail) ? { from: 'thumbnail', image: thumbnail } : null;
+  const screenshot = await one('screenshot');
+  return screenshot && /^data:image\//i.test(screenshot) ? { from: 'screenshot', image: screenshot } : null;
+}
+
+/**
+ * Upload a downscaled preview and point the row at it, only if the row still
+ * shows the inline image it was made from (compare-and-set: another device may
+ * have replaced it meanwhile). Returns the URL, or null when the row moved on;
+ * the uploaded file never outlives a write that did not land.
+ */
+export async function replaceLegacyThumbnail(id: string | number, from: 'thumbnail' | 'screenshot', blob: Blob, signal?: AbortSignal) {
+  const scope = await captureSessionScope();
+  assertSessionScope(scope);
+  const uploaded = await uploadThumbnail(blob, signal, scope);
+  let landed = false;
+  try {
+    let query = supabase.from('sources').update({ thumbnail: uploaded.url })
+      .eq('id', id).eq('user_id', scope.userId);
+    query = from === 'thumbnail' ? query.like('thumbnail', 'data:%') : query.is('thumbnail', null);
+    const { data, error } = await query.select('id').abortSignal(scope.signal).maybeSingle();
+    assertSessionScope(scope);
+    if (error) throw error;
+    landed = !!data;
+  } finally {
+    if (!landed) await removeUploadedFile(uploaded.path, STORAGE_BUCKET, scope).catch(() => {});
+  }
+  if (!landed) return null;
+  invalidateSourceCaptions(id);
+  noteSourceChange(scope.userId, id, { thumbnail: uploaded.url });
+  return uploaded.url;
 }
 
 export async function uploadFile(file: File, bucket = STORAGE_BUCKET, signal?: AbortSignal, sessionScope?: SessionScope) {
@@ -320,36 +638,6 @@ export async function uploadFile(file: File, bucket = STORAGE_BUCKET, signal?: A
   return { path: filePath, url: publicUrl };
 }
 
-export async function fetchUrlContent(url: string) {
-  const { data, error } = await supabase.functions.invoke('fetch-url', {
-    body: { url },
-  });
-
-  if (error) throw error;
-  return data;
-}
-
-export async function captureScreenshot(url: string, type = 'url') {
-  const { data, error } = await supabase.functions.invoke('capture-screenshot', {
-    body: { url, type },
-  });
-
-  if (error) throw error;
-  return data;
-}
-
-export async function updateSourceScreenshot(id: string, screenshot: string) {
-  const { data, error } = await supabase
-    .from('sources')
-    .update({ screenshot })
-    .eq('id', id)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-}
-
 interface CreateYouTubeSourceInput {
   title: string;
   youtubeData: YouTubeData;
@@ -360,7 +648,7 @@ interface CreateYouTubeSourceInput {
   toRead?: boolean;
 }
 
-export async function createYouTubeSource({ title, youtubeData, captionsData, toRead = false }: CreateYouTubeSourceInput, sessionScope?: SessionScope): Promise<Source> {
+export async function createYouTubeSource({ title, youtubeData, captionsData, toRead = false }: CreateYouTubeSourceInput, sessionScope?: SessionScope): Promise<Pick<Source, 'id'>> {
   const scope = sessionScope || await captureSessionScope();
   assertSessionScope(scope);
   const userId = scope.userId;
@@ -383,16 +671,16 @@ export async function createYouTubeSource({ title, youtubeData, captionsData, to
       to_read: toRead,
       user_id: userId,
     })
-    .select()
+    .select('id')
     .single();
 
   if (error) {
     console.error('[DB] Error creating YouTube source:', error);
     throw error;
   }
-
-  console.log('[DB] YouTube source created:', data.id);
-  return data as Source;
+  dropListing();
+  noteSourceCreated();
+  return data as Pick<Source, 'id'>;
 }
 
 export interface YouTubeSourceMeta {
@@ -404,13 +692,11 @@ export interface YouTubeSourceMeta {
 // Light query for the Home shelf: the main getSources() list deliberately omits
 // youtube_data, but the shelf needs each source's channel + video_id + pin state.
 export async function getYouTubeSourceMeta(): Promise<YouTubeSourceMeta[]> {
-  const { data, error } = await supabase
+  return readAllRows<YouTubeSourceMeta>(() => supabase
     .from('sources')
     .select('id, youtube_data, pinned')
-    .eq('type', 'youtube');
-
-  if (error) throw error;
-  return (data || []) as YouTubeSourceMeta[];
+    .eq('type', 'youtube')
+    .order('id', { ascending: true }));
 }
 
 // Merge a resolved channel_id (and duration) into a source's youtube_data WITHOUT
@@ -438,7 +724,10 @@ export async function captureWebpageScreenshot(url: string, signal?: AbortSignal
   });
 
   if (!response.ok) {
-    throw new Error('Screenshot capture failed');
+    // Quota and "this is a video" refusals carry a message meant for the user.
+    const body = await response.json().catch(() => ({}));
+    const told = (response.status === 422 || response.status === 429) && body.error;
+    throw new Error(told || '웹페이지를 캡처하지 못했어요. 잠시 후 다시 시도해 주세요.');
   }
 
   const data = await response.json();

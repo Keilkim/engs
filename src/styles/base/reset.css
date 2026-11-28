@@ -66,6 +66,18 @@ select {
   background: none;
 }
 
+/* iOS Safari zooms the page when a field under 16px takes focus, and stays
+   zoomed after blur. Fields that inherit their size get a 16px floor on touch
+   screens; element-level specificity so any class that sets a size still wins
+   (those classes must set 16px themselves). */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
 /* Reset images */
 img,
 picture,
@@ -132,8 +144,10 @@ h6 {
   border-radius: var(--radius-full);
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-accent-dark);
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-accent-dark);
+  }
 }
 
 /* Selection styling */

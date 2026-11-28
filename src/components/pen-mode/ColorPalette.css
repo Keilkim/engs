@@ -98,8 +98,10 @@
   touch-action: manipulation;
 }
 
-.color-swatch:hover {
-  transform: scale(1.15);
+@media (hover: hover) and (pointer: fine) {
+  .color-swatch:hover {
+    transform: scale(1.15);
+  }
 }
 
 .color-swatch:active {

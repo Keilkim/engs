@@ -21,7 +21,7 @@ const bundled = await build({
         onAuthStateChange(callback) { globalThis.chatFixture.listeners.push(callback); return {data:{subscription:{unsubscribe(){}}}}; },
         getSession() { return globalThis.chatFixture.getSession(); }
       }};`,
-      annotation: `export const getVocabulary = () => globalThis.chatFixture.getVocabulary(); export const getGrammarPatterns = async () => [];`,
+      annotation: `export const getVocabulary = () => globalThis.chatFixture.getVocabulary(); export const getGrammarPatterns = async () => globalThis.chatFixture.getGrammarPatterns?.() || [];`,
       settings: `export const SETTINGS_KEYS = {}; export const getSetting = (_key, fallback) => fallback;`,
     }[path], loader: 'js' }));
   } }],
@@ -51,7 +51,7 @@ async function fixture(t, overrides = {}) {
   t.after(() => { delete globalThis.chatFixture; });
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     state.prompts.push({ body: JSON.parse(init.body), authorization: init.headers.get('Authorization'), signal: init.signal });
-    return Response.json({ candidates: [{ content: { parts: [{ text: 'answer' }] } }] });
+    return Response.json({ candidates: [{ content: { parts: [{ text: 'answer' }] }, finishReason: 'STOP' }] });
   });
   const code = `${bundled.outputFiles[0].text}\n// fresh fixture ${++modules}`;
   const api = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -154,14 +154,14 @@ test('cancelling a stream releases its pending reader and stops updates', async 
   assert.deepEqual(updates, []);
 });
 
-test('cancelling during a rate-limit delay prevents another paid request', async t => {
+test('cancelling during a Gemini rate-limit delay prevents another paid request', async t => {
   const { api } = await fixture(t);
   const ready = deferred();
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
     calls += 1;
     ready.resolve();
-    return Response.json({ error: 'rate limited' }, { status: 429 });
+    return Response.json({ error: 'rate limited' }, { status: 429, headers: { 'X-Gemini-Upstream': '1' } });
   });
   const controller = new AbortController();
   const response = api.chat('question', '', [], { signal: controller.signal });
@@ -170,4 +170,98 @@ test('cancelling during a rate-limit delay prevents another paid request', async
   controller.abort();
   await rejected;
   assert.equal(calls, 1);
+});
+
+const sse = events => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''));
+const systemText = prompt => prompt.body.systemInstruction.parts[0].text;
+
+test('a streamed reply joins every non-thinking part', async t => {
+  const { api } = await fixture(t);
+  t.mock.method(globalThis, 'fetch', async () => sse([
+    { candidates: [{ content: { parts: [{ text: 'plan', thought: true }, { text: 'Hel' }] } }] },
+    { candidates: [{ content: { parts: [{ text: 'lo' }] }, finishReason: 'STOP' }] },
+  ]));
+  assert.equal(await api.chatStream('q', '', []), 'Hello');
+});
+
+test('blocked, empty and broken-off streams are errors, not answers', async t => {
+  const { api } = await fixture(t);
+  const cases = [
+    [[{ promptFeedback: { blockReason: 'SAFETY' } }], 'blocked'],
+    [[{ candidates: [{ content: { parts: [{ text: 'par' }] }, finishReason: 'SAFETY' }] }], 'blocked'],
+    [[{ candidates: [{ content: { parts: [] }, finishReason: 'STOP' }] }], 'empty'],
+    [[{ candidates: [{ content: { parts: [{ text: 'plan', thought: true }] }, finishReason: 'MAX_TOKENS' }] }], 'cutoff'],
+    [[{ candidates: [{ content: { parts: [{ text: 'half' }] } }] }], 'interrupted'],
+    [[{ candidates: [{ content: { parts: [{ text: 'half' }] } }] }, { error: { message: 'stream interrupted' } }], 'interrupted'],
+  ];
+  for (const [events, code] of cases) {
+    t.mock.method(globalThis, 'fetch', async () => sse(events));
+    await assert.rejects(api.chatStream('q', '', []), { code });
+  }
+});
+
+test('a reply cut off by the output limit keeps its text with a note', async t => {
+  const { api } = await fixture(t);
+  t.mock.method(globalThis, 'fetch', async () => sse([{ candidates: [{ content: { parts: [{ text: 'Long answer' }] }, finishReason: 'MAX_TOKENS' }] }]));
+  assert.equal(await api.chatStream('q', '', []), `Long answer\n\n${api.CUT_OFF_NOTE}`);
+});
+
+test('the daily quota 429 is not retried and is marked for the UI', async t => {
+  const { api } = await fixture(t);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1;
+    return Response.json({ error: '오늘 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.' }, { status: 429 });
+  });
+  await assert.rejects(api.chatStream('q', '', []), { status: 429, quotaExceeded: true });
+  assert.equal(calls, 1);
+});
+
+test('the cut-off note never reaches Gemini as something the model said', async t => {
+  const { state, api } = await fixture(t);
+  await api.chat('more', '', [
+    { role: 'user', message: 'first' },
+    { role: 'assistant', message: `Long answer\n\n${api.CUT_OFF_NOTE}` },
+    { role: 'user', message: 'more' },
+  ]);
+  assert.deepEqual(state.prompts.at(-1).body.contents.map(turn => turn.parts[0].text), ['first', 'Long answer', 'more']);
+});
+
+test('local error notices never reach Gemini as model turns', async t => {
+  const { state, api } = await fixture(t);
+  await api.chat('again', '', [
+    { role: 'user', message: 'first' },
+    { role: 'assistant', message: '답변을 가져오지 못했어요.', local: true },
+    { role: 'user', message: 'again' },
+  ]);
+  assert.deepEqual(state.prompts.at(-1).body.contents.map(turn => turn.parts[0].text), ['first', 'again']);
+});
+
+test('the citation instruction follows the source type, not the text', async t => {
+  const { state, api } = await fixture(t);
+  await api.chat('q', 'so we wrap it up. thanks', [], { citationStyle: 'timestamp', topicTitle: 'Video' });
+  const text = systemText(state.prompts.at(-1));
+  assert.doesNotMatch(text, /p\.2/);
+  assert.match(text, /\[3:15\]/);
+  assert.match(text, /TOPIC RESTRICTION[\s\S]*"Video"/);
+  await api.chat('q', '[Doc, p.1/2]\ntext', [], { citationStyle: 'page' });
+  assert.match(systemText(state.prompts.at(-1)), /p\.2/);
+});
+
+test('saved words carry their base form and saved grammar its expression', async t => {
+  const { state, api } = await fixture(t, {
+    getVocabulary: async () => [
+      { selected_text: 'went', ai_analysis_json: JSON.stringify({ word: 'went', lemma: 'go', form: 'past', definition: '[동사] 가다' }) },
+      { selected_text: 'home', ai_analysis_json: JSON.stringify({ word: 'home', form: 'base', definition: '집' }) },
+    ],
+    getGrammarPatterns: async () => [{
+      selected_text: 'We have to take this risk into account.',
+      ai_analysis_json: JSON.stringify({ type: 'grammar', originalText: 'We have to take this risk into account.', patterns: [{ words: ['take A into account'], explanation: 'A를 고려하다' }] }),
+    }],
+  });
+  await api.chat('q');
+  const text = systemText(state.prompts.at(-1));
+  assert.match(text, /went \(= go, 과거형\): \[동사\] 가다/);
+  assert.match(text, /home: 집/);
+  assert.match(text, /"We have to take this risk into account\.": take A into account \(A를 고려하다\)/);
 });

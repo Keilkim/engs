@@ -1,13 +1,14 @@
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { TranslatableText } from '../../components/translatable';
 
 export default function Privacy() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   return (
     <div className="legal-screen">
       <header className="legal-header">
-        <button className="back-button" onClick={() => navigate(-1)}>
+        <button className="back-button" onClick={() => (location.key !== 'default' ? navigate(-1) : navigate('/register', { replace: true }))}>
           <TranslatableText textKey="nav.back">Back</TranslatableText>
         </button>
         <h1><TranslatableText textKey="privacy.title">Privacy Policy</TranslatableText></h1>
@@ -15,57 +16,51 @@ export default function Privacy() {
       </header>
 
       <main className="legal-content">
-        <p className="legal-updated">Last updated: July 4, 2026</p>
+        <p className="legal-updated">최종 수정일: 2026년 7월 4일</p>
 
-        <h2>1. Information We Collect</h2>
+        <h2>1. 수집하는 정보</h2>
         <p>
-          When you create an account we collect your email address and nickname.
-          As you use Orange Dust we store the learning materials you add, your
-          highlights and annotations, saved vocabulary, chat history and study
-          statistics.
+          가입할 때 이메일 주소와 닉네임을 받아요. 오렌지 더스트를 이용하는 동안에는 추가한 학습
+          자료, 표시와 메모, 저장한 단어, 대화 기록, 학습 기록을 저장해요.
         </p>
 
-        <h2>2. How We Use Your Information</h2>
+        <h2>2. 정보를 쓰는 곳</h2>
         <p>
-          Your information is used solely to provide the Service: to authenticate
-          you, store and display your learning materials, generate translations and
-          explanations, and schedule your spaced-repetition reviews.
+          정보는 서비스를 제공하는 데만 써요. 로그인 확인, 학습 자료 저장과 표시, 번역과 설명 생성,
+          간격 반복 복습 일정에 쓰여요.
         </p>
 
-        <h2>3. Third-Party Services</h2>
+        <h2>3. 함께 쓰는 외부 서비스</h2>
         <p>
-          We use Supabase for authentication, database and file storage, and
-          AI providers to generate translations and explanations for the text you
-          choose to analyze. Only the data required for these features is shared.
+          로그인, 데이터베이스, 파일 저장에는 Supabase를 쓰고, 분석하려고 고른 글의 번역과 설명은
+          AI 서비스로 만들어요. 이 기능에 꼭 필요한 데이터만 전달해요.
         </p>
 
-        <h2>4. Data Retention and Deletion</h2>
+        <h2>4. 보관과 삭제</h2>
         <p>
-          Your data is retained while your account is active. You can permanently
-          delete your learning data at any time using "Delete Account" in Settings.
+          데이터는 계정이 있는 동안 보관해요. 설정의 &lsquo;회원 탈퇴&rsquo;로 언제든 학습 데이터를
+          영구히 지울 수 있어요.
         </p>
 
-        <h2>5. Data Security</h2>
+        <h2>5. 데이터 보호</h2>
         <p>
-          We rely on industry-standard measures provided by our infrastructure
-          providers to protect your data. No method of transmission or storage is
-          completely secure, and we cannot guarantee absolute security.
+          인프라 제공 업체가 제공하는 업계 표준 보호 조치로 데이터를 지켜요. 다만 완벽하게 안전한
+          전송이나 저장 방식은 없어서, 절대적인 안전을 보장할 수는 없어요.
         </p>
 
-        <h2>6. Children's Privacy</h2>
+        <h2>6. 아동의 개인정보</h2>
         <p>
-          The Service is not directed to children under 14, and we do not knowingly
-          collect personal information from them.
+          서비스는 만 14세 미만 아동을 대상으로 하지 않으며, 아동의 개인정보를 알면서 수집하지 않아요.
         </p>
 
-        <h2>7. Changes to This Policy</h2>
+        <h2>7. 방침 변경</h2>
         <p>
-          We may update this Privacy Policy from time to time. Material changes will
-          be reflected by the "Last updated" date above.
+          이 개인정보 처리방침은 때때로 바뀔 수 있어요. 중요한 변경은 위의 &lsquo;최종 수정일&rsquo;로
+          알려 드려요.
         </p>
 
-        <h2>8. Contact</h2>
-        <p>Questions about your privacy can be sent to the Orange Dust team.</p>
+        <h2>8. 문의</h2>
+        <p>개인정보에 대한 궁금한 점은 오렌지 더스트 팀에 보내 주세요.</p>
       </main>
     </div>
   );

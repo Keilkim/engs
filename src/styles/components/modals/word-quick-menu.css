@@ -31,6 +31,60 @@
   flex-direction: column;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
   pointer-events: auto;
+  /* Grows out of the tapped word (the arrow tip) and shrinks back into it. */
+  transform-origin: var(--arrow-left, 50%) 0;
+  transition:
+    opacity 200ms cubic-bezier(.2, .8, .2, 1),
+    transform 200ms cubic-bezier(.2, .8, .2, 1);
+}
+
+.word-quick-menu.arrow-below {
+  transform-origin: var(--arrow-left, 50%) 100%;
+}
+
+.word-quick-menu.no-arrow {
+  transform-origin: center;
+}
+
+/* Start pose (painted without a transition) and exit pose: a little smaller,
+   nudged toward the word. */
+.word-quick-menu[data-phase="entering"],
+.word-quick-menu[data-phase="closing"] {
+  opacity: 0;
+  transform: translateY(-4px) scale(.96);
+}
+
+.word-quick-menu.arrow-below[data-phase="entering"],
+.word-quick-menu.arrow-below[data-phase="closing"] {
+  transform: translateY(4px) scale(.96);
+}
+
+.word-quick-menu.no-arrow[data-phase="entering"],
+.word-quick-menu.no-arrow[data-phase="closing"] {
+  transform: scale(.96);
+}
+
+.word-quick-menu[data-phase="entering"] {
+  transition: none;
+}
+
+.word-quick-menu[data-phase="closing"] {
+  pointer-events: none;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(.4, 0, 1, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Opacity only (beats the global .01ms override, which would cut it). */
+  .word-quick-menu {
+    transition: opacity 120ms ease-out !important;
+  }
+  .word-quick-menu[data-phase] {
+    transform: none !important;
+  }
+  .word-quick-menu[data-phase="entering"] {
+    transition: none !important;
+  }
 }
 
 /* Header and action buttons stay pinned; only the body shrinks and scrolls
@@ -83,17 +137,6 @@
 }
 
 
-@keyframes menuFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 .word-menu-header {
   display: flex;
   align-items: center;
@@ -106,6 +149,31 @@
   font-size: var(--font-lg);
   font-weight: var(--font-weight-bold);
   color: var(--color-highlight);
+}
+
+/* "went → go  과거형": wraps under the word on a narrow menu. */
+.word-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--spacing-xs);
+  min-width: 0;
+}
+
+.word-lemma {
+  font-size: var(--font-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.word-form-chip {
+  align-self: center;
+  padding: 1px 8px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-full);
+  font-size: var(--font-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
 }
 
 .sentence-text {
@@ -128,14 +196,24 @@
   flex-shrink: 0;
 }
 
-.listen-btn:hover {
+@media (hover: hover) and (pointer: fine) {
+  .listen-btn:hover {
+    background-color: var(--color-highlight);
+    border-color: var(--color-highlight);
+  }
+}
+
+.listen-btn:active {
   background-color: var(--color-highlight);
   border-color: var(--color-highlight);
+  color: var(--color-on-highlight);
 }
 
 .listen-btn.speaking {
-  background-color: var(--color-error);
-  border-color: var(--color-error);
+  /* Playback is normal status, not an error. */
+  background-color: var(--color-highlight);
+  border-color: var(--color-highlight);
+  color: var(--color-on-highlight);
 }
 
 .word-phonetic {
@@ -159,39 +237,91 @@
   justify-content: flex-end;
 }
 
+/* A save that did not go through: one quiet line right above Save, the meaning stays put. */
+.word-menu-save-error {
+  margin: 0 0 var(--spacing-sm);
+  color: var(--color-error);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+  text-align: right;
+}
+
 .word-menu-actions button {
-  padding: var(--spacing-xs) var(--spacing-md);
+  min-height: 44px;
+  padding: 0 var(--spacing-md);
   font-size: var(--font-sm);
   font-weight: var(--font-weight-medium);
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), transform 120ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Press feedback the moment a finger lands, not on release. */
+.word-menu-actions button:not(:disabled):active {
+  transform: scale(0.97);
 }
 
 .word-menu-actions .save-btn {
   background-color: var(--color-highlight);
   border: none;
-  color: var(--color-text);
-}
-
-.word-menu-actions .save-btn:hover {
-  background-color: var(--color-highlight-light);
+  color: var(--color-on-highlight);
 }
 
 .word-menu-actions .close-btn {
   background-color: transparent;
   border: 1px solid var(--color-accent);
-  color: var(--color-text-light);
+  color: var(--color-text-sub);
 }
 
-.word-menu-actions .close-btn:hover {
+.word-menu-actions .close-btn:active {
   background-color: var(--color-base-sub-light);
 }
 
+/* Destructive and quiet: far left, away from Close and Save, a tint rather
+   than a solid red block. Readable on both themes and every accent. */
 .word-menu-actions .delete-btn {
-  background-color: var(--color-error);
+  margin-right: auto;
+  background-color: color-mix(in srgb, var(--color-error) 12%, transparent);
   border: none;
-  color: var(--color-text);
+  color: var(--color-error);
+}
+
+.word-menu-actions .delete-btn:not(:disabled):active {
+  background-color: color-mix(in srgb, var(--color-error) 20%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .word-menu-actions .save-btn:hover {
+    background-color: var(--color-highlight-light);
+  }
+
+  .word-menu-actions .close-btn:hover {
+    background-color: var(--color-base-sub-light);
+  }
+
+  .word-menu-actions .delete-btn:hover {
+    background-color: color-mix(in srgb, var(--color-error) 18%, transparent);
+  }
+}
+
+.word-menu-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* "이미 단어장에 있는 단어예요 (go)": status, not an error. */
+.word-menu-note {
+  margin: 0 0 var(--spacing-sm);
+  color: var(--color-text-sub);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .word-menu-actions button:not(:disabled):active {
+    transform: none;
+  }
 }
 
 .grammar-translation {
@@ -221,7 +351,13 @@
   transition: background-color var(--transition-fast);
 }
 
-.pattern-checkbox:hover {
+@media (hover: hover) and (pointer: fine) {
+  .pattern-checkbox:hover {
+    background-color: var(--color-base-dark);
+  }
+}
+
+.pattern-checkbox:active {
   background-color: var(--color-base-dark);
 }
 
@@ -246,7 +382,11 @@
 .pattern-checkbox-row {
   display: flex;
   align-items: flex-start;
-  gap: var(--spacing-xs);
+  /* Room for the save button's 44px hit area without covering the label, and
+     the same clearance on its right: the area reaches (44 - 28) / 2 past the
+     button, which would otherwise scroll the menu body sideways. */
+  gap: var(--spacing-sm);
+  padding-right: calc((44px - 28px) / 2);
 }
 
 .pattern-checkbox-row .pattern-checkbox {
@@ -271,7 +411,14 @@
   transition: all var(--transition-fast);
 }
 
-.save-pattern-btn:hover {
+@media (hover: hover) and (pointer: fine) {
+  .save-pattern-btn:not(:disabled):hover {
+    background: var(--color-accent);
+    color: var(--color-text);
+  }
+}
+
+.save-pattern-btn:not(:disabled):active {
   background: var(--color-accent);
   color: var(--color-text);
 }
@@ -279,7 +426,7 @@
 .save-pattern-btn.saved {
   background: var(--color-highlight);
   border-color: var(--color-highlight);
-  color: #000;
+  color: var(--color-on-highlight);
   cursor: default;
 }
 
@@ -341,19 +488,26 @@
 }
 
 .pattern-piece.is-fixed .pattern-piece-ink {
-  background: linear-gradient(#1d4ed8, #1d4ed8) left bottom 1px / 100% 1.2px no-repeat;
+  background: linear-gradient(var(--mark-fixed), var(--mark-fixed)) left bottom 1px / 100% 1.2px no-repeat;
 }
 
+/* A drawn wave so its color follows the theme (a data-URI SVG cannot read
+   CSS variables). Wavy text-decoration repeats on every wrapped line too. */
 .pattern-piece.is-slot .pattern-piece-ink {
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='4'%3E%3Cpath d='M0 2Q1.5 .6 3 2T6 2' fill='none' stroke='%2393c5fd' stroke-width='1.2'/%3E%3C/svg%3E") left bottom / 6px 4px repeat-x;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--mark-slot);
+  text-decoration-thickness: 1.2px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
 }
 
 .pattern-piece-label {
   margin-top: 1px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
-  color: #3b82f6;
+  color: var(--mark-label);
 }
 
 .pattern-piece-gap {
