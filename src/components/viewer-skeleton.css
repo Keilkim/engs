@@ -1,28 +1,18 @@
 /*
- * Opening a source (ViewerSkeleton.jsx): the viewer's own header and boxes with neutral
- * blocks for what is still on its way, and the small loading character in the middle of
- * the page or player. Colors come from the skeleton and theme tokens (light and dark);
- * the sweep and the character's motion stop under prefers-reduced-motion (skeleton.css,
- * buddy-loader.css).
+ * Opening a source (ViewerSkeleton.jsx): the viewer's own header and layout (App.css's
+ * page column, minimap and scroll boxes) with neutral blocks for what is still on its
+ * way, and no loading character or words. Colors come from the skeleton and theme tokens
+ * (light and dark); the sweep stops under prefers-reduced-motion (skeleton.css).
  */
 
-/* The character sits on a soft pill so it reads over a page preview or a video still. */
-.viewer-skeleton-loader {
+/* Heard, not seen: the loading announcement for a screen reader. */
+.viewer-skeleton-status {
   position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  padding: var(--spacing-md);
-  pointer-events: none;
-}
-
-.viewer-skeleton-loader .buddy-loader {
-  max-width: 100%;
-  padding: 4px 18px 4px 4px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-base) 88%, transparent);
-  color: var(--color-text-sub);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ---- Document viewer ---- */
@@ -46,41 +36,138 @@
   visibility: hidden;
 }
 
-/* The page's shape while it loads: a narrow column of page previews on the left and
-   body lines on the right, no picture (a stale card image would read as the content). */
-.viewer-skeleton-page {
-  position: relative;
-  display: grid;
-  grid-template-columns: clamp(56px, 18%, 96px) minmax(0, 1fr);
-  gap: var(--spacing-md);
-  box-sizing: border-box;
-  width: min(100%, 720px);
-  margin: var(--spacing-md) auto 0;
-  padding: 0 var(--spacing-md);
+/* The layout's own boxes (page column, minimap, toggle) only show; nothing in them
+   responds until the source is there. */
+.viewer-skeleton .screenshot-viewer {
+  pointer-events: none;
 }
 
-.viewer-skeleton-rail {
+/* The page column runs the screen's height and is cut off at its foot, as the real one
+   is when a document has more pages than fit. */
+.viewer-skeleton .page-thumbnail {
+  border-color: transparent;
+}
+
+/* A web page's minimap: the one long page as one tall block. */
+.viewer-skeleton-minimap {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border-radius: calc(var(--radius-md) - 1px);
+}
+
+/* A PDF's current page: a sheet in A4 proportion, as tall as the screen allows on a wide
+   screen; on a narrow one the column's full width and height, so the screen is filled. */
+.viewer-skeleton-sheet {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
+  gap: 14px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: min(100%, calc((100vh - 100px) * 210 / 297));
+  aspect-ratio: 210 / 297;
+  padding: 44px 40px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-base-sub);
+  border: 1px solid var(--color-accent);
 }
 
-.viewer-skeleton-thumb {
+/* An older saved article: the article column alone, filling the screen and cut off. */
+.viewer-skeleton-article-page {
+  height: calc(100vh - 80px);
+  overflow: hidden;
+}
+
+/* A web page's article, in the reading measure of the page it stands for. */
+.viewer-skeleton .screenshot-scroll-container {
+  overflow: hidden;
+}
+
+.viewer-skeleton-article {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: var(--spacing-md);
+}
+
+/* Both run past their box and are cut off there: nothing in them shrinks to fit. */
+.viewer-skeleton-sheet > *,
+.viewer-skeleton-article > * {
+  flex-shrink: 0;
+}
+
+.viewer-skeleton-para {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.viewer-skeleton-sheet .viewer-skeleton-heading {
+  height: 20px;
+}
+
+.viewer-skeleton-headline.skeleton-text-line {
+  height: 24px;
+}
+
+.viewer-skeleton-caption.skeleton-text-line {
+  height: .7em;
+  opacity: .8;
+}
+
+.viewer-skeleton-picture {
   width: 100%;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 4 / 3;
   border-radius: var(--radius-sm);
 }
 
-.viewer-skeleton-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 4px;
+.viewer-skeleton-picture.is-wide {
+  aspect-ratio: 16 / 7;
 }
 
-.viewer-skeleton-body .viewer-skeleton-heading {
-  height: 20px;
-  margin-bottom: 8px;
+.viewer-skeleton-picture.is-lead {
+  aspect-ratio: 2 / 1;
+  max-height: 40vh;
+  border-radius: var(--radius-md);
+}
+
+/* A picture with its text beside it; stacked when the column is too narrow for both. */
+.viewer-skeleton-figure {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 480px) {
+  .viewer-skeleton-figure {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A gallery image: one picture, centred. */
+.viewer-skeleton-photo {
+  width: min(100%, calc((100vh - 120px) * 3 / 4));
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 768px) {
+  .viewer-skeleton-sheet {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    padding: 24px 20px;
+    gap: 12px;
+  }
+
+  .viewer-skeleton-article {
+    padding: var(--spacing-sm);
+  }
 }
 
 /* Embedded video post: the notice, the "open in" button and the vertical frame. */

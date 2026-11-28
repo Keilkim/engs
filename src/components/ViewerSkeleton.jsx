@@ -1,6 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import BuddyLoader from './BuddyLoader';
 import { SkeletonBlock } from './Skeleton';
 import { TranslatableText } from './translatable';
 import { getSessionScopeSnapshot, subscribeSessionScope } from '../services/sessionScope';
@@ -12,7 +11,19 @@ import '../styles/components/viewer-notices.css';
 import '../styles/pages/youtube-viewer.css';
 import './viewer-skeleton.css';
 
-const NO_HINT = Object.freeze({ title: '', embed: null, hasFile: false });
+const NO_HINT = Object.freeze({ title: '', embed: null, hasFile: false, layout: 'web' });
+
+// Which of ImageContentView's layouts the source opens in, from the type Home already has:
+// a PDF opens as pages with a column of page previews, a gallery image on its own, a
+// captured web page ('screenshot') as one long page beside its minimap, and a saved link
+// that is not a video ('url', the older article saves) as an article with no side column.
+// A source not yet known is drawn as a web page.
+function layoutFor(type) {
+  if (type === 'pdf') return 'pages';
+  if (type === 'image') return 'image';
+  if (type === 'url') return 'article';
+  return 'web';
+}
 
 // What Home's list already knows about this source (its title and link),
 // read from the Home cache so the opening screen shows them before the row arrives. A
@@ -31,6 +42,7 @@ function useSourceHint(id) {
     // A video post from a host without captions opens in its embedded player (Viewer).
     embed: media && media.provider !== 'youtube' ? media : null,
     hasFile: Boolean(row.file_path),
+    layout: layoutFor(row.type),
   };
 }
 
@@ -65,23 +77,142 @@ function HeaderActionsSkeleton({ embed, hasFile }) {
   );
 }
 
-function Loader({ label }) {
+// Lines of a paragraph: full measure, with the last one short, as set text ends.
+function Lines({ widths }) {
   return (
-    <div className="viewer-skeleton-loader">
-      <BuddyLoader compact label={label} />
+    <div className="viewer-skeleton-para">
+      {widths.map((width, index) => <SkeletonBlock key={index} text width={width} />)}
+    </div>
+  );
+}
+
+function Picture({ className = '' }) {
+  return <SkeletonBlock className={`viewer-skeleton-picture${className ? ` ${className}` : ''}`} />;
+}
+
+const PAGE_COUNT = 14;
+
+/**
+ * A PDF: the column of page previews, as long as the screen and cut off at its foot like
+ * the real column, and the current page as a sheet set with a heading, paragraphs and
+ * figures, so the sheet reads as a page of a document.
+ */
+function PagesSkeleton() {
+  return (
+    <div className="screenshot-viewer with-sidebar" aria-hidden="true">
+      <div className="sidebar-wrapper">
+        <span className="sidebar-toggle-btn">◀</span>
+        <div className="page-sidebar">
+          <div className="page-sidebar-scroll">
+            {Array.from({ length: PAGE_COUNT }, (_, index) => (
+              <div key={index} className="page-thumbnail"><SkeletonBlock className="skeleton-fill" /></div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="screenshot-main">
+        <div className="viewer-skeleton-sheet">
+          <SkeletonBlock text width="64%" className="viewer-skeleton-heading" />
+          <SkeletonBlock text width="38%" />
+          <Lines widths={['100%', '97%', '99%', '94%', '58%']} />
+          <div className="viewer-skeleton-figure">
+            <Picture />
+            <Lines widths={['100%', '92%', '98%', '86%', '95%', '64%']} />
+          </div>
+          <Lines widths={['98%', '100%', '93%', '72%']} />
+          <Picture className="is-wide" />
+          <SkeletonBlock text width="42%" className="viewer-skeleton-caption" />
+          <Lines widths={['100%', '96%', '99%', '91%', '97%', '54%']} />
+          <Lines widths={['94%', '100%', '88%', '66%']} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// An article running past the foot of the screen: a lead picture, the headline,
+// paragraphs with pictures set between and beside them.
+function ArticleBody() {
+  return (
+    <div className="viewer-skeleton-article">
+      <Picture className="is-lead" />
+      <SkeletonBlock text width="88%" className="viewer-skeleton-headline" />
+      <SkeletonBlock text width="56%" className="viewer-skeleton-headline" />
+      <SkeletonBlock text width="30%" className="viewer-skeleton-caption" />
+      <Lines widths={['100%', '98%', '95%', '99%', '61%']} />
+      <Lines widths={['97%', '100%', '74%']} />
+      <Picture />
+      <SkeletonBlock text width="46%" className="viewer-skeleton-caption" />
+      <Lines widths={['100%', '94%', '99%', '96%', '52%']} />
+      <div className="viewer-skeleton-figure">
+        <Picture />
+        <Lines widths={['100%', '90%', '97%', '84%', '93%', '58%']} />
+      </div>
+      <Lines widths={['99%', '100%', '92%', '68%']} />
+      <Picture className="is-wide" />
+      <Lines widths={['100%', '96%', '98%', '89%', '57%']} />
     </div>
   );
 }
 
 /**
- * The document viewer (PDF, image, web page, embedded video post) while its source loads:
- * the real header, with a back button that works at once, and the page in neutral blocks
- * with the loading character in the middle.
+ * A web page: one long page, so its minimap is a single tall block, and the page an
+ * article running past the foot of the screen: a lead picture, the headline, paragraphs
+ * with pictures set between and beside them.
  */
-const BODY_WIDTHS = ['100%', '94%', '98%', '62%', '100%', '91%', '96%', '84%', '48%', '97%', '88%', '70%'];
+function WebSkeleton() {
+  return (
+    <div className="screenshot-viewer with-minimap" aria-hidden="true">
+      <div className="sidebar-wrapper">
+        <span className="sidebar-toggle-btn">◀</span>
+        <div className="minimap-sidebar">
+          <SkeletonBlock className="viewer-skeleton-minimap" />
+        </div>
+      </div>
+      <div className="screenshot-main">
+        <div className="screenshot-scroll-container">
+          <ArticleBody />
+        </div>
+      </div>
+    </div>
+  );
+}
 
+/** An older saved article: the article alone, in its centred reading column. */
+function ArticleSkeleton() {
+  return (
+    <div className="viewer-skeleton-article-page" aria-hidden="true">
+      <ArticleBody />
+    </div>
+  );
+}
+
+/** A gallery image: the one picture, centred as it opens. */
+function ImageSkeleton() {
+  return (
+    <div className="screenshot-viewer single-image" aria-hidden="true">
+      <div className="screenshot-main">
+        <SkeletonBlock className="viewer-skeleton-photo" />
+      </div>
+    </div>
+  );
+}
+
+const PAGE_LAYOUTS = { pages: PagesSkeleton, web: WebSkeleton, article: ArticleSkeleton, image: ImageSkeleton };
+
+// No loading character or words on screen; a screen reader still hears that it is loading.
+function LoadingStatus({ label }) {
+  return <span className="viewer-skeleton-status" role="status">{label}</span>;
+}
+
+/**
+ * The document viewer (PDF, image, web page, embedded video post) while its source loads:
+ * the real header, with a back button that works at once, and the layout the source opens
+ * in drawn in neutral blocks.
+ */
 export default function ViewerSkeleton({ id, onBack }) {
-  const { title, embed, hasFile } = useSourceHint(id);
+  const { title, embed, hasFile, layout } = useSourceHint(id);
+  const Page = PAGE_LAYOUTS[layout];
   // Only the content is busy: the header, with the back button that already works, stays
   // readable to a screen reader.
   return (
@@ -94,6 +225,7 @@ export default function ViewerSkeleton({ id, onBack }) {
         <HeaderActionsSkeleton embed={embed} hasFile={hasFile} />
       </header>
       <main className="viewer-content" aria-busy="true">
+        <LoadingStatus label={embed ? `${embed.label} 영상을 불러오고 있어요` : '자료를 불러오고 있어요'} />
         {embed ? (
           <section className="embed-video-view">
             <div className="viewer-notice embed-video-notice" aria-hidden="true">
@@ -106,23 +238,10 @@ export default function ViewerSkeleton({ id, onBack }) {
             <SkeletonBlock className="viewer-skeleton-open" />
             <div className="embed-video-frame">
               <SkeletonBlock className="skeleton-fill" />
-              <Loader label={`${embed.label} 영상을 불러오고 있어요`} />
             </div>
           </section>
         ) : (
-          <div className="viewer-skeleton-page" aria-hidden="true">
-            {/* The page's shape, not a picture of it: a preview column and body lines. */}
-            <div className="viewer-skeleton-rail">
-              <SkeletonBlock className="viewer-skeleton-thumb" />
-              <SkeletonBlock className="viewer-skeleton-thumb" />
-              <SkeletonBlock className="viewer-skeleton-thumb" />
-            </div>
-            <div className="viewer-skeleton-body">
-              <SkeletonBlock text width="72%" className="viewer-skeleton-heading" />
-              {BODY_WIDTHS.map((width, index) => <SkeletonBlock key={index} text width={width} />)}
-            </div>
-            <Loader label="읽던 자료를 펼치고 있어요" />
-          </div>
+          <Page />
         )}
       </main>
     </div>
@@ -133,7 +252,7 @@ const CAPTION_WIDTHS = ['82%', '64%', '90%', '58%', '76%', '68%', '86%', '52%'];
 
 /**
  * The video viewer while its source loads, in the layout it will open in: the header with a
- * working back button, the 16:9 player as a neutral block with the loading character, the transport row and caption lines.
+ * working back button, the 16:9 player as a neutral block, the transport row and caption lines.
  */
 export function VideoViewerSkeleton({ id, layout = 'bottom', onBack }) {
   const { title } = useSourceHint(id);
@@ -144,10 +263,10 @@ export function VideoViewerSkeleton({ id, layout = 'bottom', onBack }) {
         <h1 className="title">{title || <SkeletonBlock text width="70%" />}</h1>
       </header>
       <div className={`youtube-content layout-${layout}`} aria-busy="true">
+        <LoadingStatus label="영상을 불러오고 있어요" />
         <div className="youtube-player-container">
           <div className="youtube-player youtube-skeleton-player">
             <SkeletonBlock className="skeleton-fill" />
-            <Loader label="영상과 표현을 준비하고 있어요" />
           </div>
         </div>
         <div className="resize-handle" aria-hidden="true"><div className="resize-handle-bar" /></div>
