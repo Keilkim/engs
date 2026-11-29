@@ -2,6 +2,7 @@ import { useState, useEffect, useEffectEvent, useCallback, useRef, useMemo, useS
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import YouTube from 'react-youtube';
 import { VideoViewerSkeleton } from '../../components/ViewerSkeleton';
+import ViewerHeader from '../../components/ViewerHeader';
 import { useToast, useConfirm } from '../../components/feedback';
 import { getSource, deleteSource, touchSource } from '../../services/source';
 import { getAnnotations, deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
@@ -743,17 +744,17 @@ function VideoSourceViewer({ id }) {
 
   // The viewer's own layout while the video row loads (title and still from Home when it has
   // them), with a back button that already works.
-  if (loading) return <VideoViewerSkeleton id={id} layout={effectiveLayout} onBack={() => navigate('/')} />;
+  if (loading) return <VideoViewerSkeleton id={id} layout={effectiveLayout} />;
 
   if (error || !source) {
     return (
-      <div className="youtube-viewer-error">
-        <p role="alert">{error || '자료를 찾지 못했어요'}</p>
-        <div className="youtube-viewer-error-actions">
+      <div className="youtube-viewer">
+        <ViewerHeader title={source?.title} />
+        <div className="youtube-viewer-error">
+          <p role="alert">{error || '자료를 찾지 못했어요'}</p>
           {error && (
             <button type="button" onClick={() => setReloadKey(k => k + 1)}>다시 시도</button>
           )}
-          <button type="button" className="secondary" onClick={() => navigate('/')}>홈으로</button>
         </div>
       </div>
     );
@@ -802,10 +803,7 @@ function VideoSourceViewer({ id }) {
 
   return (
     <div className="youtube-viewer">
-      <header className="youtube-viewer-header">
-        <button type="button" className="back-button" aria-label="뒤로" onClick={() => navigate('/')}>←</button>
-        <h1 className="title">{source.title}</h1>
-      </header>
+      <ViewerHeader title={source.title} />
 
       <div className={`youtube-content layout-${effectiveLayout}`} ref={containerRef}>
         <div

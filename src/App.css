@@ -40,6 +40,13 @@
   flex-direction: column;
 }
 
+/* Tall embedded posts scroll in the reading area below the header. */
+.viewer-screen:has(.embed-video-view) {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+}
+
 .viewer-content {
   flex: 1;
   padding: var(--spacing-xs);
@@ -2722,7 +2729,6 @@
   /* Viewer header compact on mobile */
   .viewer-title {
     font-size: var(--font-base);
-    max-width: 150px;
   }
 
   /* Mobile Bottom Page Navigation */

@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import ViewerHeader from './ViewerHeader';
 import { SkeletonBlock } from './Skeleton';
 import { TranslatableText } from './translatable';
 import { getSessionScopeSnapshot, subscribeSessionScope } from '../services/sessionScope';
@@ -210,20 +211,16 @@ function LoadingStatus({ label }) {
  * the real header, with a back button that works at once, and the layout the source opens
  * in drawn in neutral blocks.
  */
-export default function ViewerSkeleton({ id, onBack }) {
+export default function ViewerSkeleton({ id }) {
   const { title, embed, hasFile, layout } = useSourceHint(id);
   const Page = PAGE_LAYOUTS[layout];
   // Only the content is busy: the header, with the back button that already works, stays
   // readable to a screen reader.
   return (
     <div className="viewer-screen viewer-skeleton">
-      <header className="viewer-header">
-        <button className="back-button" onClick={onBack}>
-          <TranslatableText textKey="nav.back">뒤로</TranslatableText>
-        </button>
-        <h1 className="viewer-title">{title || <SkeletonBlock text width="60%" />}</h1>
+      <ViewerHeader title={title || <SkeletonBlock text width="60%" />}>
         <HeaderActionsSkeleton embed={embed} hasFile={hasFile} />
-      </header>
+      </ViewerHeader>
       <main className="viewer-content" aria-busy="true">
         <LoadingStatus label={embed ? `${embed.label} 영상을 불러오고 있어요` : '자료를 불러오고 있어요'} />
         {embed ? (
@@ -254,14 +251,11 @@ const CAPTION_WIDTHS = ['82%', '64%', '90%', '58%', '76%', '68%', '86%', '52%'];
  * The video viewer while its source loads, in the layout it will open in: the header with a
  * working back button, the 16:9 player as a neutral block, the transport row and caption lines.
  */
-export function VideoViewerSkeleton({ id, layout = 'bottom', onBack }) {
+export function VideoViewerSkeleton({ id, layout = 'bottom' }) {
   const { title } = useSourceHint(id);
   return (
     <div className="youtube-viewer youtube-viewer-skeleton">
-      <header className="youtube-viewer-header">
-        <button type="button" className="back-button" aria-label="뒤로" onClick={onBack}>←</button>
-        <h1 className="title">{title || <SkeletonBlock text width="70%" />}</h1>
-      </header>
+      <ViewerHeader title={title || <SkeletonBlock text width="70%" />} />
       <div className={`youtube-content layout-${layout}`} aria-busy="true">
         <LoadingStatus label="영상을 불러오고 있어요" />
         <div className="youtube-player-container">
@@ -307,9 +301,7 @@ export function VideoViewerSkeleton({ id, layout = 'bottom', onBack }) {
  */
 export function ViewerRouteFallback({ video = false }) {
   const { id } = useParams();
-  const navigate = useNavigate();
-  const onBack = () => navigate('/');
-  if (!video) return <ViewerSkeleton id={id} onBack={onBack} />;
+  if (!video) return <ViewerSkeleton id={id} />;
   const layout = typeof window !== 'undefined' && window.innerWidth >= 900 ? 'right' : 'bottom';
-  return <VideoViewerSkeleton id={id} layout={layout} onBack={onBack} />;
+  return <VideoViewerSkeleton id={id} layout={layout} />;
 }

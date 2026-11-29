@@ -453,47 +453,6 @@
   }
 }
 
-.youtube-viewer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-  padding: 0 4px;
-  background: var(--bg-secondary, #1a1a1a);
-  border-bottom: 1px solid var(--border-color, #333);
-  flex-shrink: 0;
-}
-
-.youtube-viewer-header .back-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  min-width: 44px;
-  min-height: 44px;
-  background: transparent;
-  border: none;
-  color: var(--text-primary, #fff);
-  font-size: 21px;
-  line-height: 1;
-  padding: 0;
-  cursor: pointer;
-  border-radius: 8px;
-}
-
-.youtube-viewer-header .title {
-  flex: 1;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.25;
-  margin: 0 12px 0 6px;
-  overflow: hidden;
-  /* 한 줄이면 얇게, 제목이 길면 최대 2줄까지 */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
 /* Resizable Content Area. Flex direction is chosen by the layout- class:
    .layout-bottom = video on top + script below (up/down resize);
    .layout-right  = video left + script right (left/right resize). */
@@ -633,14 +592,6 @@
   .resize-handle:hover .resize-handle-bar {
     background: var(--accent-color, #007AFF);
   }
-
-  .youtube-viewer-header .back-button:hover {
-    background: var(--bg-hover, #333);
-  }
-}
-
-.youtube-viewer-header .back-button:active {
-  background: var(--transport-press);
 }
 
 .resize-handle-bar {
@@ -1071,7 +1022,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100vh;
+  flex: 1;
   background: var(--bg-primary, #0a0a0a);
   color: var(--text-primary, #fff);
   gap: 16px;
@@ -1087,13 +1038,6 @@
   text-align: center;
 }
 
-.youtube-viewer-error-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
-}
-
 .youtube-viewer-error button {
   min-height: 44px;
   background: var(--accent-color, #007AFF);
@@ -1104,10 +1048,3 @@
   font-size: 16px;
   cursor: pointer;
 }
-
-.youtube-viewer-error button.secondary {
-  background: transparent;
-  color: var(--text-primary, #fff);
-  border-color: var(--border-color, #444);
-}
-

@@ -80,6 +80,20 @@
   margin: 0;
 }
 
+.viewer-header {
+  flex-shrink: 0;
+  padding: calc(var(--spacing-sm) + env(safe-area-inset-top, 0px))
+    max(var(--spacing-lg), env(safe-area-inset-right, 0px))
+    var(--spacing-sm) max(var(--spacing-lg), env(safe-area-inset-left, 0px));
+}
+
+.viewer-header .back-button {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+
 /* Back button */
 .back-button {
   display: flex;

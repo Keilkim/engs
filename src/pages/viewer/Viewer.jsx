@@ -6,6 +6,7 @@ import WordQuickMenu from '../../components/modals/WordQuickMenu';
 import { useUndoableDelete, withoutRow, withRow } from '../../components/modals/useUndoableDelete';
 import ChatPanel from '../../components/ChatPanel';
 import ViewerSkeleton from '../../components/ViewerSkeleton';
+import ViewerHeader from '../../components/ViewerHeader';
 import { TranslatableText } from '../../components/translatable';
 import { useToast, useConfirm } from '../../components/feedback';
 import { useChat } from '../../hooks';
@@ -802,16 +803,14 @@ const zoomOrigin = { x: 0, y: 0 };
 
   // The screen's own shape while the source loads (title and preview from Home when it has
   // them), with a back button that already works.
-  if (loading) return <ViewerSkeleton id={id} onBack={() => navigate('/')} />;
+  if (loading) return <ViewerSkeleton id={id} />;
 
   if (error || !source) {
     return (
       <div className="viewer-screen">
+        <ViewerHeader title={source?.title} />
         <div className="viewer-error">
-          <p>{error || <TranslatableText textKey="viewer.sourceNotFound">자료를 찾지 못했어요</TranslatableText>}</p>
-          <button onClick={() => navigate('/')}>
-            <TranslatableText textKey="viewer.goHome">홈으로</TranslatableText>
-          </button>
+          <p role="alert">{error || <TranslatableText textKey="viewer.sourceNotFound">자료를 찾지 못했어요</TranslatableText>}</p>
         </div>
       </div>
     );
@@ -854,14 +853,7 @@ const zoomOrigin = { x: 0, y: 0 };
 
   return (
     <div className="viewer-screen">
-      <header className="viewer-header">
-        <button
-          className="back-button"
-          onClick={() => navigate('/')}
-        >
-          <TranslatableText textKey="nav.back">뒤로</TranslatableText>
-        </button>
-        <h1 className="viewer-title">{source.title}</h1>
+      <ViewerHeader title={source.title}>
         <div className="viewer-actions">
           {/* The gesture's visible twin: a sideways swipe on the page does the same. */}
           {displayImage && (
@@ -899,7 +891,7 @@ const zoomOrigin = { x: 0, y: 0 };
             <TranslatableText textKey="common.delete">삭제</TranslatableText>
           </button>
         </div>
-      </header>
+      </ViewerHeader>
 
       <main className="viewer-content">
         {media?.provider === 'youtube' && <LegacyVideoNotice media={media} />}
