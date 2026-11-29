@@ -94,7 +94,7 @@ test('on the web, src/native/index.js loads nothing native', async () => {
     name: 'record-loads',
     setup(b) {
       b.onResolve({ filter: /^@capacitor(-community)?\// }, args => ({ path: args.path, namespace: 'recorded' }));
-      b.onResolve({ filter: /reviewSync\.js$/ }, args => ({ path: args.path, namespace: 'recorded' }));
+      b.onResolve({ filter: /(?:reviewSync|oauth)\.js$/ }, args => ({ path: args.path, namespace: 'recorded' }));
       b.onLoad({ filter: /.*/, namespace: 'recorded' }, args => ({
         contents: `globalThis.__nativeLoads.push(${JSON.stringify(args.path)}); module.exports = {};`,
         loader: 'js',
@@ -112,6 +112,8 @@ test('on the web, src/native/index.js loads nothing native', async () => {
   // so no door is left untested.
   const calls = {
     isNativeApp: () => assert.equal(web.isNativeApp(), false),
+    signInNativeOAuth: async () => assert.equal(await web.signInNativeOAuth({}, 'google'), false),
+    prepareReviewWidget: async () => assert.equal(await web.prepareReviewWidget('u1'), null),
     nativeSpeechAvailable: () => assert.equal(web.nativeSpeechAvailable(), false),
     isNativeSpeaking: () => assert.equal(web.isNativeSpeaking(), false),
     speakNative: () => assert.equal(web.speakNative('hi', { onStart: () => assert.fail('no native speech on the web') }), false),

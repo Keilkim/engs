@@ -13,6 +13,15 @@ import { changeReminder, readReminder, remindersSupported } from './reminders.js
 
 export { isNative as isNativeApp };
 
+let signingIn = null;
+export async function signInNativeOAuth(auth, provider) {
+  if (!isPluginAvailable('NativeAuth', 'authenticate')) return false;
+  signingIn ??= import('./oauth.js').then(module => module.signIn(auth, provider))
+    .finally(() => { signingIn = null; });
+  await signingIn;
+  return true;
+}
+
 // ---- speech (src/utils/tts.ts) ----
 export { isNativeSpeaking, nativeSpeechAvailable, speakNative, stopNativeSpeech } from './speech.js';
 
@@ -27,9 +36,19 @@ const loadSync = () => {
 let currentUser = null;
 let listening = false;
 
-function refresh() {
-  const userId = currentUser;
-  loadSync().then(module => module.refreshReviewSurfaces(userId)).catch(() => {});
+let activeRefresh = null;
+function refreshFor(userId) {
+  if (activeRefresh?.userId === userId) return activeRefresh.promise;
+  const promise = loadSync().then(module => module.refreshReviewSurfaces(userId)).catch(() => null)
+    .finally(() => { if (activeRefresh?.promise === promise) activeRefresh = null; });
+  activeRefresh = { userId, promise };
+  return promise;
+}
+
+export async function prepareReviewWidget(userId) {
+  if (!userId || !isPluginAvailable('ReviewWidget', 'setDeck')) return null;
+  const saved = await refreshFor(userId);
+  return saved?.userId === userId ? saved : null;
 }
 
 /**
@@ -43,10 +62,10 @@ export function startNativeApp(userId) {
   if (!listening && isPluginAvailable('App', 'addListener')) {
     listening = true;
     loadPlugin('App')
-      .then(({ plugin }) => plugin.addListener('resume', refresh))
+      .then(({ plugin }) => plugin.addListener('resume', () => refreshFor(currentUser)))
       .catch(() => { listening = false; });
   }
-  refresh();
+  refreshFor(currentUser);
 }
 
 /**

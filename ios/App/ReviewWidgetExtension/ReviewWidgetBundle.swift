@@ -16,7 +16,7 @@ struct ReviewCardWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: ReviewProvider()) { entry in
             ReviewCardView(snapshot: entry.snapshot)
-                .widgetURL(ReviewLinks.review)
+                .widgetURL(entry.snapshot.link)
                 .containerBackground(for: .widget) { WidgetPalette.background }
         }
         .configurationDisplayName("오늘 복습")
@@ -32,7 +32,7 @@ struct ReviewLockWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: ReviewProvider()) { entry in
             ReviewLockView(snapshot: entry.snapshot)
-                .widgetURL(ReviewLinks.review)
+                .widgetURL(entry.snapshot.link)
                 .containerBackground(for: .widget) { Color.clear }
         }
         .configurationDisplayName("남은 복습")

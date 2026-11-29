@@ -26,7 +26,7 @@
 - 화면, 문구, 라우팅(`src/pages/**`). 앱도 같은 Vercel 배포본을 불러온다.
 - 계정과 데이터. 같은 Supabase 프로젝트를 쓴다. 웹에서 한 복습이 앱에도 그대로 보이고, 그 반대도 같다.
 - 복습 일정(SM-2), 기록, 통계. 위젯에서 한 답도 앱이 열릴 때 복습 화면과 같은 함수(`updateReviewResult`, `recordReviewStats`)로 기록한다.
-- 위젯 카드의 단어와 뜻은 복습 화면과 같은 규칙(`practiceParts`)으로 만들고, 고르는 순서와 새 카드 수도 복습 화면과 같다(`chooseReviewBatch`, 학습 설정의 새 카드 수). 위젯 진행도는 홈의 `오늘` 게이지와 같은 계산(`progressGauges`)이다.
+- 위젯 카드의 단어와 뜻은 복습 화면과 같은 규칙(`practiceParts`)으로 만들고, 첫 묶음과 두 가지 뜻 보기는 복습 화면의 `chooseBatch`와 `choiceOptions`를 쓴다. 위젯 진행도는 홈의 `오늘` 게이지와 같은 계산(`progressGauges`)이다.
 - AI 분석, PDF/URL/이미지 소스, 하이라이트·메모, 검색.
 
 ## 다른 것
@@ -39,13 +39,13 @@
 | 마이 > `알림` 섹션 | 그리지 않는다. | `매일 복습 알림` 켜기/끄기와 `알림 시간`(기본 꺼짐, 20:00). 이 기기에만 저장한다(`localStorage`의 `orange-dust:review-reminder:v1`). |
 | 복습 알림 | 없다. | 켜면 그때 한 번만 알림 권한을 묻는다. 거절하면 꺼진 채로 남고 "설정 앱에서 허용해 주세요" 안내가 뜬다. 정한 시간에 오늘은 "오늘 복습 n개가 기다려요", 다음 날부터는 "오늘의 복습이 기다려요". 오늘 남은 복습이 없거나 시간이 지났으면 오늘 것은 건너뛴다. 앱을 열 때마다 7일치를 다시 짠다(알림 ID 7100–7106). 7일 넘게 앱을 열지 않으면 알림도 멈춘다. 알림을 누르면 복습 화면(`/review`)이 열린다. |
 | 앱 아이콘 배지 | 없다. | 오늘 남은 복습 수. 다 하면 사라진다. 앱 시작·다시 앞으로 올 때, 홈의 남은 수가 바뀔 때, 복습 화면을 열 때와 채점할 때마다 고친다. 배지는 알림 권한이 있어야 보이므로 알림을 켠 뒤부터 보인다. |
-| 홈 화면 위젯 `오늘 복습` (작게·중간, iOS 17+) | 없다. | 오늘 복습 카드 최대 20장과 오늘 진행도("3/5"와 막대). `뜻 보기`로 뜻과 원형(went → go)을 보고, `몰라요`/`기억나요`로 바로 답한다. 답은 기기에 모아 두었다가 앱이 열리거나 다시 앞으로 올 때 기록한다. 그래서 기록 날짜는 답한 날이 아니라 앱을 연 날이다. 그사이 웹에서 그 카드를 다시 복습했으면 위젯 답은 기록하지 않는다. 위젯 카드를 다 풀었는데 오늘 복습이 남았으면 "나머지는 앱에서 이어가요"가 뜬다. 다 하면 "오늘 복습을 다 했어요". 카드 밖을 누르면 앱의 복습 화면이 열린다. |
+| 홈 화면 위젯 `오늘 복습` (작게·중간, iOS 17+) | 없다. | 첫 단어부터 ‘기억 안 나요’와 ‘기억나요’로 답한다. 기억나면 두 뜻 중 하나를 고른다. 비교할 다른 뜻이 없으면 뜻을 보고 스스로 체크한다. 잊은 단어나 틀린 답은 뜻을 읽고 ‘다음 카드’를 누른다. 문장에 표현이 여러 개면 하나씩 연습한다. 예정된 카드 다음에는 저장한 단어가 순환하고, 연습할 단어가 없으면 웹의 샘플 세 단어가 나온다. 추가 연습은 복습 일정과 통계에서 제외한다. |
 | StandBy | 없다. | 같은 `오늘 복습` 위젯. 배경이 빠지면 글자가 커지고, 색조 모드에서는 단색으로 바뀐다. |
-| 잠금 화면 위젯 `남은 복습` | 없다. | 직사각형은 "복습 n개 남음"과 다음 단어, 원형은 남은 수 게이지(다 하면 체크). n은 배지와 같은 오늘 남은 복습 전체 수에서 위젯에서 답한 수를 뺀 것이다. 위젯 카드(최대 20장, 새 카드 수 제한 적용)를 다 풀었는데 복습이 남았으면 "앱에서 이어가요"를 보여 준다. |
+| 잠금 화면 위젯 `남은 복습` | 없다. | 예정된 복습 중에는 남은 수와 다음 단어(원형은 게이지), 추가 연습 중에는 단어와 연습 표시(원형은 반복 아이콘)를 보여 준다. |
 | 진동 | 뷰어 길게 누르기 미리보기에서 `navigator.vibrate`를 부른다. 아이폰 Safari는 지원하지 않아 울리지 않는다. | 복습 화면에서 답을 누르면 가벼운 햅틱(`@capacitor/haptics`). 뷰어 쪽은 웹과 같은 코드라 앱에서도 울리지 않는다. |
 | 앱 열기 링크 | 없다. | `orangedust://<경로>`가 앱을 열고 그 페이지로 간다(`orangedust://review` → `/review`). 위젯이 쓴다. |
-| 로그아웃 | 그대로. | 배지를 지우고, 알림 예약을 지우고, 위젯 카드를 비운다. 위젯은 "다 했어요"가 아니라 "앱에서 로그인해 주세요"를 보여 준다(이 문구는 이번 네이티브 변경을 설치한 앱부터. 그 전 앱은 빈 카드를 "다 했어요"로 보여 준다). |
-| 로그인 | 이메일, Google, Kakao. | 이메일은 같다. Google은 앱 안 웹뷰 로그인을 막으므로(`disallowed_useragent`) 따로 처리해야 한다. 아직 정하지 않았다. Kakao도 확인이 필요하다. |
+| 로그아웃 | 그대로. | 배지와 알림 예약, 위젯의 카드를 비우고 위젯에 ‘로그인’을 표시한다. 아직 앱에서 계정 상태를 받지 못한 위젯에는 ‘앱과 연결하기’가 보인다. |
+| 로그인 | 이메일, Google, Kakao. | 위젯에서 열어도 앱과 같은 로그인 방법을 고른다. Google이나 카카오를 고르면 iOS 시스템 인증 창이 열리고 인증을 마치면 닫힌다. 이미 로그인한 계정은 곧바로 카드를 동기화한다. |
 | 비밀번호 재설정 | 메일 링크가 웹 `/forgot-password`를 연다. | 링크가 웹 주소라 Safari에서 열린다. 재설정은 웹에서 마치고 앱으로 돌아와 로그인한다. |
 | 음성 입력 (`useVoiceInput`, `usePracticeAudio`) | 브라우저가 `SpeechRecognition`을 지원할 때만 보인다. | 마이크·음성 인식 권한 문구는 넣었다. 앱 웹뷰에서 실제로 되는지는 아직 확인하지 않았다. |
 | 새 창 링크 (약관, 원문 열기 등 `target="_blank"`) | 새 탭으로 연다. | 앱 밖(Safari)으로 열리는지 확인이 필요하다. |
@@ -60,50 +60,21 @@
 
 ## 앱과 위젯이 주고받는 데이터
 
-앱과 위젯은 App Group `group.app.orangedust.engs`의 UserDefaults로 이야기한다. JSON 형태는 JS(`src/native/deck.js`)와 Swift(`ios/App/Shared/ReviewDeckStore.swift`)가 같다.
+앱과 위젯은 App Group `group.app.orangedust.engs` 안의 `widget-review.json`을 공유한다. 두 프로세스는 `NSFileCoordinator`로 쓰기 순서를 맞추고 파일을 원자적으로 교체한다. 처음 쓸 때 이전 UserDefaults의 카드와 미전송 답을 읽어 옮긴다.
 
-- `deck`: 앱이 쓰고 위젯이 읽는다.
+| 데이터 | 내용 |
+| --- | --- |
+| `deck` | 계정 ID, 예정된 `cards`, 추가 연습용 `practiceCards`, 샘플 여부, 오늘 진행도와 동기화 시각. 한 카드에 표현이 여러 개면 `parts`로 보내고, 각 표현에는 뜻과 선택지로 쓸 다른 뜻을 담는다. |
+| `practice` | 마지막으로 마친 카드, 현재 표현과 답변 단계. 버튼은 화면에 보인 차례의 토큰으로만 동작한다. |
+| `answers` | 예정된 카드의 `reviewId`, 정답 여부, 답한 시각과 계정 ID. 문장은 모든 표현을 마치면 한 번 기록한다. |
 
-  ```json
-  {
-    "cards": [{ "reviewId": "", "annotationId": "", "word": "", "lemma": "", "definition": "", "kind": "word" }],
-    "progress": { "done": 0, "target": 0 },
-    "dueCount": 0,
-    "signedIn": true,
-    "updatedAt": "ISO 시각"
-  }
-  ```
+앱을 열면 `ReviewWidget.setAccount`로 계정을 맞추고 `getPendingAnswers({userId})`로 미전송 답을 읽는다. `updateReviewResult`가 이미 처리한 카드를 확인하고 새로 기록한 답만 통계에 반영한다. `setDeck`으로 다음 카드와 진행도를 저장한 뒤 `clearPendingAnswers`로 처리한 답만 지운다. 오프라인이거나 저장에 실패한 답은 다음에 다시 동기화한다. 배지는 `setBadge`로 오늘 남은 복습 수를 받는다.
 
-  `kind`는 `word` 또는 `pattern`(문장의 표현들을 " · "로 이은 카드)이다. id는 모두 문자열이다. `reviewId`나 `word`가 빈 카드는 위젯이 버린다.
+## 위젯 로그인
 
-  `dueCount`는 오늘 남은 복습 전체 수(배지와 같은 수)다. `cards`는 그중 최대 20장이고 새 카드 수 제한도 받으므로 더 적을 수 있다. 위젯의 남은 수는 `dueCount`에서 위젯에서 답한 deck 카드 수를 뺀 것이다. `cards`를 다 풀었는데 남은 수가 있으면 "앱에서 이어가요"를, 0이면 "다 했어요"를 보여 준다. `signedIn: false`는 로그아웃해서 비운 deck이다. 두 필드가 없으면(이 필드 전에 쓴 deck) 위젯은 `dueCount`를 `cards` 수로, `signedIn`을 `true`로 읽는다. 옛 앱의 Swift는 두 필드를 모르고 무시한다.
+위젯의 `orangedust://login?from=widget`은 앱의 일반 로그인 화면을 연다. 기존 세션이 있거나 로그인을 마치면 `/widget-login`에서 카드를 동기화한다. 이전 위젯의 `orangedust://widget-login` 링크도 같은 로그인 화면으로 이어진다. 소셜 로그인을 고르면 `NativeAuth.authenticate`가 시스템 인증 창을 열고 Supabase가 웹의 `/ios-auth.html`로 돌려보낸다. 이 페이지는 일회용 코드 또는 오류를 `orangedust://auth/callback`으로 전달한다. 앱은 메모리에 둔 PKCE 검증값으로 코드를 교환하고 기존 자동 로그인 설정에 맞춰 세션을 저장한다.
 
-- `pendingAnswers`: 위젯이 쓰고 앱이 읽는다.
-
-  ```json
-  { "answers": [{ "reviewId": "", "correct": true, "at": "2026-11-29T10:00:00.000Z" }] }
-  ```
-
-  같은 카드를 두 번 눌러도 첫 답만 남는다.
-
-- 위젯만 쓰는 키: `deckWrittenAt`(deck을 쓴 시각. 다른 날 쓴 deck이면 진행도를 0부터 센다), `revealedReviewId`(뜻을 펼친 카드). JS는 이 둘을 읽거나 쓰지 않는다.
-
-네이티브 플러그인 `ReviewWidget`(Swift, `ios/App/App/ReviewWidgetPlugin.swift`, `MainViewController`에서 등록)이 이 일을 한다. JS는 아래 네 이름을 그대로 확인하고 부른다.
-
-| 메서드 | 받는 것 | 돌려주는 것 | 하는 일 |
-| --- | --- | --- | --- |
-| `setDeck` | `{ cards, progress, dueCount, signedIn, updatedAt }` | `{ count }` | `deck`을 쓰고 모든 위젯을 다시 그린다. `dueCount`, `signedIn`은 없어도 된다. |
-| `getPendingAnswers` | 없음 | `{ answers }` | 위젯에서 한 답을 돌려준다. |
-| `clearPendingAnswers` | `{ reviewIds: string[] }` | 없음 | 받은 id의 답만 지운다. `reviewIds`가 없으면 거절해 실수로 다 지우지 않는다. |
-| `setBadge` | `{ count }` | 없음 | 배지 숫자. 0이면 지운다. 권한이 없으면 iOS가 무시한다. |
-
-앱이 열리거나 다시 앞으로 올 때(`src/native/surfaces.js`의 `refresh`):
-
-1. `getPendingAnswers`로 답을 읽어 오래된 것부터 카드마다 한 번 기록한다. 이미 다른 곳에서 넘어간 카드는 건너뛰어 SM-2를 두 번 진행하지 않는다. 다음 복습일이 오늘보다 뒤이거나, 카드의 `last_reviewed`가 위젯에서 답한 시각(`at`)과 같거나 그 뒤이면 "이미 기록됨"이다(`updateReviewResult(id, correct, { answeredAt })`, 규칙은 `reviewAlreadyRecorded`). 그래서 위젯에서 답한 뒤 앱을 열기 전에 웹에서 같은 카드를 다시 복습했으면, 다음 날 앱을 열어도 위젯 답이 한 번 더 진행되지 않는다. 복습에서 빠진 카드는 버린다. 오프라인이나 오류로 못 쓴 답은 다음에 다시 한다.
-2. 배지, 알림, `setDeck`(새 카드와 서버 진행도)을 다시 맞춘다.
-3. 그다음에 처리한 답만 `clearPendingAnswers`로 지운다.
-
-위젯은 아직 남은 답의 카드는 보여 주지 않고, 진행도는 `progress.done`에 "지금 deck에 있는 카드의 남은 답"만 더한다. 그래서 이 순서면 답한 카드가 다시 나오거나 두 번 세지지 않는다.
+운영 주소 `https://engs-red.vercel.app/ios-auth.html`은 Supabase Auth의 Site URL과 같은 출처이거나 허용된 Redirect URL이어야 한다. 미리보기 도메인을 쓰는 경우에도 해당 도메인의 정확한 반환 주소를 허용한다.
 
 ## 개발: 아이폰에 설치하기 (USB)
 
@@ -137,7 +108,7 @@ Bundle ID나 App Group 이름이 이미 쓰이고 있으면(Xcode가 "is not ava
 | 앱 Bundle ID | `app.orangedust.engs` | `capacitor.config.ts`의 `appId`, Xcode 타깃 `App`의 Bundle Identifier |
 | 위젯 Bundle ID | `app.orangedust.engs.ReviewWidget` | Xcode 타깃 `ReviewWidgetExtension`의 Bundle Identifier. 반드시 `<앱 Bundle ID>.` 로 시작해야 한다. |
 | App Group | `group.app.orangedust.engs` | `ios/App/App/App.entitlements`, `ios/App/ReviewWidgetExtension/ReviewWidgetExtension.entitlements`, `ios/App/Shared/ReviewDeckStore.swift`의 `appGroup` |
-| 앱 열기 scheme | `orangedust` | `ios/App/App/Info.plist`의 `CFBundleURLSchemes`, `ios/App/ReviewWidgetExtension/ReviewWidgetModel.swift`의 `ReviewLinks` |
+| 앱 열기 scheme | `orangedust` | 앱의 `Info.plist`, `ReviewWidgetModel.swift`, `NativeAuthPlugin.swift`, `public/ios-auth.html`, `src/native/links.js` |
 | 앱 이름 | `Orange Dust` | `capacitor.config.ts`의 `appName` |
 
 ## 다시 설치해야 하는 변경과 푸시만 하면 되는 변경
@@ -161,9 +132,9 @@ Bundle ID나 App Group 이름이 이미 쓰이고 있으면(Xcode가 "is not ava
 
 ## 아직 확인할 것
 
-- 실제 아이폰이나 시뮬레이터에서 앱을 열어 본 적이 없다. 빌드만 확인했다. 첫 설치 때 볼 것: 발음, 알림 켜기와 권한 창, 배지, 위젯 답이 기록되는지, 위젯을 눌렀을 때 복습 화면이 열리는지, 로그아웃 뒤 위젯 문구, 위젯 카드를 다 푼 뒤 "앱에서 이어가요".
+- 실제 아이폰에서 발음, 알림 권한, 배지와 잠금 화면 위젯을 확인한다.
 - 무음 스위치를 켠 채 발음 듣기를 눌러 소리가 나는지. JS는 `category: 'playback'`을 넘기지만, 설치된 `@capacitor-community/text-to-speech` 8.x의 iOS 코드는 이 값을 쓰지 않고 오디오 세션도 정하지 않는다(`usesApplicationAudioSession = false`). 소리가 안 나면 네이티브 쪽에서 오디오 세션을 `.playback`으로 정해야 한다(플러그인을 감싸거나 고친다). 그때까지 "무음에서도 들린다"고 말하지 않는다.
-- 앱에서 Google·Kakao 로그인을 어떻게 할지
+- 실제 Google 계정 선택과 Kakao 로그인
 - 앱 웹뷰에서 음성 입력이 되는지
 - `target="_blank"` 링크가 앱에서 어디로 열리는지
-- 앱 아이콘과 시작 화면이 아직 Capacitor 기본 그림이다. App Store에 올리기 전에 바꾼다.
+- 시작 화면에는 Capacitor 기본 그림이 남아 있다.

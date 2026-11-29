@@ -19,6 +19,7 @@ const LOADERS = {
   TextToSpeech: () => import('@capacitor-community/text-to-speech'),
   // Our own Swift plugin (ios/App/App): no npm package, just its registered name.
   ReviewWidget: () => import('@capacitor/core').then(core => ({ ReviewWidget: core.registerPlugin('ReviewWidget') })),
+  NativeAuth: () => import('@capacitor/core').then(core => ({ NativeAuth: core.registerPlugin('NativeAuth') })),
 };
 
 /**

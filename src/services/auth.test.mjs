@@ -25,6 +25,8 @@ const bundle = await build({
   entryPoints: [fileURLToPath(new URL('./auth.ts', import.meta.url))],
   bundle: true, write: false, format: 'esm', platform: 'node',
   plugins: [{ name: 'mock-auth-boundaries', setup(builder) {
+    builder.onResolve({ filter: /\.\.\/native\/index\.js$/ }, () => ({ path: 'native', namespace: 'auth-platform' }));
+    builder.onLoad({ filter: /.*/, namespace: 'auth-platform' }, () => ({ contents: 'export const signInNativeOAuth = async () => false;' }));
     builder.onResolve({ filter: /^\.\/(supabase|apiFetch|sessionScope)$/ }, args => ({ path: args.path, namespace: 'account-test' }));
     builder.onLoad({ filter: /.*/, namespace: 'account-test' }, () => ({
       contents: 'export const { supabase, apiFetch, captureSessionScope, assertSessionScope } = globalThis.__accountDeletionTestMocks;',

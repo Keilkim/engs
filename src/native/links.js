@@ -16,6 +16,7 @@ export function appPathFor(link, origin) {
     return origin && url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : null;
   }
   // scheme://host/rest → /host/rest (a custom scheme has no origin of its own).
+  if (url.protocol !== 'orangedust:' || url.host === 'auth') return null;
   const path = `/${[url.host, url.pathname.replace(/^\/+/, '')].filter(Boolean).join('/')}`;
   return `${path}${url.search}${url.hash}`;
 }

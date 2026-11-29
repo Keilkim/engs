@@ -12,11 +12,34 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "ReviewWidgetPlugin"
     public let jsName = "ReviewWidget"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "setAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeck", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingAnswers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearPendingAnswers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setBadge", returnType: CAPPluginReturnPromise)
     ]
+
+    /// Remove a previous account's cards even when the next download is offline.
+    @objc func setAccount(_ call: CAPPluginCall) {
+        let owner = call.getString("userId")
+        let previous = ReviewDeckStore.load().deck
+        guard previous?.ownerId != owner || previous?.signedIn != (owner != nil) else {
+            call.resolve()
+            return
+        }
+        do {
+            try ReviewDeckStore.update { data in
+                if data.deck?.ownerId != owner || data.deck?.signedIn != (owner != nil) {
+                    data.replaceDeck(ReviewDeck(cards: [], ownerId: owner, progress: .init(done: 0, target: 0),
+                        dueCount: 0, signedIn: owner != nil, updatedAt: ReviewDeckStore.isoString(Date())))
+                }
+            }
+            WidgetCenter.shared.reloadAllTimelines()
+            call.resolve()
+        } catch {
+            call.reject("Could not switch widget account", nil, error)
+        }
+    }
 
     /// setDeck({ cards, progress, dueCount, signedIn, updatedAt }) → stores the deck for the widget and
     /// redraws it. dueCount and signedIn are optional (ReviewDeck decodes them leniently).
@@ -26,7 +49,7 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             "progress": call.options["progress"] ?? [:],
             "updatedAt": call.options["updatedAt"] ?? ""
         ]
-        for key in ["dueCount", "signedIn"] {
+        for key in ["dueCount", "signedIn", "ownerId", "practiceCards", "sample"] {
             if let value = call.options[key] { raw[key] = value }
         }
         guard JSONSerialization.isValidJSONObject(raw) else {
@@ -36,7 +59,7 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         do {
             let data = try JSONSerialization.data(withJSONObject: raw)
             let deck = try JSONDecoder().decode(ReviewDeck.self, from: data)
-            try ReviewDeckStore.saveDeck(deck)
+            try ReviewDeckStore.update { $0.replaceDeck(deck) }
             WidgetCenter.shared.reloadAllTimelines()
             call.resolve(["count": deck.cards.count])
         } catch {
@@ -46,7 +69,8 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// getPendingAnswers() → { answers: [{ reviewId, correct, at }] } recorded on the widget.
     @objc func getPendingAnswers(_ call: CAPPluginCall) {
-        let answers: [[String: Any]] = ReviewDeckStore.loadPendingAnswers().map {
+        let data = ReviewDeckStore.load()
+        let answers: [[String: Any]] = data.pending(for: call.getString("userId") ?? data.deck?.ownerId).map {
             ["reviewId": $0.reviewId, "correct": $0.correct, "at": $0.at]
         }
         call.resolve(["answers": answers])
@@ -59,9 +83,16 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let set = Set(ids.map { "\($0)" })
-        ReviewDeckStore.clearPendingAnswers(reviewIds: set)
-        WidgetCenter.shared.reloadAllTimelines()
-        call.resolve()
+        do {
+            try ReviewDeckStore.update { data in
+                let owner = call.getString("userId") ?? data.deck?.ownerId
+                data.answers.removeAll { set.contains($0.reviewId) && ($0.ownerId == nil || $0.ownerId == owner) }
+            }
+            WidgetCenter.shared.reloadAllTimelines()
+            call.resolve()
+        } catch {
+            call.reject("Could not clear saved answers", nil, error)
+        }
     }
 
     /// setBadge({ count }) → app icon badge (0 clears it). Needs badge permission, which the

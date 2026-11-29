@@ -1,15 +1,24 @@
 import Foundation
 
 // Shared by the App target (ReviewWidgetPlugin writes) and ReviewWidgetExtension (reads, records answers).
-// Both talk only through the App Group UserDefaults below. JSON shapes match docs/web-vs-app.md.
+// Both targets use the same coordinated file in the App Group.
 
-struct ReviewCard: Codable, Hashable {
+struct ReviewPrompt: Codable, Equatable {
+    var word: String
+    var lemma: String?
+    var definition: String
+    var distractor: String?
+}
+
+struct ReviewCard: Codable {
     var reviewId: String
     var annotationId: String
     var word: String
     var lemma: String
     var definition: String
     var kind: String
+    var distractor: String?
+    var parts: [ReviewPrompt]?
 
     init(reviewId: String, annotationId: String, word: String, lemma: String, definition: String, kind: String) {
         self.reviewId = reviewId
@@ -28,13 +37,13 @@ struct ReviewCard: Codable, Hashable {
         lemma = c.lenientString(.lemma)
         definition = c.lenientString(.definition)
         kind = c.lenientString(.kind)
+        distractor = try c.decodeIfPresent(String.self, forKey: .distractor)
+        parts = try c.decodeIfPresent([ReviewPrompt].self, forKey: .parts)
     }
 
-    /// "went → go" when the base form differs from the word as it appeared.
-    var lemmaHint: String? {
-        let base = lemma.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !base.isEmpty, base.lowercased() != word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return nil }
-        return "\(word) → \(base)"
+    var prompts: [ReviewPrompt] {
+        if let parts, !parts.isEmpty { return parts }
+        return [ReviewPrompt(word: word, lemma: lemma, definition: definition, distractor: distractor)]
     }
 }
 
@@ -54,8 +63,11 @@ struct ReviewProgress: Codable, Hashable {
     }
 }
 
-struct ReviewDeck: Codable, Hashable {
+struct ReviewDeck: Codable {
     var cards: [ReviewCard]
+    var practiceCards: [ReviewCard]
+    var ownerId: String?
+    var sample: Bool
     var progress: ReviewProgress
     /// All of today's due cards when the deck was written (the badge's number); the deck may hold
     /// fewer. Nil for a deck written before the app sent it: the deck's own cards are counted then.
@@ -64,8 +76,12 @@ struct ReviewDeck: Codable, Hashable {
     var signedIn: Bool
     var updatedAt: String
 
-    init(cards: [ReviewCard], progress: ReviewProgress, dueCount: Int?, signedIn: Bool, updatedAt: String) {
+    init(cards: [ReviewCard], practiceCards: [ReviewCard] = [], ownerId: String? = nil, sample: Bool = false,
+         progress: ReviewProgress, dueCount: Int?, signedIn: Bool, updatedAt: String) {
         self.cards = cards
+        self.practiceCards = practiceCards
+        self.ownerId = ownerId
+        self.sample = sample
         self.progress = progress
         self.dueCount = dueCount
         self.signedIn = signedIn
@@ -76,6 +92,10 @@ struct ReviewDeck: Codable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let all = (try? c.decode([ReviewCard].self, forKey: .cards)) ?? []
         cards = all.filter { !$0.reviewId.isEmpty && !$0.word.isEmpty }
+        practiceCards = (try c.decodeIfPresent([ReviewCard].self, forKey: .practiceCards) ?? [])
+            .filter { !$0.reviewId.isEmpty && !$0.word.isEmpty }
+        ownerId = try c.decodeIfPresent(String.self, forKey: .ownerId)
+        sample = try c.decodeIfPresent(Bool.self, forKey: .sample) ?? false
         progress = (try? c.decode(ReviewProgress.self, forKey: .progress)) ?? ReviewProgress(done: 0, target: 0)
         dueCount = c.lenientOptionalInt(.dueCount).map { max(0, $0) }
         signedIn = (try? c.decode(Bool.self, forKey: .signedIn)) ?? true
@@ -88,6 +108,7 @@ struct PendingAnswer: Codable, Hashable {
     var correct: Bool
     /// ISO 8601 time the answer was given on the widget.
     var at: String
+    var ownerId: String?
 }
 
 private struct PendingAnswers: Codable {
@@ -96,63 +117,51 @@ private struct PendingAnswers: Codable {
 
 enum ReviewDeckStore {
     static let appGroup = "group.app.orangedust.engs"
-    static let deckKey = "deck"
-    static let pendingKey = "pendingAnswers"
-    /// Native-only bookkeeping (not part of the JS contract).
-    static let deckWrittenAtKey = "deckWrittenAt"
-    static let revealedKey = "revealedReviewId"
-
-    static var defaults: UserDefaults? { UserDefaults(suiteName: appGroup) }
-
-    // MARK: deck
-
-    static func loadDeck() -> ReviewDeck? {
-        guard let data = defaults?.data(forKey: deckKey) else { return nil }
-        return try? JSONDecoder().decode(ReviewDeck.self, from: data)
+    private static var file: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
+            .appendingPathComponent("widget-review.json")
     }
 
-    static func saveDeck(_ deck: ReviewDeck) throws {
-        let data = try JSONEncoder().encode(deck)
-        defaults?.set(data, forKey: deckKey)
-        defaults?.set(Date().timeIntervalSince1970, forKey: deckWrittenAtKey)
+    private static func read(_ file: URL) throws -> WidgetReviewData {
+        if FileManager.default.fileExists(atPath: file.path) {
+            return try JSONDecoder().decode(WidgetReviewData.self, from: Data(contentsOf: file))
+        }
+        // Upgrade in place, including answers still waiting for the next app launch.
+        let old = UserDefaults(suiteName: appGroup)
+        let deck = old?.data(forKey: "deck").flatMap { try? JSONDecoder().decode(ReviewDeck.self, from: $0) }
+        let pending = old?.data(forKey: "pendingAnswers").flatMap { try? JSONDecoder().decode(PendingAnswers.self, from: $0) }
+        return WidgetReviewData(deck: deck, answers: pending?.answers ?? [])
     }
 
-    static var deckWrittenAt: Date? {
-        guard let t = defaults?.object(forKey: deckWrittenAtKey) as? Double else { return nil }
-        return Date(timeIntervalSince1970: t)
+    static func load() -> WidgetReviewData {
+        // Writes are atomic; readers see a complete revision.
+        guard let file else { return WidgetReviewData() }
+        return (try? read(file)) ?? WidgetReviewData()
     }
 
-    // MARK: pending answers
-
-    static func loadPendingAnswers() -> [PendingAnswer] {
-        guard let data = defaults?.data(forKey: pendingKey),
-              let wrapper = try? JSONDecoder().decode(PendingAnswers.self, from: data) else { return [] }
-        return wrapper.answers
-    }
-
-    private static func savePendingAnswers(_ answers: [PendingAnswer]) {
-        guard let data = try? JSONEncoder().encode(PendingAnswers(answers: answers)) else { return }
-        defaults?.set(data, forKey: pendingKey)
-    }
-
-    /// Records one answer. A second tap on the same card is ignored so a card is never graded twice.
-    static func appendAnswer(reviewId: String, correct: Bool, at date: Date = Date()) {
-        var answers = loadPendingAnswers()
-        guard !answers.contains(where: { $0.reviewId == reviewId }) else { return }
-        answers.append(PendingAnswer(reviewId: reviewId, correct: correct, at: isoString(date)))
-        savePendingAnswers(answers)
-    }
-
-    static func clearPendingAnswers(reviewIds: Set<String>) {
-        let remaining = loadPendingAnswers().filter { !reviewIds.contains($0.reviewId) }
-        savePendingAnswers(remaining)
-    }
-
-    // MARK: reveal state (widget only)
-
-    static var revealedReviewId: String? {
-        get { defaults?.string(forKey: revealedKey) }
-        set { defaults?.set(newValue, forKey: revealedKey) }
+    // A widget tap and an app refresh can run in different processes. Commit the
+    // card position and pending answers together, under the same coordinated write.
+    static func update(_ edit: (inout WidgetReviewData) -> Void) throws {
+        guard let file else { throw CocoaError(.fileNoSuchFile) }
+        var coordinationError: NSError?
+        var outcome: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: file, options: [], error: &coordinationError) { url in
+            outcome = Result {
+                let migrating = !FileManager.default.fileExists(atPath: url.path)
+                var data = try read(url)
+                edit(&data)
+                try JSONEncoder().encode(data).write(to: url, options: .atomic)
+                if migrating {
+                    let old = UserDefaults(suiteName: appGroup)
+                    for key in ["deck", "pendingAnswers", "deckWrittenAt", "revealedReviewId"] {
+                        old?.removeObject(forKey: key)
+                    }
+                }
+            }
+        }
+        if let error = coordinationError { throw error }
+        guard let outcome else { throw CocoaError(.fileWriteUnknown) }
+        try outcome.get()
     }
 
     // MARK: dates

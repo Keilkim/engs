@@ -19,6 +19,16 @@ assert.equal(home.headers.get('referrer-policy'), 'strict-origin-when-cross-orig
 assert.match(home.headers.get('permissions-policy') || '', /microphone=\(self\)/);
 results.push({ check: 'HTTPS, app shell and security headers', passed: true });
 
+// A missing callback also returns 200 from the SPA fallback. Verify the actual
+// file that the system authentication sheet uses to return to the iPhone.
+const callback = await request('/ios-auth.html');
+assert.equal(callback.status, 200);
+assert.match(callback.headers.get('content-type') || '', /text\/html/);
+const expectedCallback = fs.readFileSync(new URL('../public/ios-auth.html', import.meta.url), 'utf8');
+assert.equal(await callback.text(), expectedCallback, 'iOS sign-in must serve the tested callback page');
+assert.match(callback.headers.get('cache-control') || '', /\bno-store\b/);
+results.push({ check: 'iOS sign-in callback matches the tested file and is not cached', passed: true });
+
 for (const path of ['/api/gemini', '/api/delete-account']) {
   for (const invalidToken of [false, true]) {
     const response = await request(path, { method: 'POST', headers: {

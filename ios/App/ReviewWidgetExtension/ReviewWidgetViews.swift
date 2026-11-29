@@ -10,298 +10,166 @@ enum WidgetPalette {
     })
 }
 
-// MARK: - Home Screen / StandBy
-
 struct ReviewCardView: View {
     let snapshot: ReviewSnapshot
-
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetRenderingMode) private var renderingMode
-    /// False in StandBy (and when tinted without a background): type gets bigger and plainer there.
     @Environment(\.showsWidgetContainerBackground) private var showsBackground
-
-    private var isSmall: Bool { family == .systemSmall }
-    private var fullColor: Bool { renderingMode == .fullColor }
+    private var small: Bool { family == .systemSmall }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: isSmall ? 6 : 8) {
-            header
+        VStack(alignment: .leading, spacing: small ? 4 : 6) {
             switch snapshot.state {
             case .noDeck:
-                emptyState(title: "앱을 열어 카드를 받아오세요", subtitle: nil)
-            case .signedOut:
-                emptyState(title: "앱에서 로그인해 주세요", subtitle: "복습 카드가 여기 떠요")
-            case .moreInApp:
-                emptyState(title: "나머지는 앱에서 이어가요", subtitle: "\(snapshot.remaining)개 남았어요")
-            case .finished:
-                emptyState(title: "오늘 복습을 다 했어요", subtitle: "내일 또 만나요")
-            case let .card(card, revealed):
-                cardBody(card, revealed: revealed)
+                Text("위젯 연결").font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                actions(card, revealed: revealed)
+                Text("앱과 연결하기").font(.headline)
+                Text("탭해서 첫 단어를 불러오세요").font(.caption)
+            case .signedOut:
+                Text("오늘 복습").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text("로그인").font(.headline)
+                Text("앱에서 쓰는 계정으로 연결하세요").font(.caption)
+            case .empty:
+                Text("단어장").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text("탭해서 단어를 불러오세요").font(.headline)
+            case let .card(turn):
+                if turn.phase == .study {
+                    Button(intent: ReviewActionIntent(turn, .next)) {
+                        VStack(alignment: .leading, spacing: small ? 4 : 6) { card(turn) }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("다음 카드")
+                    .accessibilityValue("\(turn.prompt.word), \(turn.prompt.definition)")
+                } else {
+                    card(turn)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("오늘 복습")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                if snapshot.target > 0 {
-                    Text("\(snapshot.done)/\(snapshot.target)")
-                        .font(.caption.weight(.bold))
-                        .monospacedDigit()
+    @ViewBuilder
+    private func card(_ turn: WidgetTurn) -> some View {
+        if turn.phase == .choice {
+            Text(turn.prompt.word).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+            Text("어느 뜻이었나요?").font(.caption).foregroundStyle(.secondary)
+            let layout = small ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))
+            layout {
+                ForEach(Array(turn.options.enumerated()), id: \.offset) { index, option in
+                    action(turn, index == 0 ? .first : .second, option, meaning: true)
                 }
             }
-            if snapshot.target > 0 {
-                ProgressSegments(done: snapshot.done, target: snapshot.target)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cardBody(_ card: ReviewCard, revealed: Bool) -> some View {
-        let wordSize: CGFloat = {
-            if !showsBackground { return revealed ? 30 : 40 }
-            if isSmall { return revealed ? 22 : 28 }
-            return revealed ? 28 : 34
-        }()
-        let word = Text(card.word)
-            .font(.system(size: wordSize, weight: .bold))
-            .lineLimit(2)
-            .minimumScaleFactor(0.5)
-            .foregroundStyle(.primary)
-
-        if isSmall {
-            VStack(alignment: .leading, spacing: 2) {
-                word
-                if revealed { meaning(card, lines: showsBackground ? 2 : 1) }
-            }
+            Button(intent: ReviewActionIntent(turn, .forgot)) {
+                Text("잘 모르겠어요").font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 18)
+            }.buttonStyle(.plain)
         } else {
-            HStack(alignment: .center, spacing: 14) {
-                word.frame(maxWidth: .infinity, alignment: .leading)
-                if revealed {
-                    meaning(card, lines: 3).frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                switch turn.phase {
+                case .study: Text("이 뜻이었어요")
+                case .compare: Text("떠올린 뜻과 비교해요")
+                default: Text(turn.scheduled ? "오늘 복습" : turn.sample ? "샘플 연습" : "단어 연습")
+                }
+                Spacer(minLength: 2)
+                if turn.scheduled && snapshot.target > 0 {
+                    Text("\(snapshot.done)/\(snapshot.target)").monospacedDigit()
                 }
             }
-            .frame(maxHeight: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private func meaning(_ card: ReviewCard, lines: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let hint = card.lemmaHint {
-                Text(hint)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Text(card.definition)
-                .font(isSmall ? .footnote : .subheadline)
-                .lineLimit(lines)
-                .minimumScaleFactor(0.8)
-        }
-    }
-
-    @ViewBuilder
-    private func actions(_ card: ReviewCard, revealed: Bool) -> some View {
-        if revealed {
-            HStack(spacing: 6) {
-                Button(intent: AnswerReviewIntent(reviewId: card.reviewId, correct: false)) {
-                    ActionLabel(title: "몰라요", style: .quiet, fullColor: fullColor)
-                }
-                Button(intent: AnswerReviewIntent(reviewId: card.reviewId, correct: true)) {
-                    ActionLabel(title: "기억나요", style: .strong, fullColor: fullColor)
-                }
-            }
-            .buttonStyle(.plain)
-        } else {
-            Button(intent: RevealDefinitionIntent(reviewId: card.reviewId)) {
-                ActionLabel(title: "뜻 보기", style: .quiet, fullColor: fullColor)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func emptyState(title: String, subtitle: String?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Spacer(minLength: 0)
-            Text(title)
-                .font(.system(size: showsBackground ? (isSmall ? 17 : 20) : 24, weight: .bold))
-                .lineLimit(3)
-                .minimumScaleFactor(0.7)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if turn.scheduled && snapshot.target > 0 && turn.phase == .recall {
+                ProgressView(value: Double(min(snapshot.done, snapshot.target)), total: Double(snapshot.target))
+                    .tint(renderingMode == .fullColor ? WidgetPalette.orange : .primary)
             }
             Spacer(minLength: 0)
-        }
-    }
-}
-
-private struct ActionLabel: View {
-    enum Style { case quiet, strong }
-
-    let title: String
-    let style: Style
-    let fullColor: Bool
-
-    var body: some View {
-        Text(title)
-            .font(.subheadline.weight(.bold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity, minHeight: 32)
-            .foregroundStyle(foreground)
-            .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private var foreground: Color {
-        guard fullColor else { return .primary }
-        return style == .strong ? .white : .primary
-    }
-
-    private var background: Color {
-        guard fullColor else { return Color.primary.opacity(style == .strong ? 0.3 : 0.14) }
-        return style == .strong ? WidgetPalette.orange : Color.primary.opacity(0.08)
-    }
-}
-
-/// Thin bar split into one segment per card of today's goal; one continuous bar when the goal is large.
-struct ProgressSegments: View {
-    let done: Int
-    let target: Int
-
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    private var fill: Color { renderingMode == .fullColor ? WidgetPalette.orange : .primary }
-
-    var body: some View {
-        let filled = min(done, target)
-        Group {
-            if target <= 12 {
-                HStack(spacing: 2) {
-                    ForEach(0..<target, id: \.self) { index in
-                        Capsule()
-                            .fill(index < filled ? fill : Color.primary.opacity(0.15))
-                    }
+            Text(turn.prompt.word)
+                .font(.system(size: turn.phase == .recall ? (showsBackground && small ? 28 : 34) : 22, weight: .bold))
+                .lineLimit(turn.phase == .recall ? 2 : 1).minimumScaleFactor(0.55)
+            if turn.phase != .recall {
+                if let base = turn.prompt.lemma, !base.isEmpty {
+                    Text("→ \(base)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
-            } else {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.15))
-                        Capsule().fill(fill)
-                            .frame(width: proxy.size.width * CGFloat(filled) / CGFloat(max(target, 1)))
-                    }
+                Text(turn.prompt.definition).font(small ? .footnote : .body)
+                    .lineLimit(small ? 3 : 4).minimumScaleFactor(0.75)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                switch turn.phase {
+                case .recall:
+                    action(turn, .forgot, "기억 안 나요")
+                    action(turn, .remember, "기억나요", strong: true)
+                case .compare:
+                    action(turn, .missed, "다시 볼래요")
+                    action(turn, .matched, "맞혔어요", strong: true)
+                case .study:
+                    actionLabel("다음 카드", strong: true)
+                case .choice: EmptyView()
                 }
             }
         }
-        .frame(height: 3)
-        .widgetAccentable()
+    }
+
+    private func action(_ turn: WidgetTurn, _ value: ReviewAction, _ label: String,
+                        strong: Bool = false, meaning: Bool = false) -> some View {
+        Button(intent: ReviewActionIntent(turn, value)) {
+            actionLabel(label, strong: strong, meaning: meaning)
+        }.buttonStyle(.plain)
+    }
+
+    private func actionLabel(_ label: String, strong: Bool, meaning: Bool = false) -> some View {
+        Text(label)
+            .font((small ? Font.footnote : .subheadline).weight(.semibold))
+            .lineLimit(meaning ? (small ? 2 : 3) : 1).minimumScaleFactor(0.72)
+            .padding(.horizontal, 3)
+            .frame(maxWidth: .infinity, minHeight: small && meaning ? 24 : 32)
+            .foregroundStyle(strong && renderingMode == .fullColor ? Color.white : .primary)
+            .background(strong ? (renderingMode == .fullColor ? WidgetPalette.orange : .primary.opacity(0.25))
+                        : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
     }
 }
-
-// MARK: - Lock Screen
 
 struct ReviewLockView: View {
     let snapshot: ReviewSnapshot
-
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        switch family {
-        case .accessoryCircular: circular
-        default: rectangular
-        }
-    }
-
-    private var rectangular: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            switch snapshot.state {
-            case .noDeck:
-                Text("오늘 복습").font(.headline).widgetAccentable()
-                Text("앱을 열어 카드를 받아오세요").font(.caption).lineLimit(2)
-            case .signedOut:
-                Text("오늘 복습").font(.headline).widgetAccentable()
-                Text("앱에서 로그인해 주세요").font(.caption).lineLimit(2)
-            case .moreInApp:
-                Text("복습 \(snapshot.remaining)개 남음")
-                    .font(.headline)
-                    .widgetAccentable()
-                Text("앱에서 이어가요").font(.caption).lineLimit(1)
-            case .finished:
-                Text("오늘 복습").font(.headline).widgetAccentable()
-                Text("다 했어요").font(.system(size: 20, weight: .bold))
-            case .card:
-                Text("복습 \(snapshot.remaining)개 남음")
-                    .font(.headline)
-                    .widgetAccentable()
-                if let word = snapshot.nextWord {
-                    Text(word)
-                        .font(.system(size: 22, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                }
+        switch snapshot.state {
+        case .noDeck:
+            status("앱과 연결하기", icon: "link")
+        case .signedOut:
+            status("로그인", icon: "person.crop.circle")
+        case .empty:
+            status("탭해서 단어를 불러오세요", icon: "text.book.closed")
+        case let .card(turn):
+            let label = turn.scheduled ? "복습 \(snapshot.remaining)개 남음" : (turn.sample ? "샘플 연습" : "단어 연습")
+            if family == .accessoryRectangular {
+                VStack(alignment: .leading) {
+                    Text(label).font(.caption.weight(.semibold))
+                    Text(turn.prompt.word).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else if turn.scheduled && snapshot.target > 0 {
+                Gauge(value: Double(min(snapshot.done, snapshot.target)), in: 0...Double(snapshot.target)) {
+                    Text("복습")
+                } currentValueLabel: { Text("\(snapshot.remaining)").monospacedDigit() }
+                    .gaugeStyle(.accessoryCircularCapacity).accessibilityLabel(label)
+            } else {
+                status(label, icon: "repeat")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private var circular: some View {
-        switch snapshot.state {
-        case .finished:
+    private func status(_ label: String, icon: String) -> some View {
+        if family == .accessoryCircular {
             ZStack {
                 AccessoryWidgetBackground()
-                Image(systemName: "checkmark")
-                    .font(.system(size: 22, weight: .bold))
-                    .widgetAccentable()
-            }
-            .accessibilityLabel("오늘 복습을 다 했어요")
-        case .noDeck:
-            ZStack {
-                AccessoryWidgetBackground()
-                Image(systemName: "rectangle.stack")
-                    .font(.system(size: 20, weight: .semibold))
-            }
-            .accessibilityLabel("앱을 열어 카드를 받아오세요")
-        case .signedOut:
-            ZStack {
-                AccessoryWidgetBackground()
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 20, weight: .semibold))
-            }
-            .accessibilityLabel("앱에서 로그인해 주세요")
-        case .card, .moreInApp:
-            if snapshot.target > 0 {
-                Gauge(value: Double(min(snapshot.done, snapshot.target)), in: 0...Double(snapshot.target)) {
-                    Text("복습")
-                } currentValueLabel: {
-                    Text("\(snapshot.remaining)")
-                        .font(.system(size: 20, weight: .bold))
-                        .monospacedDigit()
-                }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .widgetAccentable()
-                .accessibilityLabel("복습 \(snapshot.remaining)개 남음")
-            } else {
-                ZStack {
-                    AccessoryWidgetBackground()
-                    VStack(spacing: 0) {
-                        Text("\(snapshot.remaining)")
-                            .font(.system(size: 22, weight: .bold))
-                            .monospacedDigit()
-                        Text("남음").font(.caption2)
-                    }
-                }
-                .accessibilityLabel("복습 \(snapshot.remaining)개 남음")
-            }
+                Image(systemName: icon).widgetAccentable()
+            }.accessibilityLabel(label)
+        } else {
+            Label(label, systemImage: icon).font(.headline).widgetAccentable()
         }
     }
 }

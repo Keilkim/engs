@@ -1,16 +1,12 @@
-// What the review widget shows and how its answers come back. Pure rules, tested in
-// deck.test.mjs; reviewSync.js feeds them the app's own review data.
-import { practiceParts } from '../services/reviewPractice.js';
+import { choiceOptions, chooseBatch, practiceParts, SAMPLE_CARDS } from '../services/reviewPractice.js';
 import { progressGauges } from '../utils/practiceProgress.js';
-
-export const DECK_SIZE = 20;
 
 const text = value => (typeof value === 'string' ? value.trim() : '');
 
 /**
  * One widget card for a review item, from the same reading the review screen uses
  * (practiceParts → cardContent/wordForm). A saved word is one card; a saved sentence
- * is practiced by its expressions, shown together (its schedule is per sentence).
+ * is practiced one expression at a time, with one schedule for the sentence.
  * Null when there is nothing to ask (no text or no meaning).
  */
 export function deckCard(item, infer) {
@@ -20,7 +16,7 @@ export function deckCard(item, infer) {
   const word = first.kind === 'word' ? text(first.word) : parts.map(part => text(part.word)).filter(Boolean).join(' · ');
   const definition = first.kind === 'word' ? text(first.definition) : parts.map(part => text(part.definition)).filter(Boolean).join(' · ');
   if (!word || !definition) return null;
-  return {
+  const card = {
     reviewId: String(item.id),
     annotationId: String(item.annotation?.id ?? item.annotation_id ?? ''),
     word,
@@ -28,6 +24,10 @@ export function deckCard(item, infer) {
     definition,
     kind: first.kind === 'word' ? 'word' : 'pattern',
   };
+  if (parts.length > 1) {
+    card.parts = parts.map(part => ({ word: part.word, definition: part.definition, kind: part.kind }));
+  }
+  return card;
 }
 
 /** Today's part of Home's 오늘 gauge: done against the day's target. */
@@ -36,25 +36,50 @@ export function todayProgress(days, size, left, now = new Date()) {
   return { done: today.done, target: today.target };
 }
 
-/**
- * The widget's deck: up to DECK_SIZE cards in the order given, today's progress, and
- * `dueCount`, all of today's due cards (the badge's number). The deck holds fewer when
- * more are due or the new-card allowance leaves some out; the widget counts what is
- * left from dueCount and, once its cards run out, sends the learner to the app.
- */
-export function buildDeck(items, progress, { infer, now = new Date(), dueCount } = {}) {
-  const cards = [];
+// Start with the same batch as quiet practice. Cache the rest of the eligible backlog
+// behind it, then the learner's other active words for practice between scheduled reviews.
+export function widgetBatches(active, due, preferences, infer) {
+  const rows = new Map(active.map(row => [String(row.id), row]));
+  const scheduled = due.map(row => rows.get(String(row.id))).filter(row =>
+    row && (row.last_reviewed || preferences.newLimit !== 0));
+  const first = chooseBatch(scheduled, { ...preferences, infer });
+  const firstIds = new Set(first.map(row => String(row.id)));
+  const dueIds = new Set(due.map(row => String(row.id)));
+  return {
+    daily: [...first, ...scheduled.filter(row => !firstIds.has(String(row.id)))],
+    practice: active.filter(row => !dueIds.has(String(row.id))),
+    infer,
+  };
+}
+
+export function buildDeck(items, progress, { practice = [], ownerId, infer, now = new Date(), dueCount } = {}) {
   const seen = new Set();
-  for (const item of items) {
-    if (cards.length >= DECK_SIZE) break;
+  const read = list => list.flatMap(item => {
     const card = deckCard(item, infer);
-    if (!card || seen.has(card.reviewId)) continue;
+    if (!card || seen.has(card.reviewId)) return [];
     seen.add(card.reviewId);
-    cards.push(card);
+    return [card];
+  });
+  const cards = read(items);
+  let practiceCards = read(practice);
+  const sample = !cards.length && !practiceCards.length;
+  if (sample) practiceCards = read(SAMPLE_CARDS);
+
+  const all = [...cards, ...practiceCards];
+  // The same two-meaning check as the review screen. Keep the pool small on a large
+  // library; only the alternate meaning travels with each prompt.
+  const pool = all.slice(0, 40).flatMap(card =>
+    (card.parts || [card]).map(part => ({ ...part, reviewId: card.reviewId })));
+  for (const card of all) {
+    const others = pool.filter(other => other.reviewId !== card.reviewId);
+    for (const part of card.parts || [card]) {
+      const choice = choiceOptions(part, others);
+      if (choice) part.distractor = choice.options[1 - choice.answer];
+    }
   }
   const due = Number.isFinite(dueCount) ? Math.max(Math.trunc(dueCount), cards.length) : cards.length;
   return {
-    cards,
+    cards, practiceCards, sample, ownerId,
     progress: { done: progress?.done || 0, target: progress?.target || 0 },
     dueCount: due,
     signedIn: true,

@@ -12,6 +12,7 @@ import ThemeSwitcher from './components/dev/ThemeSwitcher'; // dev-only theme pr
 
 // Lazy-loaded pages
 const Login = lazy(() => import('./pages/login/Login'));
+const WidgetLogin = lazy(() => import('./pages/login/WidgetLogin'));
 const Register = lazy(() => import('./pages/register/Register'));
 const Home = lazy(() => import('./pages/home/Home'));
 const Viewer = lazy(() => import('./pages/viewer/Viewer'));
@@ -50,6 +51,7 @@ function App() {
           <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<Login />} />
+          <Route path="/widget-login" element={<WidgetLogin />} />
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/terms" element={<Terms />} />

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Orange Dust 로그인</title>
+  </head>
+  <body>
+    <a id="back">앱으로 돌아가기</a>
+    <script>
+      // The system authentication sheet intercepts this fixed callback. Only a
+      // one-use PKCE code (or an error) leaves this page, never a session token.
+      const query = new URLSearchParams(location.search);
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      const callback = new URL('orangedust://auth/callback');
+      const error = query.get('error') || fragment.get('error');
+      const code = query.get('code');
+      if (error || !code) callback.searchParams.set('error', error || 'missing_code');
+      else callback.searchParams.set('code', code);
+      history.replaceState(null, '', location.pathname);
+      document.getElementById('back').href = callback.href;
+      location.replace(callback.href);
+    </script>
+  </body>
+</html>

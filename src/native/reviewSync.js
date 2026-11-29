@@ -1,13 +1,15 @@
 // The real wiring for surfaces.js: the app's review services on one side, the
 // installed app's ReviewWidget plugin on the other. Loaded only inside the app
 // (src/native/index.js imports it on demand).
-import { chooseReviewBatch, getReviewItemsByIds, getTodayReviewItems, updateReviewResult } from '../services/review.js';
-import { practicePreferences } from '../services/reviewPractice.js';
+import { chooseReviewBatch, defaultReviewOptions, getActivePracticeItems, getReviewItemsByIds, getTodayReviewItems,
+  loadReviewInfer, updateReviewResult } from '../services/review.js';
+import { missingBaseForm, practicePreferences } from '../services/reviewPractice.js';
 import { getPracticeDays, recordReviewStats } from '../services/stats.js';
-import { peekHomeCache } from '../services/homeCache.js';
+import { peekHomeCache, reviewItemsWriteMark } from '../services/homeCache.js';
+import { getSessionScopeSnapshot } from '../services/sessionScope.js';
 import { getUserSetting, USER_SETTINGS_KEYS } from '../services/settings.js';
 import { localDateString } from '../utils/dateUtils';
-import { DECK_SIZE, todayProgress } from './deck.js';
+import { todayProgress, widgetBatches } from './deck.js';
 import { callPlugin, isPluginAvailable } from './platform.js';
 import { readReminder, scheduleReminders } from './reminders.js';
 import { createReviewSurfaces } from './surfaces.js';
@@ -15,22 +17,22 @@ import { createReviewSurfaces } from './surfaces.js';
 const preferences = userId => practicePreferences(getUserSetting(userId, USER_SETTINGS_KEYS.REVIEW_PRACTICE));
 const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
-// Cards already read with their content, per account, so a deck redrawn after each
-// answer reads only cards it has not seen.
-let known = { userId: null, rows: new Map() };
-function knownFor(userId) {
-  if (known.userId !== userId || known.rows.size > 200) known = { userId, rows: new Map() };
-  return known.rows;
-}
-
-// The same picking the review screen uses (one card per word, the learner's new-card
-// allowance), just up to the widget's 20.
-async function chooseCards(userId, due) {
-  const rows = knownFor(userId);
-  const newLimit = preferences(userId).newLimit ?? 5;
-  const cards = await chooseReviewBatch(due, { size: DECK_SIZE, newLimit, sourceId: '' }, { known: [...rows.values()] });
-  cards.forEach(row => rows.set(String(row.id), row));
-  return cards;
+// Refresh on foreground and library edits. Grading in the app already supplies a new due list.
+let library = null;
+async function chooseCards(userId, due, { fresh }) {
+  const prefs = preferences(userId);
+  if (!isPluginAvailable('ReviewWidget', 'setAccount')) {
+    // The earlier extension can only display a small due deck.
+    return { daily: await chooseReviewBatch(due, { size: 20, newLimit: prefs.newLimit ?? 5 }), practice: [] };
+  }
+  const mark = reviewItemsWriteMark();
+  if (fresh || library?.userId !== userId || library.mark !== mark) {
+    const rows = await getActivePracticeItems();
+    const infer = rows.some(missingBaseForm) ? await loadReviewInfer().catch(() => undefined) : undefined;
+    const lastReviewed = rows.reduce((last, row) => row.last_reviewed > last ? row.last_reviewed : last, '');
+    library = { userId, mark, rows, infer, lastReviewed };
+  }
+  return widgetBatches(library.rows, due, defaultReviewOptions(library.lastReviewed, prefs), library.infer);
 }
 
 // Home's 오늘 gauge: its cached days when Home has them, else today's count from the server.
@@ -67,15 +69,16 @@ async function recordAnswer(userId, { reviewId, correct, at }) {
 const widget = {
   hasDeck: () => isPluginAvailable('ReviewWidget', 'setDeck'),
   setDeck: deck => callPlugin('ReviewWidget', 'setDeck', deck),
-  getPendingAnswers: async () => {
-    const result = await callPlugin('ReviewWidget', 'getPendingAnswers', undefined, null);
+  getPendingAnswers: async userId => {
+    const result = await callPlugin('ReviewWidget', 'getPendingAnswers', { userId }, null);
     return Array.isArray(result?.answers) ? result.answers : [];
   },
-  clearPendingAnswers: reviewIds => callPlugin('ReviewWidget', 'clearPendingAnswers', { reviewIds }),
+  clearPendingAnswers: (reviewIds, userId) => callPlugin('ReviewWidget', 'clearPendingAnswers', { reviewIds, userId }),
   setBadge: count => callPlugin('ReviewWidget', 'setBadge', { count }),
 };
 
 const surfaces = createReviewSurfaces({
+  isCurrentUser: userId => getSessionScopeSnapshot().userId === userId,
   readDue: () => getTodayReviewItems(),
   chooseCards,
   progressFor,
@@ -88,4 +91,9 @@ const surfaces = createReviewSurfaces({
 });
 
 export const syncReviewSurfaces = surfaces.sync;
-export const refreshReviewSurfaces = surfaces.refresh;
+export async function refreshReviewSurfaces(userId) {
+  if (getSessionScopeSnapshot().userId !== userId) return null;
+  if (library?.userId !== userId) library = null;
+  await callPlugin('ReviewWidget', 'setAccount', { userId });
+  return surfaces.refresh(userId);
+}

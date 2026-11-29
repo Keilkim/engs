@@ -5,6 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const bundle = await build({
   stdin: {
@@ -19,7 +23,7 @@ const bundle = await build({
 });
 const native = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const { createPlatform, createNativeSpeech, reminderText, reminderPlan, normalizeReminder, REMINDER_IDS, deckCard, buildDeck,
-  todayProgress, reconcileAnswers, createReviewSurfaces, DECK_SIZE, appPathFor, signedOutDeck, nextReviewState,
+  todayProgress, reconcileAnswers, createReviewSurfaces, widgetBatches, appPathFor, signedOutDeck, nextReviewState,
   reviewAlreadyRecorded } = native;
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -216,11 +220,12 @@ test('a saved sentence becomes one pattern card of its expressions', () => {
   assert.equal(card.lemma, '');
 });
 
-test('the deck keeps the order given, drops empty and repeated cards, and stops at 20', () => {
+test('the deck keeps every scheduled card in order beyond the first 20, dropping empty and repeated cards', () => {
   const items = Array.from({ length: 30 }, (_, index) => word(index + 1, `word${index + 1}`, { isVocabulary: true, definition: `뜻${index + 1}` }));
   items.splice(1, 0, word(1, 'word1', { isVocabulary: true, definition: '뜻1' }), word(99, 'empty', { isVocabulary: true }));
   const deck = buildDeck(items, { done: 2, target: 5 }, { now: new Date('2026-11-29T10:00:00Z') });
-  assert.equal(deck.cards.length, DECK_SIZE);
+  assert.equal(deck.cards.length, 30);
+  assert.equal(deck.cards.at(-1).reviewId, '30');
   assert.deepEqual(deck.cards.slice(0, 3).map(card => card.reviewId), ['1', '2', '3']);
   assert.deepEqual(deck.progress, { done: 2, target: 5 });
   assert.equal(deck.updatedAt, '2026-11-29T10:00:00.000Z');
@@ -230,7 +235,7 @@ test('the deck keeps the order given, drops empty and repeated cards, and stops 
 test("the deck carries all of today's due cards, not just the ones it holds", () => {
   const items = Array.from({ length: 25 }, (_, index) => word(index + 1, `word${index + 1}`, { isVocabulary: true, definition: `뜻${index + 1}` }));
   const deck = buildDeck(items, { done: 0, target: 5 }, { dueCount: 30 });
-  assert.equal(deck.cards.length, DECK_SIZE);
+  assert.equal(deck.cards.length, 25);
   assert.equal(deck.dueCount, 30);
   assert.equal(deck.signedIn, true);
   // Due cards the deck could not hold (none chosen today) are still counted.
@@ -251,6 +256,48 @@ test("the deck's progress is Home's 오늘 gauge", () => {
   // Fewer cards left than the target: finishing them is the day's target.
   assert.deepEqual(todayProgress({ '2026-11-29': 2 }, 5, 1, now), { done: 2, target: 3 });
   assert.deepEqual(todayProgress(null, 5, 0, now), { done: 0, target: 5 });
+});
+
+test('a day with nothing due still has saved words, then the same three samples for an empty library', () => {
+  const active = dueRows([8, 9]);
+  const groups = widgetBatches(active, [], { size: 5, newLimit: 2 });
+  const deck = buildDeck(groups.daily, {}, groups);
+  assert.equal(deck.dueCount, 0);
+  assert.equal(deck.sample, false);
+  assert.deepEqual(deck.practiceCards.map(card => card.reviewId), ['8', '9']);
+  assert.equal(deck.practiceCards[0].distractor, deck.practiceCards[1].definition);
+  const empty = buildDeck([], {});
+  assert.equal(empty.sample, true);
+  assert.deepEqual(empty.practiceCards.map(card => card.word), ['postpone', 'figure out', 'reservation']);
+});
+
+test('a zero new-card allowance still offers learned words for practice', () => {
+  const active = dueRows([1, 2, 3]);
+  active[1].last_reviewed = '2026-11-28';
+  const groups = widgetBatches(active, active.slice(0, 2), { size: 5, newLimit: 0 });
+  assert.deepEqual(groups.daily.map(item => item.id), [2]);
+  assert.deepEqual(groups.practice.map(item => item.id), [3]);
+});
+
+test('Swift plays JS decks through recall, choices, multi-part grading and single-card repeats', { skip: process.platform !== 'darwin' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'widget-practice-'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const sentence = word(5, 'I used to run every day.', { type: 'grammar', patterns: [
+    { words: ['used to'], explanation: '예전에 하곤 했다', spans: ['used to'] },
+    { words: ['every day'], explanation: '매일', spans: ['every day'] },
+  ] });
+  const saved = word(6, 'postpone', { isVocabulary: true, definition: '미루다' });
+  const decks = [buildDeck([sentence], {}, { practice: [saved], ownerId: 'learner' }),
+    buildDeck([], {}, { practice: [saved], ownerId: 'learner' }), signedOutDeck(),
+    buildDeck([], {}, { ownerId: 'other' }), { cards: [deckCard(saved)] }];
+  try {
+    const bin = join(dir, 'check');
+    execFileSync('xcrun', ['swiftc', 'ios/App/Shared/ReviewDeckStore.swift', 'ios/App/Shared/WidgetPractice.swift',
+      'ios/Tests/WidgetPracticeChecks.swift', '-o', bin], { cwd: root });
+    execFileSync(bin, { input: JSON.stringify(decks) });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ---- widget answers ----
@@ -358,7 +405,7 @@ function fakeWidget({ deck = true } = {}) {
     state,
     widget: {
       hasDeck: () => deck,
-      setDeck: async value => { state.deck = value; state.events.push('setDeck'); },
+      setDeck: async value => { state.deck = value; state.events.push('setDeck'); return { count: value.cards.length }; },
       setBadge: async count => { state.badge = count; },
       getPendingAnswers: async () => state.pending,
       clearPendingAnswers: async ids => {
@@ -374,7 +421,7 @@ function surfacesFor({ due, server, widget, reminders = [] }) {
   let rows = due;
   return createReviewSurfaces({
     readDue: async () => rows,
-    chooseCards: async (_userId, list) => list,
+    chooseCards: async (_userId, list) => ({ daily: list, practice: [] }),
     progressFor: async (_userId, left) => ({ done: 5 - left, target: 5 }),
     recordAnswer: async (_userId, answer) => {
       const outcome = await server.record(answer);
@@ -431,12 +478,40 @@ test('signing out clears the badge, the deck and the reminder', async () => {
   assert.deepEqual(reminders, [1, 'off']);
 });
 
+test('widget login waits for the saved deck, including on a day with no scheduled cards', async () => {
+  const { state, widget } = fakeWidget();
+  const surfaces = createReviewSurfaces({
+    readDue: async () => [], chooseCards: async () => ({ daily: [], practice: dueRows([7]) }),
+    progressFor: async () => ({ done: 5, target: 5 }), scheduleReminders: async () => {},
+    widget, today: () => '2026-11-29',
+  });
+  assert.deepEqual(await surfaces.refresh('learner'), { userId: 'learner', sample: false });
+  assert.equal(state.badge, 0);
+  assert.equal(state.deck.practiceCards[0].reviewId, '7');
+  assert.equal(state.deck.ownerId, 'learner');
+});
+
+test('a device write failure keeps the settled answer until the replacement deck is saved', async () => {
+  const { state, widget } = fakeWidget();
+  const save = widget.setDeck;
+  widget.setDeck = async () => null;
+  state.pending = [{ reviewId: '1', correct: true, at: '2026-11-29T10:00:00Z' }];
+  const server = fakeServer(['1']);
+  const surfaces = surfacesFor({ due: dueRows([1]), server, widget });
+  assert.equal(await surfaces.refresh('learner'), null);
+  assert.equal(state.pending.length, 1);
+  widget.setDeck = save;
+  await surfaces.refresh('learner');
+  assert.equal(state.pending.length, 0);
+  assert.equal(server.cards.get('1').advanced, 1);
+});
+
 test('syncs asked for while one runs collapse into one more run with the latest list', async () => {
   const { state, widget } = fakeWidget();
   let reads = 0;
   const surfaces = createReviewSurfaces({
     readDue: async () => { reads += 1; await tick(); return dueRows([1, 2, 3]); },
-    chooseCards: async (_userId, list) => list,
+    chooseCards: async (_userId, list) => ({ daily: list, practice: [] }),
     progressFor: async () => ({ done: 0, target: 5 }),
     recordAnswer: async () => 'recorded',
     scheduleReminders: async () => {},
@@ -455,7 +530,7 @@ test('the deck counts every due card even when it holds fewer', async () => {
   const ids = Array.from({ length: 30 }, (_, index) => index + 1);
   const surfaces = createReviewSurfaces({
     readDue: async () => dueRows(ids),
-    chooseCards: async (_userId, list) => list.slice(0, DECK_SIZE),
+    chooseCards: async (_userId, list) => ({ daily: list.slice(0, 20), practice: [] }),
     progressFor: async () => ({ done: 0, target: 5 }),
     recordAnswer: async () => 'recorded',
     scheduleReminders: async () => {},
@@ -464,7 +539,7 @@ test('the deck counts every due card even when it holds fewer', async () => {
   });
   await surfaces.sync('u1');
   assert.equal(state.badge, 30);
-  assert.equal(state.deck.cards.length, DECK_SIZE);
+  assert.equal(state.deck.cards.length, 20);
   assert.equal(state.deck.dueCount, 30);
 });
 
@@ -501,6 +576,9 @@ test('an answer that could not be saved stays on the device', async () => {
 test('a link that opens the app names a page of the same site', () => {
   const origin = 'https://engs-red.vercel.app';
   assert.equal(appPathFor('orangedust://review', origin), '/review');
+  assert.equal(appPathFor('orangedust://widget-login', origin), '/widget-login');
+  assert.equal(appPathFor('orangedust://login?from=widget', origin), '/login?from=widget');
+  assert.equal(appPathFor('orangedust://auth/callback?code=test', origin), null);
   assert.equal(appPathFor('orangedust://words/abc?x=1', origin), '/words/abc?x=1');
   assert.equal(appPathFor('orangedust://', origin), '/');
   assert.equal(appPathFor('https://engs-red.vercel.app/review', origin), '/review');

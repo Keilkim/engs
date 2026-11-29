@@ -26,14 +26,15 @@ async function scopedResult(query, scope) {
   return result;
 }
 
-async function readCards({ due = false, ids, select = CARD_SELECT, limit = Infinity, newest = false } = {}) {
+async function readCards({ due = false, active = false, ids, select = CARD_SELECT, limit = Infinity, newest = false } = {}) {
   const scope = await captureSessionScope();
   const items = [];
   // Paginate so a large backlog does not silently turn into "all finished".
   for (let offset = 0; offset < limit; offset += PAGE) {
     const size = Math.min(PAGE, limit - offset);
     let query = supabase.from('review_items').select(select).eq('user_id', scope.userId).order('id', { ascending: !newest });
-    if (due) query = query.eq('status', 'active').lte('next_review_date', localDateString());
+    if (active || due) query = query.eq('status', 'active');
+    if (due) query = query.lte('next_review_date', localDateString());
     if (ids) query = query.in('id', ids);
     const { data } = await scopedResult(query.range(offset, offset + size - 1), scope);
     items.push(...(data || []));
@@ -49,6 +50,9 @@ export const getReviewStatuses = () => readCards({ select: STATUS_SELECT });
 export const getReviewItemsByIds = ids => ids.length ? readCards({ ids }) : Promise.resolve([]);
 // The newest saved cards, as distractor meanings; a sample is enough for a two-option choice.
 export const getReviewChoicePool = () => readCards({ select: POOL_SELECT, limit: POOL_SIZE, newest: true });
+// Active prompts the widget can keep practicing offline, including days with nothing due.
+export const getActivePracticeItems = () => readCards({ active: true,
+  select: 'id, annotation_id, status, next_review_date, last_reviewed, repetitions, annotation:annotations(selected_text, ai_analysis_json, memo_content)' });
 
 // Scene timing for YouTube cards, by review item id → parsed selection_rect.
 export async function getReviewScenes(ids) {

@@ -8,14 +8,15 @@ import { buildDeck, reconcileAnswers, signedOutDeck } from './deck.js';
 /**
  * deps:
  * - readDue(userId): today's due rows (scheduling fields only)
- * - chooseCards(userId, dueRows): up to 20 of them, read with their content, in practice order
+ * - chooseCards(userId, dueRows, { fresh }): scheduled and extra practice cards with their content
  * - progressFor(userId, left): { done, target } for today
  * - recordAnswer(userId, answer): 'recorded' | 'already' | 'gone' | 'retry' (see reconcileAnswers)
  * - scheduleReminders(dueToday, { off }): plans (or, with off, cancels) the reminder
  * - widget: { hasDeck(), setDeck(deck), getPendingAnswers(), clearPendingAnswers(ids), setBadge(count) }
  * - today(): the local date, so answers handled here are forgotten at midnight
  */
-export function createReviewSurfaces({ readDue, chooseCards, progressFor, recordAnswer, scheduleReminders, widget, today, now = () => new Date() }) {
+export function createReviewSurfaces({ readDue, chooseCards, progressFor, recordAnswer, scheduleReminders, widget, today,
+  isCurrentUser = () => true, now = () => new Date() }) {
   let wanted = null;
   let running = null;
   let refreshing = Promise.resolve();
@@ -29,22 +30,28 @@ export function createReviewSurfaces({ readDue, chooseCards, progressFor, record
   };
 
   async function syncOnce({ userId, due }) {
+    if (!isCurrentUser(userId)) return null;
     if (!userId) {
       // Signed out: nothing of the account stays on the widget, the icon or the lock screen.
       await widget.setBadge(0);
       await scheduleReminders(0, { off: true });
-      if (widget.hasDeck()) await widget.setDeck(signedOutDeck(now()));
-      return;
+      if (widget.hasDeck() && isCurrentUser(null)) await widget.setDeck(signedOutDeck(now()));
+      return null;
     }
     const skip = handledFor(userId);
     const rows = (due ?? await readDue(userId)).filter(row => !skip.has(String(row.id)));
+    if (!isCurrentUser(userId)) return null;
     const count = rows.length;
     await widget.setBadge(count);
     await scheduleReminders(count);
-    if (!widget.hasDeck()) return;
-    const cards = count ? await chooseCards(userId, rows) : [];
-    const progress = await progressFor(userId, count);
-    await widget.setDeck(buildDeck(cards, progress, { now: now(), dueCount: count }));
+    if (!widget.hasDeck() || !isCurrentUser(userId)) return null;
+    const [{ daily, practice, infer }, progress] = await Promise.all([
+      chooseCards(userId, rows, { fresh: !due }), progressFor(userId, count),
+    ]);
+    if (!isCurrentUser(userId)) return null;
+    const deck = buildDeck(daily, progress, { practice, infer, now: now(), ownerId: userId, dueCount: count });
+    const saved = await widget.setDeck(deck);
+    return saved && { userId, sample: deck.sample };
   }
 
   // One sync at a time; calls made meanwhile collapse into one more run with the latest arguments.
@@ -57,12 +64,14 @@ export function createReviewSurfaces({ readDue, chooseCards, progressFor, record
   // The loop's last check and `running = null` happen in one step, so a call can never
   // land between them and be left waiting.
   async function drain() {
+    let result = null;
     try {
       while (wanted) {
         const job = wanted;
         wanted = null;
-        try { await syncOnce(job); } catch { /* best effort: the next visit tries again */ }
+        try { result = await syncOnce(job); } catch { result = null; }
       }
+      return result;
     } finally {
       running = null;
     }
@@ -78,18 +87,19 @@ export function createReviewSurfaces({ readDue, chooseCards, progressFor, record
       let settled = [];
       if (userId) {
         try {
-          const answers = await widget.getPendingAnswers();
+          const answers = await widget.getPendingAnswers(userId);
           if (answers.length) {
-            ({ settled } = await reconcileAnswers(answers, answer => recordAnswer(userId, answer)));
+            ({ settled } = await reconcileAnswers(answers, answer => isCurrentUser(userId) ? recordAnswer(userId, answer) : 'retry'));
             const skip = handledFor(userId);
             settled.forEach(id => skip.add(id));
           }
         } catch { /* answers stay on the device for the next visit */ }
       }
-      await sync(userId);
-      if (settled.length) {
-        try { await widget.clearPendingAnswers(settled); } catch { /* cleared on the next visit; recording again changes nothing */ }
+      const saved = await sync(userId);
+      if (saved?.userId === userId && settled.length) {
+        try { await widget.clearPendingAnswers(settled, userId); } catch { /* retried on the next visit */ }
       }
+      return saved;
     });
     return refreshing;
   }

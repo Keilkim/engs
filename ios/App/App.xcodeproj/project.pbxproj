@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1002 /* WidgetPractice.swift */; };
+		AF337491C6304FC089BE1003 /* WidgetPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1002 /* WidgetPractice.swift */; };
+		AF337491C6304FC089BE1004 /* NativeAuthPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1005 /* NativeAuthPlugin.swift */; };
 		0271A5A48A3563362C98FBDB /* ReviewDeckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */; };
 		1151131702C14F6572E89131 /* ReviewWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5F852A85A349AFE708FBEDF /* ReviewWidgetBundle.swift */; };
 		1E6E20415C53602AA51E6026 /* ReviewWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9B0EC7457472868F3DC692 /* ReviewWidgetViews.swift */; };
@@ -52,6 +55,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AF337491C6304FC089BE1002 /* WidgetPractice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPractice.swift; sourceTree = "<group>"; };
+		AF337491C6304FC089BE1005 /* NativeAuthPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthPlugin.swift; sourceTree = "<group>"; };
 		2A5BD11AF61F362D1E82D0F0 /* ReviewWidgetExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ReviewWidgetExtension.entitlements; sourceTree = "<group>"; };
 		2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewDeckStore.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -128,6 +133,7 @@
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 				37E808EED473D59243677C3F /* ReviewWidgetPlugin.swift */,
+				AF337491C6304FC089BE1005 /* NativeAuthPlugin.swift */,
 				7908265115AE770DED0ED016 /* MainViewController.swift */,
 				9184192309AFF5C5DE9AE230 /* App.entitlements */,
 			);
@@ -152,6 +158,7 @@
 			isa = PBXGroup;
 			children = (
 				2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */,
+				AF337491C6304FC089BE1002 /* WidgetPractice.swift */,
 			);
 			name = Shared;
 			path = Shared;
@@ -271,6 +278,8 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4F475F1789323457313C7EEB /* ReviewWidgetPlugin.swift in Sources */,
+				AF337491C6304FC089BE1004 /* NativeAuthPlugin.swift in Sources */,
+				AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */,
 				CC30399538CC3C11438BEC29 /* MainViewController.swift in Sources */,
 				66FB885832F516483406E236 /* ReviewDeckStore.swift in Sources */,
 			);
@@ -284,6 +293,7 @@
 				C0E1A8EA36FCA8DC580E3219 /* ReviewWidgetModel.swift in Sources */,
 				1E6E20415C53602AA51E6026 /* ReviewWidgetViews.swift in Sources */,
 				9EA152C5F299DECCAEAA083C /* ReviewIntents.swift in Sources */,
+				AF337491C6304FC089BE1003 /* WidgetPractice.swift in Sources */,
 				0271A5A48A3563362C98FBDB /* ReviewDeckStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

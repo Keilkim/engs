@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import { apiFetch } from './apiFetch';
 import { captureSessionScope, assertSessionScope } from './sessionScope';
 import { flushDeferredCommits } from './deferredCommit.js';
+import { signInNativeOAuth } from '../native/index.js';
 
 export async function signUp(email: string, password: string, nickname: string) {
   const { data, error } = await supabase.auth.signUp({
@@ -19,17 +20,15 @@ export async function signIn(email: string, password: string) {
   return data;
 }
 
-export async function signInWithGoogle() {
-  const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'google' });
+async function signInWithProvider(provider: 'google' | 'kakao') {
+  if (await signInNativeOAuth(supabase.auth, provider)) return;
+  const { data, error } = await supabase.auth.signInWithOAuth({ provider });
   if (error) throw error;
   return data;
 }
 
-export async function signInWithKakao() {
-  const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'kakao' });
-  if (error) throw error;
-  return data;
-}
+export const signInWithGoogle = () => signInWithProvider('google');
+export const signInWithKakao = () => signInWithProvider('kakao');
 
 export async function signOut(): Promise<void> {
   // Whatever the learner deleted just now (a word, a chat; its undo window still open) is

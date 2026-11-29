@@ -23,11 +23,12 @@ export default function Login() {
   });
 
   // Where to return after a successful login (set by ProtectedRoute).
-  const from = location.state?.from?.pathname || '/';
+  const from = new URLSearchParams(location.search).get('from') === 'widget'
+    ? '/widget-login' : location.state?.from?.pathname || '/';
 
   // Already logged in? Don't show the login form (e.g. typo URL / bookmark).
   if (!authLoading && isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={from} replace />;
   }
 
   const handleAutoLoginChange = (checked) => {
@@ -72,19 +73,15 @@ export default function Login() {
     }
   }
 
-  async function handleKakaoLogin() {
+  async function handleSocialLogin(signInWith, providerName) {
+    setLoading(true);
+    setError('');
     try {
-      await signInWithKakao();
-    } catch {
-      setError('카카오로 로그인하지 못했어요. 다시 시도해 주세요.');
-    }
-  }
-
-  async function handleGoogleLogin() {
-    try {
-      await signInWithGoogle();
-    } catch {
-      setError('Google로 로그인하지 못했어요. 다시 시도해 주세요.');
+      await signInWith();
+    } catch (err) {
+      if (err.name !== 'AbortError') setError(`${providerName}로 로그인하지 못했어요. 다시 시도해 주세요.`);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -164,7 +161,8 @@ export default function Login() {
           <div className="social-buttons">
             <button
               type="button"
-              onClick={handleGoogleLogin}
+              onClick={() => handleSocialLogin(signInWithGoogle, 'Google')}
+              disabled={loading}
               className="google-button"
             >
               <span className="social-symbol google-symbol" aria-hidden="true">G</span>
@@ -172,7 +170,8 @@ export default function Login() {
             </button>
             <button
               type="button"
-              onClick={handleKakaoLogin}
+              onClick={() => handleSocialLogin(signInWithKakao, '카카오')}
+              disabled={loading}
               className="kakao-button"
             >
               <span className="social-symbol kakao-symbol" aria-hidden="true" />
