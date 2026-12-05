@@ -18,6 +18,7 @@ final class WidgetSpeechCapture: ObservableObject {
 
     private var attempt: UUID?
     private var onFinal: ((String) -> Void)?
+    private var preparation: Task<Void, Never>?
     private var recording: SpeechRecording?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -63,11 +64,11 @@ final class WidgetSpeechCapture: ObservableObject {
                 fail("앱에서 마이크와 음성 인식을 먼저 허용해 주세요.", settings: true)
                 return
             }
-            beginListening(id, allowBackground: true)
+            preparation = Task { await beginListening(id, allowBackground: true) }
             return
         }
 
-        Task { [weak self] in
+        preparation = Task { [weak self] in
             let microphoneAllowed = await Self.microphonePermission()
             guard let self, self.attempt == id else { return }
             guard microphoneAllowed else {
@@ -85,7 +86,7 @@ final class WidgetSpeechCapture: ObservableObject {
                 }
                 return
             }
-            self.beginListening(id, allowBackground: false)
+            await self.beginListening(id, allowBackground: false)
         }
     }
 
@@ -126,12 +127,20 @@ final class WidgetSpeechCapture: ObservableObject {
         needsSettings = false
     }
 
-    private func beginListening(_ id: UUID, allowBackground: Bool) {
-        guard let recognizer = Self.koreanRecognizer else {
-            fail(Self.recognitionUnavailable)
-            return
+    static func prepareKoreanRecognition() async -> Bool {
+        if #available(iOS 26, *), await KoreanSpeechTranscription.installedModule() != nil { return true }
+        return koreanRecognizer != nil
+    }
+
+    private func beginListening(_ id: UUID, allowBackground: Bool) async {
+        var live: SpeechStream?
+        if #available(iOS 26, *), let module = await KoreanSpeechTranscription.installedModule() {
+            live = await KoreanSpeechTranscription.prepare(module)
         }
-        let audio = SpeechRecording(recognizer: recognizer, allowBackground: allowBackground)
+        guard attempt == id, !Task.isCancelled else { return }
+        let recognizer = Self.koreanRecognizer
+        guard live != nil || recognizer != nil else { fail(Self.recognitionUnavailable); return }
+        let audio = SpeechRecording(recognizer: recognizer, stream: live, allowBackground: allowBackground)
         recording = audio
         do {
             try audio.start { [weak self] text, final, failed in
@@ -235,6 +244,8 @@ final class WidgetSpeechCapture: ObservableObject {
 
     private func reset() {
         attempt = nil
+        preparation?.cancel()
+        preparation = nil
         onFinal = nil
         draftDeadline = nil
         closeInput()
@@ -287,6 +298,9 @@ final class WidgetSpeechCapture: ObservableObject {
 /// The audio tap and main thread share the request and meter. Ending input waits for any in-flight append.
 private final class SpeechInput {
     let request = SFSpeechAudioBufferRecognitionRequest()
+    var stream: SpeechStream?
+
+    init(stream: SpeechStream?) { self.stream = stream }
     private let lock = NSLock()
     private var ended = false
     private var level: CGFloat = 0
@@ -302,7 +316,7 @@ private final class SpeechInput {
         lock.lock()
         defer { lock.unlock() }
         guard !ended else { return }
-        request.append(buffer)
+        if let stream { stream.append(buffer) } else { request.append(buffer) }
         guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { level = 0; return }
         let count = vDSP_Length(buffer.frameLength)
         let channels = Int(buffer.format.channelCount)
@@ -328,22 +342,23 @@ private final class SpeechInput {
         guard !ended else { return }
         ended = true
         level = 0
-        request.endAudio()
+        if let stream { stream.finishInput() } else { request.endAudio() }
     }
 }
 
 /// Audio callbacks can run on a real-time thread and must not inherit the UI's main-actor isolation.
 private final class SpeechRecording {
-    let input = SpeechInput()
+    let input: SpeechInput
     private let engine = AVAudioEngine()
-    private let recognizer: SFSpeechRecognizer
+    private let recognizer: SFSpeechRecognizer?
     private let settings: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)
     private var task: SFSpeechRecognitionTask?
     private var hasTap = false
     private var active = false
     private var previousAudioSettings: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
-    init(recognizer: SFSpeechRecognizer, allowBackground: Bool) {
+    init(recognizer: SFSpeechRecognizer?, stream: SpeechStream?, allowBackground: Bool) {
+        input = SpeechInput(stream: stream)
         self.recognizer = recognizer
         // A widget recording starts in the background, where iOS can deny requests to interrupt other audio.
         settings = allowBackground ? (.playAndRecord, .default, [.mixWithOthers]) : (.record, .measurement, [])
@@ -363,11 +378,20 @@ private final class SpeechRecording {
         input.request.requiresOnDeviceRecognition = true
         input.request.shouldReportPartialResults = true
         input.request.taskHint = .dictation
+        if let stream = input.stream {
+            do { try stream.start(format: format, result: result) }
+            catch {
+                guard recognizer != nil else { throw error }
+                stream.cancel()
+                input.stream = nil
+            }
+        }
         node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in input.append(buffer) }
         hasTap = true
         engine.prepare()
         try engine.start()
-        task = recognizer.recognitionTask(with: input.request) { recognition, error in
+        guard input.stream == nil else { return }
+        task = recognizer?.recognitionTask(with: input.request) { recognition, error in
             let text = recognition?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             result(text, recognition?.isFinal == true, error != nil)
         }
@@ -396,5 +420,120 @@ private final class SpeechRecording {
         finishInput()
         task?.cancel()
         task = nil
+        input.stream?.cancel()
+    }
+}
+
+private protocol SpeechStream: AnyObject {
+    func start(format: AVAudioFormat, result: @escaping (String, Bool, Bool) -> Void) throws
+    func append(_ buffer: AVAudioPCMBuffer)
+    func finishInput()
+    func cancel()
+}
+
+@available(iOS 26, *)
+private final class KoreanSpeechTranscription: SpeechStream {
+    @MainActor private static var download: Task<Void, Never>?
+
+    @MainActor static func installedModule() async -> SpeechTranscriber? {
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ko-KR")) else { return nil }
+        let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        if await SpeechTranscriber.installedLocales.contains(locale) { return module }
+        switch await AssetInventory.status(forModules: [module]) {
+        case .installed: return module
+        case .supported, .downloading:
+            if download == nil {
+                download = Task {
+                    defer { download = nil }
+                    do {
+                        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+                            try await request.downloadAndInstall()
+                        }
+                    } catch { /* Use the installed legacy recognizer until the asset is ready. */ }
+                }
+            }
+            return nil
+        default: return nil
+        }
+    }
+
+    static func prepare(_ module: SpeechTranscriber) async -> KoreanSpeechTranscription? {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { return nil }
+        let session = KoreanSpeechTranscription(module: module, format: format)
+        do { try await session.analyzer.prepareToAnalyze(in: format); return session }
+        catch { return nil }
+    }
+
+    private let module: SpeechTranscriber
+    private let analyzer: SpeechAnalyzer
+    private let format: AVAudioFormat
+    private var converter: AVAudioConverter?
+    private let channel = AsyncThrowingStream<AnalyzerInput, Error>.makeStream()
+    private var analysis: Task<Void, Never>?
+    private var results: Task<Void, Never>?
+
+    private init(module: SpeechTranscriber, format: AVAudioFormat) {
+        self.module = module
+        self.analyzer = SpeechAnalyzer(modules: [module])
+        self.format = format
+    }
+
+    func start(format source: AVAudioFormat, result: @escaping (String, Bool, Bool) -> Void) throws {
+        guard let converter = AVAudioConverter(from: source, to: format) else { throw CocoaError(.featureUnsupported) }
+        self.converter = converter
+        results = Task { [module] in
+            var committed = ""
+            do {
+                for try await segment in module.results {
+                    let words = String(segment.text.characters)
+                    let combined = [committed, words].filter { !$0.isEmpty }.joined(separator: " ")
+                    if segment.isFinal { committed = combined }
+                    if !Task.isCancelled { result(combined, false, false) }
+                }
+                if !Task.isCancelled { result(committed, true, false) }
+            } catch {
+                if !Task.isCancelled { result("", false, true) }
+            }
+        }
+        analysis = Task { [analyzer, channel] in
+            do {
+                try await analyzer.start(inputSequence: channel.stream)
+                try Task.checkCancellation()
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+            } catch {
+                if !Task.isCancelled { result("", false, true) }
+                await analyzer.cancelAndFinishNow()
+            }
+        }
+    }
+
+    // Called under SpeechInput's lock. Convert into owned storage before the engine reuses its tap buffer.
+    func append(_ buffer: AVAudioPCMBuffer) {
+        guard let converter, buffer.frameLength > 0 else { return }
+        let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
+        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames) + 32) else { return }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: converted, error: &error) { _, state in
+            if supplied { state.pointee = .noDataNow; return nil }
+            supplied = true
+            state.pointee = .haveData
+            return buffer
+        }
+        if status == .error {
+            channel.continuation.finish(throwing: error ?? CocoaError(.coderInvalidValue))
+        } else if converted.frameLength > 0 {
+            channel.continuation.yield(AnalyzerInput(buffer: converted))
+        }
+    }
+
+    func finishInput() { channel.continuation.finish() }
+
+    func cancel() {
+        results?.cancel()
+        analysis?.cancel()
+        channel.continuation.finish()
+        Task { [analyzer] in await analyzer.cancelAndFinishNow() }
     }
 }

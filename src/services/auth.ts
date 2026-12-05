@@ -20,15 +20,15 @@ export async function signIn(email: string, password: string) {
   return data;
 }
 
-async function signInWithProvider(provider: 'google' | 'kakao') {
+async function signInWithProvider(provider: 'google' | 'kakao', redirectTo?: string) {
   if (await signInNativeOAuth(supabase.auth, provider)) return;
-  const { data, error } = await supabase.auth.signInWithOAuth({ provider });
+  const { data, error } = await supabase.auth.signInWithOAuth({ provider, ...(redirectTo ? { options: { redirectTo } } : {}) });
   if (error) throw error;
   return data;
 }
 
-export const signInWithGoogle = () => signInWithProvider('google');
-export const signInWithKakao = () => signInWithProvider('kakao');
+export const signInWithGoogle = (redirectTo?: string) => signInWithProvider('google', redirectTo);
+export const signInWithKakao = (redirectTo?: string) => signInWithProvider('kakao', redirectTo);
 
 export async function signOut(): Promise<void> {
   // Whatever the learner deleted just now (a word, a chat; its undo window still open) is

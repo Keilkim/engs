@@ -104,6 +104,16 @@ final class WidgetVoiceGrader {
         guard eligible(ownerID) else { throw accountChanged }
     }
 
+    func reconnectHomeMicrophone(for owner: String) async throws -> Bool {
+        guard #available(iOS 18, *), eligible(owner), WidgetSpeechCapture.hasPermissions,
+              ActivityAuthorizationInfo().areActivitiesEnabled,
+              await WidgetSpeechCapture.prepareKoreanRecognition() else { return false }
+        try await prepare(ownerID: owner)
+        guard eligible(owner) else { throw accountChanged }
+        restoreReadiness(for: owner)
+        return true
+    }
+
     private func finishWaiter(_ id: UUID, error: Error) {
         issuing?.waiters.removeValue(forKey: id)?.resume(throwing: error)
     }
@@ -164,8 +174,7 @@ final class WidgetVoiceGrader {
         let turn = ReviewDeckStore.load().turn
         let awaitingSetup = turn.map { VoiceCaptureStatus.current(for: $0) == .needsSetup } ?? false
         guard VoiceCaptureStatus.readyOwner != owner || awaitingSetup,
-              WidgetSpeechCapture.hasPermissions, ActivityAuthorizationInfo().areActivitiesEnabled,
-              WidgetSpeechCapture.koreanRecognizer != nil else { return }
+              WidgetSpeechCapture.hasPermissions, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         VoiceCaptureStatus.readyOwner = owner
         if awaitingSetup, let turn { VoiceCaptureStatus.set(.idle, turn: turn) }
         WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")

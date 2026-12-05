@@ -51,6 +51,12 @@ export async function prepareReviewWidget(userId) {
   return saved?.userId === userId ? saved : null;
 }
 
+export async function resumeWidgetMicrophone(userId) {
+  const result = await callPlugin('ReviewWidget', 'resumeMicrophone', { userId });
+  if (result?.error) throw new Error(result.error);
+  return result?.resumed === true;
+}
+
 export function watchWidgetVoiceConsent(userId, changed) {
   if (!userId || !isPluginAvailable('ReviewWidget', 'getVoiceConsent')
       || !isPluginAvailable('ReviewWidget', 'revokeVoiceConsent')) return () => {};

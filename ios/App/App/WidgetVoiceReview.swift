@@ -20,7 +20,6 @@ struct WidgetVoiceReview: View {
     @State private var gradeTask: Task<Void, Never>?
     @State private var resultToken: String?
     @State private var settingUp: Task<Void, Never>?
-    @State private var homeReady = false
     @State private var opened = false
 
     private let orange = Color(red: 244 / 255, green: 119 / 255, blue: 22 / 255)
@@ -40,10 +39,8 @@ struct WidgetVoiceReview: View {
                     .accessibilityLabel("음성 채점 설정")
                 }
                 Spacer()
-                if !homeReady {
-                    Button { dismiss() } label: { Image(systemName: "xmark").padding(12) }
-                        .accessibilityLabel("닫기")
-                }
+                Button { dismiss() } label: { Image(systemName: "xmark").padding(12) }
+                    .accessibilityLabel("닫기")
             }
             .font(.headline).foregroundStyle(.secondary)
             ScrollView {
@@ -52,17 +49,7 @@ struct WidgetVoiceReview: View {
                         Text(verbatim: turn.prompt.word)
                             .font(.largeTitle.bold()).multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
-                        if homeReady {
-                            Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(orange)
-                                .accessibilityHidden(true)
-                            Text("홈 화면으로 돌아가 위젯에서 말하기").font(.headline)
-                                .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-                            Text("화면 맨 아래에서 위로 쓸어 올리세요. 홈 버튼이 있는 iPhone은 홈 버튼을 누르세요.")
-                                .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                            Text("위젯에서 ‘말하기’를 누르고 뜻을 말한 뒤 ‘음성 보내기’를 누르세요.")
-                                .multilineTextAlignment(.center)
-                            Button("앱 화면 보기") { dismiss() }.buttonStyle(.bordered)
-                        } else if settingUp != nil {
+                        if settingUp != nil {
                             ProgressView("말하기 준비 중…").tint(orange)
                         } else if let score {
                             Text("\(score) / 10점").font(.title.bold().monospacedDigit())
@@ -108,7 +95,6 @@ struct WidgetVoiceReview: View {
             guard let ownerID, note.object as? String == ownerID else { return }
             stopSession()
             consent = false
-            homeReady = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             stopSession()
@@ -202,7 +188,7 @@ struct WidgetVoiceReview: View {
                 return
             }
             guard !Task.isCancelled else { return }
-            guard WidgetSpeechCapture.koreanRecognizer != nil else {
+            guard await WidgetSpeechCapture.prepareKoreanRecognition() else {
                 message = WidgetSpeechCapture.recognitionUnavailable
                 return
             }
@@ -221,7 +207,6 @@ struct WidgetVoiceReview: View {
                     if VoiceCaptureStatus.current(for: turn) == .needsSetup {
                         VoiceCaptureStatus.set(.idle, turn: turn)
                     }
-                    homeReady = true
                     onHomeSetupReady()
                     WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
                 } else { begin() }

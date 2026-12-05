@@ -41,6 +41,7 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeck", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingAnswers", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "resumeMicrophone", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoiceSessionRequest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finishVoiceSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoiceConsent", returnType: CAPPluginReturnPromise),
@@ -62,6 +63,18 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc private func voiceConsentChanged(_ notification: Notification) {
         notifyListeners("widgetVoiceConsentChanged", data: [:])
+    }
+
+    @objc func resumeMicrophone(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard isAppPage, let owner = call.getString("userId"),
+                  let scene = bridge?.viewController?.view.window?.windowScene?.delegate as? SceneDelegate else {
+                call.resolve(["resumed": false])
+                return
+            }
+            do { call.resolve(["resumed": try await scene.resumeMicrophone(for: owner)]) }
+            catch { call.resolve(["error": error.localizedDescription]) }
+        }
     }
 
     @objc func getVoiceSessionRequest(_ call: CAPPluginCall) {

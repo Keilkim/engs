@@ -23,8 +23,10 @@ export default function Login() {
   });
 
   // Where to return after a successful login (set by ProtectedRoute).
-  const from = new URLSearchParams(location.search).get('from') === 'widget'
-    ? '/widget-login' : location.state?.from?.pathname || '/';
+  const entry = new URLSearchParams(location.search).get('from');
+  const widgetReturn = entry === 'widget-voice' ? '/widget-login?voice=1' : entry === 'widget' ? '/widget-login' : null;
+  const previous = location.state?.from;
+  const from = widgetReturn || (previous?.pathname ? previous.pathname + (previous.search || '') + (previous.hash || '') : '/');
 
   // Already logged in? Don't show the login form (e.g. typo URL / bookmark).
   if (!authLoading && isAuthenticated) {
@@ -77,7 +79,7 @@ export default function Login() {
     setLoading(true);
     setError('');
     try {
-      await signInWith();
+      await signInWith(widgetReturn ? new URL(location.pathname + location.search, window.location.origin).href : undefined);
     } catch (err) {
       if (err.name !== 'AbortError') setError(`${providerName}로 로그인하지 못했어요. 다시 시도해 주세요.`);
     } finally {

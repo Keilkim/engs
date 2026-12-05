@@ -6,7 +6,10 @@ import { build } from 'esbuild';
 const state = { calls: [] };
 const ownerScope = { userId: 'account-a' };
 const mocks = {
-  supabase: { auth: { async signOut(options) {
+  supabase: { auth: { async signInWithOAuth(options) {
+    state.calls.push(options);
+    return { data: {}, error: null };
+  }, async signOut(options) {
     state.calls.push(['signOut', options]);
     return { error: state.signOutError || null };
   } } },
@@ -34,7 +37,7 @@ const bundle = await build({
     }));
   } }],
 });
-const { deleteAccount } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const { deleteAccount, signInWithGoogle, signInWithKakao } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 delete globalThis.__accountDeletionTestMocks;
 
 function reset(response) {
@@ -83,4 +86,17 @@ test('logout failure after deletion reports that the account was already removed
   reset(Response.json({ deleted: true }));
   state.signOutError = new Error('offline');
   await assert.rejects(deleteAccount('account-a'), /계정은 삭제됐지만/);
+});
+
+test('browser OAuth returns widget verification to its login route and preserves ordinary sign-in', async () => {
+  reset();
+  const route = 'https://engs-red.vercel.app/login?from=widget-voice';
+  await signInWithGoogle(route);
+  await signInWithKakao(route);
+  await signInWithGoogle();
+  assert.deepEqual(state.calls, [
+    { provider: 'google', options: { redirectTo: route } },
+    { provider: 'kakao', options: { redirectTo: route } },
+    { provider: 'google' },
+  ]);
 });

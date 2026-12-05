@@ -78,6 +78,8 @@
 
 위젯의 `orangedust://login?from=widget`은 앱의 일반 로그인 화면을 연다. 기존 세션이 있거나 로그인을 마치면 `/widget-login`에서 카드를 동기화한다. 이전 위젯의 `orangedust://widget-login` 링크도 같은 로그인 화면으로 이어진다. 소셜 로그인을 고르면 `NativeAuth.authenticate`가 시스템 인증 창을 열고 Supabase가 웹의 `/ios-auth.html`로 돌려보낸다. 이 페이지는 일회용 코드 또는 오류를 `orangedust://auth/callback`으로 전달한다. 앱은 메모리에 둔 PKCE 검증값으로 코드를 교환하고 기존 자동 로그인 설정에 맞춰 세션을 저장한다.
 
+위젯 마이크에서 연 인증은 `/widget-login?voice=1`로 돌아온다. 마이크 권한과 동의가 있으면 채점 권한만 갱신한다. 처음 설정하는 경우에는 같은 계정의 현재 카드에서 권한을 요청한다. iOS 26 이상에서 지원하는 기기는 한국어 `SpeechTranscriber`로 실시간 전사하며, 모델을 준비하는 동안 기존 기기 내 인식기를 사용한다.
+
 운영 주소 `https://engs-red.vercel.app/ios-auth.html`은 Supabase Auth의 Site URL과 같은 출처이거나 허용된 Redirect URL이어야 한다. 미리보기 도메인을 쓰는 경우에도 해당 도메인의 정확한 반환 주소를 허용한다.
 
 ## 개발: 아이폰에 설치하기 (USB)
