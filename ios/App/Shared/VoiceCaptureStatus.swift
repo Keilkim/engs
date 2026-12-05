@@ -7,26 +7,30 @@ import AppIntents
 enum VoiceCaptureStatus {
     static let draftLifetime: TimeInterval = 45
     static let submissionLifetime: TimeInterval = 20
+    static let retryDelay: TimeInterval = 6
+    static let retryLifetime: TimeInterval = 120
     static let submissionTimeoutMessage = "시간 안에 채점 결과를 받지 못했어요. 다시 말해 주세요."
 
     enum State: String, Codable, Hashable {
-        case idle, connecting, preparing, listening, speaking, finishing, readyToSend, sending, grading, failed, needsSetup
+        case idle, muted, connecting, preparing, listening, speaking, finishing, readyToSend, sending, grading, retryAvailable, retryGrade, failed, needsSetup
 
-        var isActive: Bool { self != .idle && self != .failed && self != .needsSetup }
+        var isActive: Bool { self != .idle && self != .muted && self != .retryGrade && self != .failed && self != .needsSetup }
         var canSend: Bool { self == .listening || self == .speaking || self == .finishing || self == .readyToSend }
-        var isSubmitting: Bool { self == .sending || self == .grading }
+        var isSubmitting: Bool { self == .sending || self == .grading || self == .retryAvailable }
 
         var statusLabel: String {
             switch self {
             case .idle: return "말하기"
+            case .muted: return "음소거"
             case .connecting: return "채점 연결 중"
             case .preparing: return "마이크 준비 중"
-            case .listening: return "녹음 중 · 말해 주세요"
+            case .listening: return "준비 완료 · 말해 주세요"
             case .speaking: return "말소리 감지됨"
             case .finishing: return "녹음 마침 · 글로 변환 중"
             case .readyToSend: return "녹음 완료"
             case .sending: return "보내는 중"
             case .grading: return "답변 보냄 · 채점 중"
+            case .retryAvailable, .retryGrade: return "다시 채점하기"
             case .failed: return "다시 말하기"
             case .needsSetup: return "앱에서 설정"
             }
@@ -42,13 +46,14 @@ enum VoiceCaptureStatus {
         var symbol: String {
             switch self {
             case .idle, .preparing: return "mic.fill"
+            case .muted: return "mic.slash.fill"
             case .connecting: return "ellipsis"
             case .listening: return "record.circle"
             case .speaking: return "waveform"
             case .finishing: return "text.bubble"
             case .readyToSend, .sending: return "paperplane.fill"
             case .grading: return "ellipsis"
-            case .failed: return "arrow.clockwise"
+            case .failed, .retryAvailable, .retryGrade: return "arrow.clockwise"
             case .needsSetup: return "arrow.up.forward.app"
             }
         }
@@ -60,9 +65,53 @@ enum VoiceCaptureStatus {
         let state: State
         let message: String?
         let date: Date
+        var submissionDeadline: Date?
     }
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: ReviewDeckStore.appGroup) }
+
+    // Only the app creates a window. Widget actions can extend that specific live window,
+    // including while the app is suspended, but a late write cannot reopen an ended session.
+    struct StudyWindow: Codable {
+        static let lifetime: TimeInterval = 10
+        let id: UUID
+        let owner: String
+        var deadline: Date
+
+        func extending(for owner: String, at date: Date) -> Self? {
+            guard self.owner == owner, date < deadline else { return nil }
+            var updated = self
+            updated.deadline = max(deadline, date.addingTimeInterval(Self.lifetime))
+            return updated
+        }
+    }
+    private static let windowKey = "widgetVoice.study.window"
+    private static let touchKey = "widgetVoice.study.lastAction"
+
+    static func beginStudyWindow(owner: String, at date: Date = Date()) -> StudyWindow {
+        let window = StudyWindow(id: UUID(), owner: owner, deadline: date.addingTimeInterval(StudyWindow.lifetime))
+        defaults?.set(try? JSONEncoder().encode(window), forKey: windowKey)
+        return window
+    }
+
+    static var studyWindow: StudyWindow? {
+        func read(_ key: String) -> StudyWindow? {
+            defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode(StudyWindow.self, from: $0) }
+        }
+        guard let window = read(windowKey) else { return nil }
+        if let touch = read(touchKey), touch.id == window.id, touch.deadline > window.deadline { return touch }
+        return window
+    }
+
+    static func noteStudyAction(owner: String, at date: Date = Date()) {
+        guard let update = studyWindow?.extending(for: owner, at: date) else { return }
+        defaults?.set(try? JSONEncoder().encode(update), forKey: touchKey)
+    }
+
+    static func clearStudyWindow() {
+        defaults?.removeObject(forKey: windowKey)
+        defaults?.removeObject(forKey: touchKey)
+    }
     private static let key = "widgetVoice.gemini.capture"
     static var enabledOwner: String? {
         get { defaults?.string(forKey: "widgetVoice.gemini.owner") }
@@ -86,8 +135,16 @@ enum VoiceCaptureStatus {
         var message: String?
         var attemptID: String?
         var expiresAt: Date?
+        var retryAt: Date?
 
         func at(_ date: Date) -> Self {
+            if let expiresAt, date >= expiresAt, state == .grading || state == .retryAvailable {
+                let cutoff = expiresAt.addingTimeInterval(retryLifetime)
+                return date < cutoff ? Self(state: .retryGrade, attemptID: attemptID, expiresAt: cutoff) : Self()
+            }
+            if state == .grading, let retryAt, date >= retryAt {
+                return Self(state: .retryAvailable, attemptID: attemptID, expiresAt: expiresAt)
+            }
             guard let expiresAt, date >= expiresAt else { return self }
             return state.isSubmitting ? Self(state: .failed, message: submissionTimeoutMessage) : Self()
         }
@@ -100,19 +157,22 @@ enum VoiceCaptureStatus {
 
         let expiresAt: Date?
         switch item.state {
-        case .idle, .failed: expiresAt = nil
+        case .idle, .muted: expiresAt = nil
+        case .failed: expiresAt = item.date.addingTimeInterval(30)
         case .readyToSend: expiresAt = item.date.addingTimeInterval(draftLifetime)
-        case .sending, .grading: expiresAt = item.date.addingTimeInterval(submissionLifetime)
+        case .sending, .grading, .retryAvailable: expiresAt = item.submissionDeadline ?? item.date.addingTimeInterval(submissionLifetime)
+        case .retryGrade: expiresAt = item.date.addingTimeInterval(retryLifetime)
         default: expiresAt = item.date.addingTimeInterval(90)
         }
-        return Presentation(state: item.state, message: item.message, attemptID: item.attemptID, expiresAt: expiresAt).at(date)
+        return Presentation(state: item.state, message: item.message, attemptID: item.attemptID, expiresAt: expiresAt,
+                            retryAt: item.state == .grading ? item.date.addingTimeInterval(retryDelay) : nil).at(date)
     }
 
     static func current(for turn: WidgetTurn) -> State { presentation(for: turn).state }
     static func attemptID(for turn: WidgetTurn) -> String? { presentation(for: turn).attemptID }
 
-    static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil, at date: Date = Date()) {
-        let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: date)
+    static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil, at date: Date = Date(), submissionDeadline: Date? = nil) {
+        let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: date, submissionDeadline: submissionDeadline)
         defaults?.set(try? JSONEncoder().encode(item), forKey: key)
     }
 }
@@ -123,6 +183,10 @@ struct WidgetVoiceAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var status: String
         var phase: VoiceCaptureStatus.State? = nil
+        var word: String? = nil
+        var reviewID: String? = nil
+        var token: String? = nil
+        var attemptID: String? = nil
     }
     let word: String
     let reviewID: String
@@ -153,6 +217,27 @@ struct WidgetRecordIntent: AudioRecordingIntent, LiveActivityIntent {
         // AudioRecordingIntent is performed by the containing app, including on a cold launch.
         #if ORANGE_DUST_APP
         await WidgetVoiceBackground.shared.toggle(id: reviewID, token: token, stopOnly: stopOnly, attemptID: attemptID)
+        #endif
+        return .result()
+    }
+}
+
+@available(iOS 18.0, *)
+struct WidgetRetryGradeIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "다시 채점하기"
+    static let isDiscoverable = false
+    @Parameter(title: "복습 ID") var reviewID: String
+    @Parameter(title: "카드 차례") var token: String
+    @Parameter(title: "답변 ID") var attemptID: String
+    init() {}
+    init(_ turn: WidgetTurn, attemptID: String) {
+        self.reviewID = turn.reviewId
+        self.token = turn.token
+        self.attemptID = attemptID
+    }
+    @MainActor func perform() async throws -> some IntentResult {
+        #if ORANGE_DUST_APP
+        await WidgetVoiceBackground.shared.retryGrade(id: reviewID, token: token, attempt: attemptID)
         #endif
         return .result()
     }

@@ -1,6 +1,8 @@
 import Accelerate
+import AudioToolbox
 import AVFAudio
 import Combine
+import OSLog
 import Speech
 import UIKit
 
@@ -19,7 +21,10 @@ final class WidgetSpeechCapture: ObservableObject {
     private var attempt: UUID?
     private var onFinal: ((String) -> Void)?
     private var preparation: Task<Void, Never>?
+    private let microphone = StudyMicrophone()
+    private var nextTranscriber: Task<SpeechStream?, Never>?
     private var recording: SpeechRecording?
+    var hasPreparedMicrophone: Bool { microphone.isPrepared }
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var startedAt: TimeInterval = 0
@@ -109,7 +114,8 @@ final class WidgetSpeechCapture: ObservableObject {
     private func finishInput() {
         zeroLevels()
         timer?.invalidate()
-        recording?.finishInput()
+        microphone.mute()
+        recording?.input.end()
         // A recognizer can stall after endAudio. Never grade a partial result on timeout.
         guard let id = attempt else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
@@ -120,8 +126,13 @@ final class WidgetSpeechCapture: ObservableObject {
         }
     }
 
-    func cancel() {
+    func cancel(keepPrepared: Bool = false) {
         reset()
+        if !keepPrepared {
+            microphone.close()
+            nextTranscriber?.cancel()
+            nextTranscriber = nil
+        }
         transcript = ""
         errorMessage = nil
         needsSettings = false
@@ -132,18 +143,51 @@ final class WidgetSpeechCapture: ObservableObject {
         return koreanRecognizer != nil
     }
 
+    func prepareNextAnswer() {
+        guard nextTranscriber == nil else { return }
+        nextTranscriber = Task { await Self.prepareTranscriber() }
+    }
+
+    private static func prepareTranscriber() async -> SpeechStream? {
+        guard #available(iOS 26, *), !Task.isCancelled,
+              let module = await KoreanSpeechTranscription.installedModule(), !Task.isCancelled else { return nil }
+        let stream = await KoreanSpeechTranscription.prepare(module)
+        if Task.isCancelled { stream?.cancel(); return nil }
+        return stream
+    }
+
     private func beginListening(_ id: UUID, allowBackground: Bool) async {
-        var live: SpeechStream?
-        if #available(iOS 26, *), let module = await KoreanSpeechTranscription.installedModule() {
-            live = await KoreanSpeechTranscription.prepare(module)
+        timer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.attempt == id, self.phase == .preparing else { return }
+                self.fail("말하기 준비가 지연됐어요. 다시 말하기를 눌러 주세요.")
+            }
         }
+        let format: AVAudioFormat
+        do {
+            do { format = try microphone.prepare(background: allowBackground) }
+            catch let reason as NSError where allowBackground && reason.domain == NSOSStatusErrorDomain
+                        && [AVAudioSession.ErrorCode.unspecified, .cannotStartRecording].contains(where: { $0.rawValue == reason.code }) {
+                try await Task.sleep(nanoseconds: 250_000_000)
+                guard attempt == id, !Task.isCancelled else { return }
+                format = try microphone.prepare(background: true)
+            }
+        } catch {
+            guard attempt == id else { return }
+            failStarting(error)
+            return
+        }
+        prepareNextAnswer()
+        let pending = nextTranscriber
+        let live = await pending?.value
         guard attempt == id, !Task.isCancelled else { return }
+        nextTranscriber = nil
         let recognizer = Self.koreanRecognizer
         guard live != nil || recognizer != nil else { fail(Self.recognitionUnavailable); return }
-        let audio = SpeechRecording(recognizer: recognizer, stream: live, allowBackground: allowBackground)
+        let audio = SpeechRecording(recognizer: recognizer, stream: live)
         recording = audio
         do {
-            try audio.start { [weak self] text, final, failed in
+            try audio.start(format: format) { [weak self] text, final, failed in
                 Task { @MainActor in
                     guard let self, self.attempt == id, self.phase == .listening || self.phase == .finishing || self.phase == .sending else { return }
                     if !text.isEmpty, self.transcript != text {
@@ -170,20 +214,16 @@ final class WidgetSpeechCapture: ObservableObject {
                     }
                 }
             }
+            try microphone.listen(audio.input)
         } catch {
-            let reason = error as NSError
-            if reason.domain == NSOSStatusErrorDomain,
-               [AVAudioSession.ErrorCode.cannotInterruptOthers, .insufficientPriority].contains(where: { $0.rawValue == reason.code }) {
-                fail("지금은 마이크를 사용할 수 없어요. 통화나 다른 녹음을 마친 뒤 마이크를 다시 눌러 주세요.")
-            } else {
-                fail("녹음을 시작하지 못했어요. 마이크를 다시 눌러 주세요.")
-            }
+            failStarting(error)
             return
         }
 
         startedAt = ProcessInfo.processInfo.systemUptime
         lastTranscriptAt = nil
         phase = .listening
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.attempt == id, self.phase == .listening else { return }
@@ -210,6 +250,17 @@ final class WidgetSpeechCapture: ObservableObject {
         }
     }
 
+    private func failStarting(_ error: Error) {
+        let reason = error as NSError
+        Logger(subsystem: "app.orangedust.engs", category: "WidgetMicrophone").error("Microphone start failed: \(reason.domain, privacy: .public) \(reason.code)")
+        if reason.domain == NSOSStatusErrorDomain,
+           [AVAudioSession.ErrorCode.cannotInterruptOthers, .insufficientPriority].contains(where: { $0.rawValue == reason.code }) {
+            fail("지금은 마이크를 사용할 수 없어요. 통화나 다른 녹음을 마친 뒤 다시 눌러 주세요.")
+        } else {
+            fail("마이크를 연결하지 못했어요. 다시 말하기를 눌러 주세요.")
+        }
+    }
+
     private func updateLevels() {
         guard let sample = recording?.input.activity else { return }
         levels = Array(levels.dropFirst()) + [sample.level]
@@ -226,6 +277,7 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 
     private func closeInput() {
+        microphone.mute()
         timer?.invalidate()
         timer = nil
         observers.forEach(NotificationCenter.default.removeObserver)
@@ -254,7 +306,7 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 
     private func fail(_ message: String, settings: Bool = false) {
-        reset()
+        cancel()
         transcript = ""
         errorMessage = message
         needsSettings = settings
@@ -295,7 +347,7 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 }
 
-/// The audio tap and main thread share the request and meter. Ending input waits for any in-flight append.
+/// The microphone callback and main thread share the request and meter.
 private final class SpeechInput {
     let request = SFSpeechAudioBufferRecognitionRequest()
     var stream: SpeechStream?
@@ -346,78 +398,176 @@ private final class SpeechInput {
     }
 }
 
-/// Audio callbacks can run on a real-time thread and must not inherit the UI's main-actor isolation.
-private final class SpeechRecording {
-    let input: SpeechInput
-    private let engine = AVAudioEngine()
-    private let recognizer: SFSpeechRecognizer?
-    private let settings: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)
-    private var task: SFSpeechRecognitionTask?
-    private var hasTap = false
-    private var active = false
-    private var previousAudioSettings: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+/// The input queue survives card changes. Only the current answer can receive samples.
+private final class MicrophoneReceiver {
+    private let lock = NSLock()
+    private var input: SpeechInput?
 
-    init(recognizer: SFSpeechRecognizer?, stream: SpeechStream?, allowBackground: Bool) {
-        input = SpeechInput(stream: stream)
-        self.recognizer = recognizer
-        // A widget recording starts in the background, where iOS can deny requests to interrupt other audio.
-        settings = allowBackground ? (.playAndRecord, .default, [.mixWithOthers]) : (.record, .measurement, [])
+    func connect(_ input: SpeechInput?) {
+        lock.lock()
+        self.input = input
+        lock.unlock()
     }
 
-    func start(result: @escaping (String, Bool, Bool) -> Void) throws {
+    func receive(_ buffer: AudioQueueBufferRef, format: AVAudioFormat) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let input else { return }
+        let stride = format.streamDescription.pointee.mBytesPerFrame
+        let frames = buffer.pointee.mAudioDataByteSize / stride
+        guard frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = pcm.floatChannelData else { return }
+        pcm.frameLength = frames
+        memcpy(samples[0], buffer.pointee.mAudioData, Int(frames * stride))
+        input.append(pcm)
+    }
+}
+
+private final class StudyMicrophone {
+    private typealias Settings = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
+    private let receiver = MicrophoneReceiver()
+    private var queue: AudioQueueRef?
+    private var format: AVAudioFormat?
+    private var settings: Settings?
+    private var previous: Settings?
+    private var active = false
+    private var mutedByUs = false
+    private var keepWarm = false
+
+    var isPrepared: Bool { queue != nil }
+
+    func prepare(background: Bool) throws -> AVAudioFormat {
+        if let queue, let format {
+            var running: UInt32 = 0
+            var size = UInt32(MemoryLayout.size(ofValue: running))
+            if AudioQueueGetProperty(queue, kAudioQueueProperty_IsRunning, &running, &size) == noErr && running != 0 {
+                return format
+            }
+            close()
+        }
         let session = AVAudioSession.sharedInstance()
-        let previous = (session.category, session.mode, session.categoryOptions)
-        try session.setCategory(settings.category, mode: settings.mode, options: settings.options)
-        previousAudioSettings = previous
-        try session.setActive(true)
-        active = true
-        let node = engine.inputNode
-        let format = node.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else { throw CocoaError(.featureUnsupported) }
-        let input = self.input
+        previous = (session.category, session.mode, session.categoryOptions)
+        keepWarm = background
+        do {
+            // The widget is allowed to start recording, but cannot interrupt other audio.
+            // The input-only queue never asks for a playback graph in the mixable session.
+            let config: Settings = background ? (.playAndRecord, .default, [.mixWithOthers]) : (.record, .measurement, [])
+            try session.setCategory(config.0, mode: config.1, options: config.2)
+            settings = config
+            try session.setActive(true)
+            active = true
+            let rate = session.sampleRate
+            guard rate > 0, let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: true)
+            else { throw CocoaError(.featureUnsupported) }
+            try openQueue(format)
+            self.format = format
+            return format
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    func listen(_ input: SpeechInput) throws {
+        if #available(iOS 17, *), mutedByUs {
+            try AVAudioApplication.shared.setInputMuted(false)
+            mutedByUs = false
+        }
+        receiver.connect(input)
+    }
+
+    func mute() {
+        // Disconnect first and wait for any in-flight delivery before returning from Send.
+        receiver.connect(nil)
+        guard queue != nil else { return }
+        if keepWarm, #available(iOS 17, *) {
+            do {
+                if !AVAudioApplication.shared.isInputMuted {
+                    try AVAudioApplication.shared.setInputMuted(true)
+                    mutedByUs = true
+                }
+                return
+            } catch { /* Stop the hardware if iOS cannot mute it. */ }
+        }
+        close()
+    }
+
+    func close() {
+        receiver.connect(nil)
+        if let queue { AudioQueueDispose(queue, true) }
+        queue = nil
+        format = nil
+        let session = AVAudioSession.sharedInstance()
+        if active { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        active = false
+        if #available(iOS 17, *), mutedByUs {
+            try? AVAudioApplication.shared.setInputMuted(false)
+        }
+        mutedByUs = false
+        if let previous, let settings, session.category == settings.0, session.mode == settings.1,
+           session.categoryOptions == settings.2 {
+            try? session.setCategory(previous.0, mode: previous.1, options: previous.2)
+        }
+        settings = nil
+        previous = nil
+    }
+
+    private func openQueue(_ format: AVAudioFormat) throws {
+        func check(_ status: OSStatus) throws {
+            if status != noErr { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        }
+        var created: AudioQueueRef?
+        try check(AudioQueueNewInputWithDispatchQueue(&created, format.streamDescription, 0,
+            DispatchQueue(label: "app.orangedust.widget.microphone")) { [receiver] queue, buffer, _, _, _ in
+            receiver.receive(buffer, format: format)
+            AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
+        })
+        guard let created else { throw CocoaError(.featureUnsupported) }
+        queue = created
+        let bytes = 1024 * format.streamDescription.pointee.mBytesPerFrame
+        for _ in 0..<3 {
+            var buffer: AudioQueueBufferRef?
+            try check(AudioQueueAllocateBuffer(created, bytes, &buffer))
+            guard let buffer else { throw CocoaError(.featureUnsupported) }
+            try check(AudioQueueEnqueueBuffer(created, buffer, 0, nil))
+        }
+        try check(AudioQueueStart(created, nil))
+    }
+
+    deinit { close() }
+}
+
+/// Each answer owns its recognition request, endpoint detector, and transcript.
+private final class SpeechRecording {
+    let input: SpeechInput
+    private let recognizer: SFSpeechRecognizer?
+    private var task: SFSpeechRecognitionTask?
+
+    init(recognizer: SFSpeechRecognizer?, stream: SpeechStream?) {
+        input = SpeechInput(stream: stream)
+        self.recognizer = recognizer
+    }
+
+    func start(format: AVAudioFormat, result: @escaping (String, Bool, Bool) -> Void) throws {
         input.request.requiresOnDeviceRecognition = true
         input.request.shouldReportPartialResults = true
         input.request.taskHint = .dictation
         if let stream = input.stream {
-            do { try stream.start(format: format, result: result) }
+            do { try stream.start(format: format, result: result); return }
             catch {
                 guard recognizer != nil else { throw error }
                 stream.cancel()
                 input.stream = nil
             }
         }
-        node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in input.append(buffer) }
-        hasTap = true
-        engine.prepare()
-        try engine.start()
-        guard input.stream == nil else { return }
         task = recognizer?.recognitionTask(with: input.request) { recognition, error in
             let text = recognition?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             result(text, recognition?.isFinal == true, error != nil)
         }
     }
 
-    func finishInput() {
-        if engine.isRunning { engine.stop() }
-        if hasTap {
-            engine.inputNode.removeTap(onBus: 0)
-            hasTap = false
-        }
-        input.end()
-        let session = AVAudioSession.sharedInstance()
-        if active {
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            active = false
-        }
-        if let previous = previousAudioSettings, session.category == settings.category, session.mode == settings.mode,
-           session.categoryOptions == settings.options {
-            try? session.setCategory(previous.0, mode: previous.1, options: previous.2)
-        }
-        previousAudioSettings = nil
-    }
-
     func close() {
-        finishInput()
+        input.end()
         task?.cancel()
         task = nil
         input.stream?.cancel()

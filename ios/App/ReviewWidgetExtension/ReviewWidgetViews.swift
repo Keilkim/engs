@@ -216,11 +216,21 @@ struct ReviewCardView: View {
     @ViewBuilder
     private func microphoneButton(_ turn: WidgetTurn, state: VoiceCaptureStatus.State) -> some View {
         if #available(iOS 18.0, *) {
-            if state.isActive && !state.canSend {
+            if (state == .retryAvailable || state == .retryGrade), let attempt = snapshot.voice.attemptID {
+                Button(intent: WidgetRetryGradeIntent(turn, attemptID: attempt)) {
+                    voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: true)
+                }.buttonStyle(.plain)
+            } else if state.isActive && !state.canSend {
                 // A disabled control can leave its tap to the widget's default app link.
                 Button(intent: RefreshVoiceStatusIntent()) {
                     if state.isSubmitting {
                         VoiceSendingLabel(status: state.statusLabel)
+                    } else if state == .preparing {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(verbatim: state.buttonLabel)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     } else {
                         voiceLabel(state.buttonLabel, symbol: state.symbol)
                     }

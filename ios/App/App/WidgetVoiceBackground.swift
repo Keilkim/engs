@@ -1,4 +1,5 @@
 import ActivityKit
+import AVFAudio
 import Combine
 import UIKit
 import WidgetKit
@@ -22,17 +23,38 @@ final class WidgetVoiceBackground {
     private var submissionTimeout: Task<Void, Never>?
     private var executionTime = UIBackgroundTaskIdentifier.invalid
     private var revocation: AnyCancellable?
+    private var studyOwner: String?
+    private var idleTimer: Task<Void, Never>?
+    private var systemEvents = Set<AnyCancellable>()
+    private var answer: RetryAnswer?
+    private var retryExpiry: Task<Void, Never>?
+
+    private struct RetryAnswer {
+        let owner: String
+        let turn: WidgetTurn
+        let text: String
+        var attempt: String
+    }
 
     private init() {
         revocation = NotificationCenter.default.publisher(for: .widgetVoiceConsentRevoked)
             .sink { [weak self] note in
                 guard let owner = note.object as? String else { return }
                 Task { @MainActor in
-                    guard let self, self.ownerID == owner, let turn = self.current else { return }
-                    self.publish(.idle, turn)
+                    guard let self, self.studyOwner == owner || self.ownerID == owner || self.answer?.owner == owner else { return }
+                    if let turn = self.current ?? self.answer?.turn { self.publish(.idle, turn) }
                     await self.finish()
                 }
             }
+        for name in [AVAudioSession.interruptionNotification, AVAudioSession.mediaServicesWereResetNotification,
+                     UIApplication.willEnterForegroundNotification] {
+            NotificationCenter.default.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.studyOwner != nil, self.current == nil else { return }
+                    await self.finish()
+                }
+            }.store(in: &systemEvents)
+        }
     }
 
     func toggle(id: String, token: String, stopOnly: Bool, attemptID: String?) async {
@@ -63,12 +85,17 @@ final class WidgetVoiceBackground {
         let data = ReviewDeckStore.load()
         guard current == nil, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
               data.deck?.signedIn == true, let owner = data.deck?.ownerId else { return }
+        if let studyOwner, studyOwner != owner || (VoiceCaptureStatus.studyWindow?.deadline ?? .distantPast) <= Date() {
+            await finish()
+        }
         if stopOnly {
             // A cold launch cannot submit a transcript that iOS removed with the old process.
             if VoiceCaptureStatus.current(for: turn).isActive, VoiceCaptureStatus.attemptID(for: turn) == attemptID {
                 publish(.failed, turn, "녹음이 끝났어요. 마이크를 눌러 다시 말해 주세요.")
             }
-            for live in Activity<WidgetVoiceAttributes>.activities where live.attributes.token == token && live.attributes.attemptID == attemptID {
+            for live in Activity<WidgetVoiceAttributes>.activities where
+                (live.content.state.token ?? live.attributes.token) == token &&
+                (live.content.state.attemptID ?? live.attributes.attemptID) == attemptID {
                 await live.end(nil, dismissalPolicy: .immediate)
             }
             return
@@ -78,16 +105,27 @@ final class WidgetVoiceBackground {
             publish(.needsSetup, turn, message)
             return
         }
+        cancelIdleTimer()
+        retryExpiry?.cancel()
+        answer = nil
         current = turn
+        studyOwner = owner
         let attempt = UUID().uuidString
         activeAttempt = attempt
         ownerID = owner
         let grader = WidgetVoiceGrader.shared
         let needsCredential = !grader.hasCredential(for: owner)
-        publish(needsCredential ? .connecting : .preparing, turn)
+        let resuming = !needsCredential && capture.hasPreparedMicrophone && activity?.activityState == .active
+        if resuming {
+            // Reserve the turn against other buttons. The next visible state can be "listening".
+            displayedState = .preparing
+            VoiceCaptureStatus.set(.preparing, turn: turn, attemptID: attempt)
+        } else {
+            publish(needsCredential ? .connecting : .preparing, turn)
+        }
         do {
             // Clean up a system activity left by an interrupted process before starting another one.
-            for old in Activity<WidgetVoiceAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
+            for old in Activity<WidgetVoiceAttributes>.activities where old.id != activity?.id { await old.end(nil, dismissalPolicy: .immediate) }
             guard activeAttempt == attempt else { return }
             if needsCredential || !grader.hasCredential(for: owner) {
                 do {
@@ -113,21 +151,29 @@ final class WidgetVoiceBackground {
                 return
             }
             if displayedState != .preparing { publish(.preparing, turn) }
-            let live = try Activity.request(
-                attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token, attemptID: attempt),
-                content: activityContent(.preparing),
-                pushType: nil
-            )
-            activity = live
-            activityWatcher = Task { [weak self] in
-                for await state in live.activityStateUpdates {
-                    guard !Task.isCancelled, let self, self.activity?.id == live.id else { return }
-                    if state == .dismissed || state == .ended {
-                        if self.grading == nil {
-                            self.publish(.failed, turn, "녹음을 마쳤어요. 다시 말할 수 있어요.")
-                            await self.finish()
+            if let live = activity, live.activityState == .active {
+                if !resuming { await live.update(activityContent(.preparing)) }
+                guard activeAttempt == attempt else { return }
+            } else {
+                let live = try Activity.request(
+                    attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token, attemptID: attempt),
+                    content: activityContent(.preparing),
+                    pushType: nil
+                )
+                activity = live
+                activityWatcher = Task { [weak self] in
+                    for await state in live.activityStateUpdates {
+                        guard !Task.isCancelled, let self, self.activity?.id == live.id else { return }
+                        if state == .dismissed || state == .ended {
+                            self.capture.cancel()
+                            if self.grading == nil {
+                                if let activeTurn = self.current {
+                                    self.publish(.failed, activeTurn, "녹음을 마쳤어요. 다시 말할 수 있어요.")
+                                }
+                                await self.finish()
+                            }
+                            return
                         }
-                        return
                     }
                 }
             }
@@ -156,34 +202,8 @@ final class WidgetVoiceBackground {
             capture.start(allowBackground: true) { [weak self] spoken in
                 guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
                 self.holdExecutionTime(turn)
-                // A ready draft delivers synchronously on tap. Keep its sending snapshot visible
-                // while Gemini works so WidgetKit and the Live Activity see the same acknowledgement.
-                self.grading = Task { @MainActor in
-                    do {
-                        try Task.checkCancellation()
-                        let score = try await WidgetVoiceGrader.shared.grade(turn: turn, ownerID: owner, transcript: spoken)
-                        try Task.checkCancellation()
-                        guard self.activeAttempt == attempt, let deadline = self.submissionDeadline else { return }
-                        guard Date() < deadline else {
-                            await self.timeOutSubmission(turn)
-                            return
-                        }
-                        var saved = false
-                        try ReviewDeckStore.update { data in
-                            if data.deck?.ownerId == owner {
-                                saved = data.applyVoiceScore(score, reviewId: id, token: token)
-                            }
-                        }
-                        if saved { self.publish(.idle, turn) }
-                        else { self.publish(.failed, turn, "카드가 바뀌었어요. 다시 확인해 주세요.") }
-                    } catch {
-                        guard self.activeAttempt == attempt, !Task.isCancelled else { return }
-                        if self.currentTurnMatches(turn, owner: owner) {
-                            self.publish(self.failureState(for: error), turn, error.localizedDescription)
-                        }
-                    }
-                    if self.activeAttempt == attempt { await self.finish() }
-                }
+                self.capture.prepareNextAnswer()
+                self.beginGrading(spoken, turn: turn, owner: owner, attempt: attempt)
             }
             if capture.phase == .idle, let error = capture.errorMessage {
                 // Release this attempt before the intent returns so the next tap can start a new recording.
@@ -203,11 +223,81 @@ final class WidgetVoiceBackground {
         }
     }
 
-    private func submit(_ turn: WidgetTurn, attempt: String) async {
-        let start = Date()
-        submissionDeadline = start.addingTimeInterval(VoiceCaptureStatus.submissionLifetime)
+    private func beginGrading(_ spoken: String, turn: WidgetTurn, owner: String, attempt: String) {
+        let id = turn.reviewId
+        let token = turn.token
+        answer = RetryAnswer(owner: owner, turn: turn, text: spoken, attempt: attempt)
+        show(.grading, turn)
+        grading = Task { @MainActor in
+            do {
+                try Task.checkCancellation()
+                let score = try await WidgetVoiceGrader.shared.grade(turn: turn, ownerID: owner, transcript: spoken)
+                try Task.checkCancellation()
+                guard self.activeAttempt == attempt, let deadline = self.submissionDeadline else { return }
+                guard Date() < deadline else {
+                    await self.timeOutSubmission(turn)
+                    return
+                }
+                var saved = false
+                try ReviewDeckStore.update { data in
+                    if data.deck?.ownerId == owner {
+                        saved = data.applyVoiceScore(score, reviewId: id, token: token)
+                    }
+                }
+                if saved {
+                    self.publish(.idle, turn)
+                    await self.finish(keepStudy: true)
+                    return
+                }
+                self.publish(.failed, turn, "카드가 바뀌었어요. 다시 확인해 주세요.")
+            } catch {
+                guard self.activeAttempt == attempt, !Task.isCancelled else { return }
+                if self.currentTurnMatches(turn, owner: owner) {
+                    let state = self.failureState(for: error)
+                    self.publish(state == .failed ? .retryGrade : state, turn, error.localizedDescription)
+                    await self.finish(keepAnswer: state == .failed)
+                    return
+                }
+            }
+            if self.activeAttempt == attempt { await self.finish() }
+        }
+    }
+
+    func retryGrade(id: String, token: String, attempt: String) async {
+        guard let turn = ReviewDeckStore.load().turn, turn.reviewId == id, turn.token == token, turn.phase == .recall else { return }
+        let shown = VoiceCaptureStatus.presentation(for: turn)
+        guard shown.attemptID == attempt, shown.state == .retryAvailable || shown.state == .retryGrade else { return }
+        guard let answer, answer.attempt == attempt, currentTurnMatches(turn, owner: answer.owner),
+              WidgetVoiceConsent.isGranted(for: answer.owner) else {
+            publish(.failed, turn, "답변이 만료됐어요. 다시 말해 주세요.")
+            return
+        }
+        retryExpiry?.cancel()
+        grading?.cancel()
+        submissionTimeout?.cancel()
+        let next = UUID().uuidString
+        activeAttempt = next
+        current = turn
+        ownerID = answer.owner
+        releaseExecutionTime()
         holdExecutionTime(turn)
-        show(.sending, turn, at: start)
+        let timeout = armSubmissionTimeout(turn, attempt: next)
+        displayedState = nil
+        beginGrading(answer.text, turn: turn, owner: answer.owner, attempt: next)
+        await timeout.value
+    }
+
+    private func submit(_ turn: WidgetTurn, attempt: String) async {
+        let timeout = armSubmissionTimeout(turn, attempt: attempt)
+        capture.send()
+        holdExecutionTime(turn)
+        // A ready draft can synchronously enter grading on Send.
+        if grading == nil { show(.sending, turn) }
+        await timeout.value
+    }
+
+    private func armSubmissionTimeout(_ turn: WidgetTurn, attempt: String) -> Task<Void, Never> {
+        submissionDeadline = Date().addingTimeInterval(VoiceCaptureStatus.submissionLifetime)
         let timeout = Task { @MainActor in
             do { try await Task.sleep(for: .seconds(VoiceCaptureStatus.submissionLifetime)) }
             catch { return }
@@ -215,15 +305,13 @@ final class WidgetVoiceBackground {
             await timeOutSubmission(turn)
         }
         submissionTimeout = timeout
-        capture.send()
-        // Returning the send intent before recognition and grading finish can suspend
-        // the containing app. Every terminal path cancels this wait in finish().
-        await timeout.value
+        return timeout
     }
 
     private func timeOutSubmission(_ turn: WidgetTurn) async {
-        publish(.failed, turn, VoiceCaptureStatus.submissionTimeoutMessage)
-        await finish()
+        let canRetry = answer?.attempt == activeAttempt && answer != nil
+        publish(canRetry ? .retryGrade : .failed, turn, VoiceCaptureStatus.submissionTimeoutMessage)
+        await finish(keepAnswer: canRetry)
     }
 
     private func currentTurnMatches(_ turn: WidgetTurn, owner: String) -> Bool {
@@ -248,13 +336,14 @@ final class WidgetVoiceBackground {
 
     private func publish(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, _ message: String? = nil, at date: Date = Date()) {
         displayedState = state
-        VoiceCaptureStatus.set(state, turn: turn, message: message, attemptID: activeAttempt, at: date)
+        VoiceCaptureStatus.set(state, turn: turn, message: message, attemptID: activeAttempt, at: date, submissionDeadline: submissionDeadline)
         WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
     }
 
     private func activityContent(_ state: VoiceCaptureStatus.State) -> ActivityContent<WidgetVoiceAttributes.ContentState> {
         let stale = state.isSubmitting ? submissionDeadline : Date().addingTimeInterval(state == .readyToSend ? VoiceCaptureStatus.draftLifetime : 90)
-        return ActivityContent(state: .init(status: state.statusLabel, phase: state), staleDate: stale)
+        return ActivityContent(state: .init(status: state.statusLabel, phase: state, word: current?.prompt.word,
+                                            reviewID: current?.reviewId, token: current?.token, attemptID: activeAttempt), staleDate: stale)
     }
 
     private func show(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, at date: Date = Date()) {
@@ -302,7 +391,48 @@ final class WidgetVoiceBackground {
         await ending?.end(nil, dismissalPolicy: .immediate)
     }
 
-    private func finish() async {
+    private func cancelIdleTimer() {
+        idleTimer?.cancel()
+        idleTimer = nil
+        VoiceCaptureStatus.clearStudyWindow()
+    }
+
+    private func idleAfterGrade(owner: String) async {
+        let window = VoiceCaptureStatus.beginStudyWindow(owner: owner)
+        idleTimer = Task { @MainActor in
+            var deadline = window.deadline
+            while !Task.isCancelled {
+                if deadline > Date() {
+                    do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) } catch { return }
+                }
+                guard !Task.isCancelled, self.current == nil, self.studyOwner == owner,
+                      let updated = VoiceCaptureStatus.studyWindow, updated.id == window.id else { return }
+                if updated.deadline <= Date() { await self.finish(); return }
+                deadline = updated.deadline
+                await self.showMuted(until: deadline)
+            }
+        }
+        await showMuted(until: window.deadline)
+    }
+
+    private func showMuted(until date: Date) async {
+        if let live = activity {
+            await live.update(ActivityContent(state: .init(status: "음소거", phase: .muted, word: "Orange Dust"), staleDate: date))
+        }
+    }
+
+    private func finish(keepStudy: Bool = false, keepAnswer: Bool = false) async {
+        let warm = keepStudy && capture.hasPreparedMicrophone && studyOwner != nil && activity?.activityState == .active
+        cancelIdleTimer()
+        retryExpiry?.cancel()
+        retryExpiry = nil
+        if keepAnswer, let pending = answer {
+            retryExpiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(VoiceCaptureStatus.retryLifetime)) } catch { return }
+                if self?.answer?.attempt == pending.attempt { self?.answer = nil }
+            }
+        } else { answer = nil }
+
         submissionTimeout?.cancel()
         submissionTimeout = nil
         submissionDeadline = nil
@@ -312,12 +442,19 @@ final class WidgetVoiceBackground {
         ownerID = nil
         observation?.cancel()
         observation = nil
-        capture.cancel()
+        capture.cancel(keepPrepared: warm)
         grading?.cancel()
         grading = nil
         let hold = executionTime
         executionTime = .invalid
-        await endActivity()
+        liveUpdate?.cancel()
+        liveUpdate = nil
+        if warm, let studyOwner {
+            await idleAfterGrade(owner: studyOwner)
+        } else {
+            studyOwner = nil
+            await endActivity()
+        }
         if hold != .invalid { UIApplication.shared.endBackgroundTask(hold) }
     }
 }

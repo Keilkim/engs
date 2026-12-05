@@ -14,7 +14,7 @@ struct WidgetVoiceActivity: Widget {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: context.attributes.word).font(.headline).lineLimit(2)
+                    Text(verbatim: (context.state.word ?? context.attributes.word)).font(.headline).lineLimit(2)
                     if !submitted(context) {
                         Text(verbatim: status(context)).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -42,7 +42,7 @@ struct WidgetVoiceActivity: Widget {
                 islandStatus(context)
             } minimal: {
                 islandIcon(context)
-                    .accessibilityLabel(Text(verbatim: "\(context.attributes.word), \(status(context))"))
+                    .accessibilityLabel(Text(verbatim: "\((context.state.word ?? context.attributes.word)), \(status(context))"))
             }
             .contentMargins(.vertical, 2, for: .expanded)
             .keylineTint(WidgetPalette.orange)
@@ -66,7 +66,7 @@ struct WidgetVoiceActivity: Widget {
         if !submitted(context) {
             Text(verbatim: context.isStale ? "시간 만료" : compactLabel(context.state))
                 .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityLabel(Text(verbatim: "\(context.attributes.word), \(status(context))"))
+                .accessibilityLabel(Text(verbatim: "\((context.state.word ?? context.attributes.word)), \(status(context))"))
         }
     }
 
@@ -92,7 +92,7 @@ struct WidgetVoiceActivity: Widget {
                 .frame(width: 24, height: 24)
                 .foregroundStyle(WidgetPalette.orange)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: "\(context.attributes.word), \(status(context))"))
+                .accessibilityLabel(Text(verbatim: "\((context.state.word ?? context.attributes.word)), \(status(context))"))
         } else {
             activityIcon(context.state).foregroundStyle(WidgetPalette.orange)
         }
@@ -112,8 +112,8 @@ struct WidgetVoiceActivity: Widget {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: status(context)))
             } else {
-                Button(intent: WidgetRecordIntent(reviewID: attributes.reviewID, token: attributes.token,
-                                                 stopOnly: true, attemptID: attributes.attemptID)) {
+                Button(intent: WidgetRecordIntent(reviewID: context.state.reviewID ?? attributes.reviewID, token: context.state.token ?? attributes.token,
+                                                 stopOnly: true, attemptID: context.state.attemptID ?? attributes.attemptID)) {
                     Label("음성 보내기", systemImage: "paperplane.fill")
                         .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                         .padding(.horizontal, 12).frame(minHeight: 44)

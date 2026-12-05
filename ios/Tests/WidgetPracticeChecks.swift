@@ -17,6 +17,22 @@ struct WidgetPracticeChecks {
         precondition(snapshot.voice.at(deadline.addingTimeInterval(-0.1)).state == .sending)
         precondition(snapshot.voice.at(deadline).state == .failed)
 
+        let retryAt = now.addingTimeInterval(VoiceCaptureStatus.retryDelay)
+        snapshot.voice = .init(state: .grading, attemptID: "final", expiresAt: deadline, retryAt: retryAt)
+        let slow = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
+        precondition(slow.map(\.snapshot.voice.state) == [.grading, .retryAvailable, .retryGrade, .idle])
+        precondition(slow[1].date == retryAt && slow[2].date == deadline)
+        precondition(slow[1].snapshot.voice.attemptID == "final" && slow[2].snapshot.voice.attemptID == "final")
+        precondition(snapshot.voice.at(retryAt.addingTimeInterval(-0.01)).state == .grading)
+        precondition(snapshot.voice.at(deadline.addingTimeInterval(VoiceCaptureStatus.retryLifetime)).state == .idle)
+
+        let window = VoiceCaptureStatus.StudyWindow(id: UUID(), owner: "a", deadline: now.addingTimeInterval(10))
+        let next = window.extending(for: "a", at: now.addingTimeInterval(9))
+        precondition(next?.id == window.id && next?.deadline == now.addingTimeInterval(19))
+        precondition(window.extending(for: "b", at: now) == nil)
+        precondition(window.extending(for: "a", at: window.deadline) == nil)
+        precondition(next?.extending(for: "a", at: now.addingTimeInterval(20)) == nil)
+
         // An acknowledged completion replaces both pending entries; it must not later show an old retry.
         snapshot.voice = .init()
         let completed = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries

@@ -31,11 +31,14 @@ struct ReviewActionIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         if let action = ReviewAction(rawValue: action) {
+            var ownerWithInteraction: String?
             try ReviewDeckStore.update { data in
-                if let turn = data.turn, turn.phase == .recall,
-                   VoiceCaptureStatus.current(for: turn).isActive { return }
+                guard let turn = data.turn, turn.reviewId == reviewId, turn.token == token else { return }
+                if turn.phase == .recall, VoiceCaptureStatus.current(for: turn).isActive { return }
                 data.apply(action, reviewId: reviewId, token: token, page: page)
+                if data.practice.token != token { ownerWithInteraction = data.deck?.ownerId }
             }
+            if let ownerWithInteraction { VoiceCaptureStatus.noteStudyAction(owner: ownerWithInteraction) }
             WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()
