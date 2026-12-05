@@ -223,6 +223,29 @@ struct WidgetRecordIntent: AudioRecordingIntent, LiveActivityIntent {
 }
 
 @available(iOS 18.0, *)
+struct WidgetSilentAnswerIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "말하기 없이 복습하기"
+    static let isDiscoverable = false
+    @Parameter(title: "복습 ID") var reviewID: String
+    @Parameter(title: "카드 차례") var token: String
+    @Parameter(title: "답변") var action: String
+    init() {}
+    init(_ turn: WidgetTurn, _ action: ReviewAction) {
+        self.reviewID = turn.reviewId
+        self.token = turn.token
+        self.action = action.rawValue
+    }
+    @MainActor func perform() async throws -> some IntentResult {
+        #if ORANGE_DUST_APP
+        if let action = ReviewAction(rawValue: action) {
+            try await WidgetVoiceBackground.shared.chooseSilently(action, reviewID: reviewID, token: token)
+        }
+        #endif
+        return .result()
+    }
+}
+
+@available(iOS 18.0, *)
 struct WidgetRetryGradeIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "다시 채점하기"
     static let isDiscoverable = false

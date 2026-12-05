@@ -172,6 +172,7 @@ final class WidgetSpeechCapture: ObservableObject {
                 guard attempt == id, !Task.isCancelled else { return }
                 format = try microphone.prepare(background: true)
             }
+            try microphone.beginAnswer()
         } catch {
             guard attempt == id else { return }
             failStarting(error)
@@ -214,7 +215,7 @@ final class WidgetSpeechCapture: ObservableObject {
                     }
                 }
             }
-            try microphone.listen(audio.input)
+            microphone.connect(audio.input)
         } catch {
             failStarting(error)
             return
@@ -402,24 +403,58 @@ private final class SpeechInput {
 private final class MicrophoneReceiver {
     private let lock = NSLock()
     private var input: SpeechInput?
+    private var openedAt: UInt64?
+    private var unstampedBuffersToSkip = 0
+    private var pending: [AVAudioPCMBuffer] = []
+    private var pendingFrames = 0
+
+    func beginAnswer() {
+        lock.lock()
+        defer { lock.unlock() }
+        input = nil
+        pending.removeAll()
+        pendingFrames = 0
+        openedAt = mach_absolute_time()
+        unstampedBuffersToSkip = 3 // Drain the three queue buffers if a route omits host timestamps.
+    }
 
     func connect(_ input: SpeechInput?) {
         lock.lock()
+        defer { lock.unlock() }
         self.input = input
-        lock.unlock()
+        if let input {
+            for buffer in pending { input.append(buffer) }
+        } else {
+            openedAt = nil
+        }
+        pending.removeAll()
+        pendingFrames = 0
     }
 
-    func receive(_ buffer: AudioQueueBufferRef, format: AVAudioFormat) {
+    func receive(_ buffer: AudioQueueBufferRef, format: AVAudioFormat, time: AudioTimeStamp) {
         lock.lock()
         defer { lock.unlock() }
-        guard let input else { return }
+        guard let openedAt else { return }
+        if time.mFlags.contains(.hostTimeValid) {
+            guard time.mHostTime >= openedAt else { return }
+            unstampedBuffersToSkip = 0
+        } else if unstampedBuffersToSkip > 0 {
+            unstampedBuffersToSkip -= 1
+            return
+        }
         let stride = format.streamDescription.pointee.mBytesPerFrame
         let frames = buffer.pointee.mAudioDataByteSize / stride
+        guard input != nil || pendingFrames + Int(frames) <= Int(format.sampleRate * 12) else { return }
         guard frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
               let samples = pcm.floatChannelData else { return }
         pcm.frameLength = frames
         memcpy(samples[0], buffer.pointee.mAudioData, Int(frames * stride))
-        input.append(pcm)
+        if let input { input.append(pcm) }
+        else {
+            // Preserve the start of this answer while its local transcriber becomes ready.
+            pending.append(pcm)
+            pendingFrames += Int(frames)
+        }
     }
 }
 
@@ -468,13 +503,15 @@ private final class StudyMicrophone {
         }
     }
 
-    func listen(_ input: SpeechInput) throws {
+    func beginAnswer() throws {
         if #available(iOS 17, *), mutedByUs {
             try AVAudioApplication.shared.setInputMuted(false)
             mutedByUs = false
         }
-        receiver.connect(input)
+        receiver.beginAnswer()
     }
+
+    func connect(_ input: SpeechInput) { receiver.connect(input) }
 
     func mute() {
         // Disconnect first and wait for any in-flight delivery before returning from Send.
@@ -518,8 +555,8 @@ private final class StudyMicrophone {
         }
         var created: AudioQueueRef?
         try check(AudioQueueNewInputWithDispatchQueue(&created, format.streamDescription, 0,
-            DispatchQueue(label: "app.orangedust.widget.microphone")) { [receiver] queue, buffer, _, _, _ in
-            receiver.receive(buffer, format: format)
+            DispatchQueue(label: "app.orangedust.widget.microphone")) { [receiver] queue, buffer, time, _, _ in
+            receiver.receive(buffer, format: format, time: time.pointee)
             AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
         })
         guard let created else { throw CocoaError(.featureUnsupported) }

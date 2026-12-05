@@ -26,22 +26,33 @@ private struct VoiceSendingLabel: View {
     }
 }
 
-private struct VoiceSendToggleStyle: ToggleStyle {
-    let state: VoiceCaptureStatus.State
+private struct MicrophonePreparingLabel: View {
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
-    func makeBody(configuration: Configuration) -> some View {
-        if configuration.isOn {
-            VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel)
-        } else {
-            VStack(spacing: 10) {
-                Label(state.statusLabel, systemImage: state == .readyToSend ? "checkmark" : state.symbol)
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-                configuration.label
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.small)
+                Text("준비 중").font(.caption.weight(.semibold)).fixedSize()
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: state.buttonLabel))
-            .accessibilityValue(Text(verbatim: state.statusLabel))
+            ProgressView().controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(0.18) : Color.primary.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityLabel("마이크 준비 중")
+    }
+}
+
+private struct VoiceButtonStyle: ToggleStyle {
+    let sending: Bool
+
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if configuration.isOn {
+            if sending { VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel) }
+            else { MicrophonePreparingLabel() }
+        } else {
+            configuration.label
         }
     }
 }
@@ -195,20 +206,23 @@ struct ReviewCardView: View {
 
     private func recallControls(_ turn: WidgetTurn) -> some View {
         let state = snapshot.voice.state
-        return VStack(spacing: 3) {
-            if (state == .failed || state == .needsSetup), let message = snapshot.voice.message {
+        return VStack(spacing: 8) {
+            if state.canSend {
+                Label(state.statusLabel, systemImage: state == .readyToSend ? "checkmark" : state.symbol)
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            } else if (state == .failed || state == .needsSetup), let message = snapshot.voice.message {
                 Text(verbatim: message).font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
             }
-            if state.isActive {
+            HStack(alignment: .bottom, spacing: 4) {
+                recallAction(turn, .forgot, title: "모르겠음", wrapped: "모르\n겠음")
+                    .frame(minWidth: 0, maxWidth: .infinity)
                 microphoneButton(turn, state: state)
-            } else {
-                HStack(spacing: 4) {
-                    recallAction(turn, .forgot, title: "모르겠음", wrapped: "모르\n겠음")
-                    microphoneButton(turn, state: state)
-                    recallAction(turn, .showCard, title: "카드보기", wrapped: "카드\n보기")
-                        .accessibilityHint("점수 없이 뜻을 확인해요")
-                }
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                recallAction(turn, .showCard, title: "카드보기", wrapped: "카드\n보기")
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .accessibilityHint("점수 없이 뜻을 확인해요")
             }
         }
     }
@@ -226,11 +240,7 @@ struct ReviewCardView: View {
                     if state.isSubmitting {
                         VoiceSendingLabel(status: state.statusLabel)
                     } else if state == .preparing {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(verbatim: state.buttonLabel)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        MicrophonePreparingLabel()
                     } else {
                         voiceLabel(state.buttonLabel, symbol: state.symbol)
                     }
@@ -243,12 +253,12 @@ struct ReviewCardView: View {
                     stopOnly: true, attemptID: snapshot.voice.attemptID)) {
                     voiceLabel(state.buttonLabel, symbol: "paperplane.fill", emphasized: true)
                 }
-                .toggleStyle(VoiceSendToggleStyle(state: state))
+                .toggleStyle(VoiceButtonStyle(sending: true))
             } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
-                Button(intent: WidgetRecordIntent(turn)) {
+                Toggle(isOn: false, intent: WidgetRecordIntent(turn)) {
                     voiceLabel(state.buttonLabel, symbol: state.symbol)
                 }
-                .buttonStyle(.plain)
+                .toggleStyle(VoiceButtonStyle(sending: false))
             } else {
                 openVoiceApp(turn, title: "앱에서 설정")
             }
@@ -280,17 +290,23 @@ struct ReviewCardView: View {
     }
 
     private func recallAction(_ turn: WidgetTurn, _ action: ReviewAction, title: String, wrapped: String) -> some View {
-        Button(intent: ReviewActionIntent(turn, action)) {
-            ViewThatFits(in: .horizontal) {
-                Text(verbatim: small ? wrapped : title).fixedSize()
-                Text(verbatim: wrapped).lineLimit(2).minimumScaleFactor(0.65)
+        let label = ViewThatFits(in: .horizontal) {
+            Text(verbatim: small ? wrapped : title).fixedSize()
+            Text(verbatim: wrapped).lineLimit(2).minimumScaleFactor(0.65)
+        }
+        .font(.footnote.weight(.semibold))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+
+        return Group {
+            if #available(iOS 18, *) {
+                Button(intent: WidgetSilentAnswerIntent(turn, action)) { label }
+            } else {
+                Button(intent: ReviewActionIntent(turn, action)) { label }
             }
-            .font(.footnote.weight(.semibold))
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))

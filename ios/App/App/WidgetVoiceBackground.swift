@@ -223,6 +223,33 @@ final class WidgetVoiceBackground {
         }
     }
 
+    func chooseSilently(_ action: ReviewAction, reviewID: String, token: String) async throws {
+        guard action == .forgot || action == .showCard else { return }
+        let data = ReviewDeckStore.load()
+        guard let turn = data.turn, turn.phase == .recall, turn.reviewId == reviewID, turn.token == token else { return }
+        let warm = studyOwner != nil && studyOwner == data.deck?.ownerId && capture.hasPreparedMicrophone
+            && (current != nil || (VoiceCaptureStatus.studyWindow?.deadline ?? .distantPast) > Date())
+
+        // Mute and invalidate pending recognition/grades before the card can change.
+        capture.cancel(keepPrepared: warm)
+        activeAttempt = nil
+        grading?.cancel()
+        do {
+            try ReviewDeckStore.update { latest in
+                guard latest.deck?.ownerId == data.deck?.ownerId else { return }
+                latest.apply(action, reviewId: reviewID, token: token)
+            }
+        } catch {
+            publish(.failed, turn, "선택을 저장하지 못했어요. 다시 눌러 주세요.")
+            await finish()
+            throw error
+        }
+        publish(.idle, turn)
+        WidgetCenter.shared.reloadAllTimelines()
+        if warm { capture.prepareNextAnswer() }
+        await finish(keepStudy: warm)
+    }
+
     private func beginGrading(_ spoken: String, turn: WidgetTurn, owner: String, attempt: String) {
         let id = turn.reviewId
         let token = turn.token
