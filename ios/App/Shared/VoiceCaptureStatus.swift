@@ -12,11 +12,12 @@ enum VoiceCaptureStatus {
     static let submissionTimeoutMessage = "시간 안에 채점 결과를 받지 못했어요. 다시 말해 주세요."
 
     enum State: String, Codable, Hashable {
-        case idle, muted, connecting, preparing, listening, speaking, finishing, readyToSend, sending, grading, retryAvailable, retryGrade, failed, needsSetup
+        case idle, muted, connecting, preparing, unmuting, listening, speaking, finishing, readyToSend, sending, grading, retryAvailable, retryGrade, failed, needsSetup
 
         var isActive: Bool { self != .idle && self != .muted && self != .retryGrade && self != .failed && self != .needsSetup }
         var canSend: Bool { self == .listening || self == .speaking || self == .finishing || self == .readyToSend }
         var isSubmitting: Bool { self == .sending || self == .grading || self == .retryAvailable }
+        var microphoneStartState: Self { self == .muted ? .unmuting : .preparing }
 
         var statusLabel: String {
             switch self {
@@ -24,7 +25,8 @@ enum VoiceCaptureStatus {
             case .muted: return "음소거"
             case .connecting: return "채점 연결 중"
             case .preparing: return "마이크 준비 중"
-            case .listening: return "준비 완료 · 말해 주세요"
+            case .unmuting: return "음소거 해제 중"
+            case .listening: return "말해 주세요"
             case .speaking: return "말소리 감지됨"
             case .finishing: return "녹음 마침 · 글로 변환 중"
             case .readyToSend: return "녹음 완료"
@@ -38,6 +40,8 @@ enum VoiceCaptureStatus {
 
         var buttonLabel: String {
             switch self {
+            case .muted, .unmuting: return "말하기"
+            case .preparing: return "준비 중"
             case .listening, .speaking, .finishing, .readyToSend: return "음성 보내기"
             default: return statusLabel
             }
@@ -45,7 +49,7 @@ enum VoiceCaptureStatus {
 
         var symbol: String {
             switch self {
-            case .idle, .preparing: return "mic.fill"
+            case .idle, .preparing, .unmuting: return "mic.fill"
             case .muted: return "mic.slash.fill"
             case .connecting: return "ellipsis"
             case .listening: return "record.circle"

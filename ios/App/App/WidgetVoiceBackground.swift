@@ -116,9 +116,9 @@ final class WidgetVoiceBackground {
         // Grading credentials are read or renewed by grade() when the user sends an answer.
         let resuming = capture.hasPreparedMicrophone && activity?.activityState == .active
         if resuming {
-            // Reserve the turn against other buttons. The next visible state can be "listening".
-            displayedState = .preparing
-            VoiceCaptureStatus.set(.preparing, turn: turn, attemptID: attempt)
+            // Reserve this turn while the muted input reopens. Send requires actual microphone input.
+            displayedState = .unmuting
+            VoiceCaptureStatus.set(.unmuting, turn: turn, attemptID: attempt)
         } else {
             publish(.preparing, turn)
         }

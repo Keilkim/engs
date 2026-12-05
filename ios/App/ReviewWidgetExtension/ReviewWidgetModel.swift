@@ -35,9 +35,14 @@ struct ReviewSnapshot {
         let sameDay = { (date: Date) in calendar.isDate(date, inSameDayAs: now) }
         let today = ReviewDeckStore.parseISO(deck.updatedAt).map(sameDay) == true
         let widgetDone = answers.filter { ReviewDeckStore.parseISO($0.at).map(sameDay) == true }.count
+        var voice = VoiceCaptureStatus.presentation(for: turn, at: now)
+        if turn.phase == .recall, voice.state == .idle, let window = VoiceCaptureStatus.studyWindow,
+           window.owner == deck.ownerId, window.deadline > now {
+            voice = .init(state: .muted, expiresAt: window.deadline)
+        }
         return ReviewSnapshot(state: .card(turn), done: (today ? deck.progress.done : 0) + widgetDone,
                               target: deck.progress.target, remaining: max(0, (deck.dueCount ?? ids.count) - answers.count),
-                              voice: VoiceCaptureStatus.presentation(for: turn, at: now))
+                              voice: voice)
     }
 }
 

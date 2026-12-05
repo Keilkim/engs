@@ -221,10 +221,8 @@ struct ReviewCardView: View {
                 Button(intent: RefreshVoiceStatusIntent()) {
                     if state.isSubmitting {
                         VoiceSendingLabel(status: state.statusLabel)
-                    } else if state == .preparing {
-                        voiceLabel("준비 중", symbol: "mic.fill")
                     } else {
-                        voiceLabel(state.buttonLabel, symbol: state.symbol)
+                        voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: state == .unmuting)
                     }
                 }
                 .buttonStyle(.plain)
@@ -237,10 +235,11 @@ struct ReviewCardView: View {
                 }
                 .toggleStyle(PendingButtonStyle(pending: VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel)))
             } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
+                let pending = state.microphoneStartState
                 Toggle(isOn: false, intent: WidgetRecordIntent(turn)) {
-                    voiceLabel(state.buttonLabel, symbol: state.symbol)
+                    voiceLabel(state.buttonLabel, symbol: state == .muted ? "mic.fill" : state.symbol)
                 }
-                .toggleStyle(PendingButtonStyle(pending: voiceLabel("준비 중", symbol: "mic.fill")))
+                .toggleStyle(PendingButtonStyle(pending: voiceLabel(pending.buttonLabel, symbol: pending.symbol, emphasized: pending == .unmuting)))
             } else {
                 openVoiceApp(turn, title: "앱에서 설정")
             }

@@ -26,7 +26,7 @@ final class WidgetSpeechCapture: ObservableObject {
     private var recording: SpeechRecording?
     // A quick Send can mute the microphone before local recognition is ready.
     private var submittedBuffers: [AVAudioPCMBuffer]?
-    var hasPreparedMicrophone: Bool { microphone.isPrepared }
+    var hasPreparedMicrophone: Bool { microphone.runningFormat != nil }
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var startedAt: TimeInterval = 0
@@ -491,17 +491,18 @@ private final class StudyMicrophone {
     private var mutedByUs = false
     private var keepWarm = false
 
-    var isPrepared: Bool { queue != nil }
+    var runningFormat: AVAudioFormat? {
+        guard let queue else { return nil }
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout.size(ofValue: running))
+        guard AudioQueueGetProperty(queue, kAudioQueueProperty_IsRunning, &running, &size) == noErr,
+              running != 0 else { return nil }
+        return format
+    }
 
     func prepare(background: Bool) throws -> AVAudioFormat {
-        if let queue, let format {
-            var running: UInt32 = 0
-            var size = UInt32(MemoryLayout.size(ofValue: running))
-            if AudioQueueGetProperty(queue, kAudioQueueProperty_IsRunning, &running, &size) == noErr && running != 0 {
-                return format
-            }
-            close()
-        }
+        if let format = runningFormat { return format }
+        if queue != nil { close() }
         let session = AVAudioSession.sharedInstance()
         previous = (session.category, session.mode, session.categoryOptions)
         keepWarm = background
