@@ -274,9 +274,16 @@ struct ReviewCardView: View {
     }
 
     private func recallAction(_ turn: WidgetTurn, _ action: ReviewAction, title: String, wrapped: String) -> some View {
-        let label = ViewThatFits(in: .horizontal) {
-            Text(verbatim: small ? wrapped : title).fixedSize()
-            Text(verbatim: wrapped).lineLimit(2).minimumScaleFactor(0.65)
+        let label = Group {
+            if small && action == .showCard {
+                Image(systemName: "rectangle.stack")
+                    .font(.body.weight(.semibold))
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: small ? wrapped : title).fixedSize()
+                    Text(verbatim: wrapped).lineLimit(2).minimumScaleFactor(0.65)
+                }
+            }
         }
         .font(.footnote.weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
