@@ -31,34 +31,20 @@ struct WidgetVoiceActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    if !submitted(context) {
-                        activityIcon(context.state).foregroundStyle(WidgetPalette.orange).accessibilityHidden(true)
-                    }
+                    islandIcon(context).accessibilityHidden(!submitted(context))
                 }
-                DynamicIslandExpandedRegion(.center) {
-                    Text(verbatim: context.attributes.word).font(.headline).lineLimit(2)
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
-                        if !submitted(context) { Text(verbatim: status(context)).font(.subheadline) }
-                        if hasSendControl(context) {
-                            Spacer(minLength: 4)
-                            sendControl(context)
-                        }
-                    }
+                DynamicIslandExpandedRegion(.trailing) {
+                    islandStatus(context)
                 }
             } compactLeading: {
                 islandIcon(context).accessibilityHidden(!submitted(context))
             } compactTrailing: {
-                if !submitted(context) {
-                    Text(verbatim: context.isStale ? "시간 만료" : compactLabel(context.state))
-                        .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                        .accessibilityLabel(Text(verbatim: "\(context.attributes.word), \(status(context))"))
-                }
+                islandStatus(context)
             } minimal: {
                 islandIcon(context)
                     .accessibilityLabel(Text(verbatim: "\(context.attributes.word), \(status(context))"))
             }
+            .contentMargins(.vertical, 2, for: .expanded)
             .keylineTint(WidgetPalette.orange)
         }
     }
@@ -73,6 +59,15 @@ struct WidgetVoiceActivity: Widget {
 
     private func status(_ context: ActivityViewContext<WidgetVoiceAttributes>) -> String {
         context.isStale ? "시간이 지났어요. 위젯에서 다시 말해 주세요." : context.state.status
+    }
+
+    @ViewBuilder
+    private func islandStatus(_ context: ActivityViewContext<WidgetVoiceAttributes>) -> some View {
+        if !submitted(context) {
+            Text(verbatim: context.isStale ? "시간 만료" : compactLabel(context.state))
+                .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(Text(verbatim: "\(context.attributes.word), \(status(context))"))
+        }
     }
 
     private func compactLabel(_ state: WidgetVoiceAttributes.ContentState) -> String {
