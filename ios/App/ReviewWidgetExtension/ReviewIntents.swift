@@ -23,7 +23,7 @@ struct ReviewActionIntent: AppIntent {
         if let action = ReviewAction(rawValue: action) {
             try ReviewDeckStore.update { data in
                 if let turn = data.turn, turn.phase == .recall,
-                   [.preparing, .listening, .grading].contains(VoiceCaptureStatus.current(for: turn)) { return }
+                   VoiceCaptureStatus.current(for: turn).isActive { return }
                 data.apply(action, reviewId: reviewId, token: token, page: page)
             }
             WidgetCenter.shared.reloadAllTimelines()

@@ -3,8 +3,48 @@ import ActivityKit
 import AppIntents
 
 enum VoiceCaptureStatus {
-    enum State: String, Codable { case idle, preparing, listening, grading, failed }
+    static let draftLifetime: TimeInterval = 45
+    enum State: String, Codable, Hashable {
+        case idle, preparing, listening, speaking, finishing, readyToSend, sending, grading, failed
+
+        var isActive: Bool { self != .idle && self != .failed }
+        var canSend: Bool { self == .listening || self == .speaking || self == .finishing || self == .readyToSend }
+
+        var statusLabel: String {
+            switch self {
+            case .idle: return "말하기"
+            case .preparing: return "마이크 준비 중"
+            case .listening: return "녹음 중 · 말해 주세요"
+            case .speaking: return "말소리 감지됨"
+            case .finishing: return "녹음 마침 · 글로 변환 중"
+            case .readyToSend: return "녹음 완료"
+            case .sending: return "보내는 중"
+            case .grading: return "답변 보냄 · 채점 중"
+            case .failed: return "다시 말하기"
+            }
+        }
+
+        var buttonLabel: String {
+            switch self {
+            case .listening, .speaking, .finishing, .readyToSend: return "음성 보내기"
+            default: return statusLabel
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .idle, .preparing: return "mic.fill"
+            case .listening: return "record.circle"
+            case .speaking: return "waveform"
+            case .finishing: return "text.bubble"
+            case .readyToSend, .sending: return "paperplane.fill"
+            case .grading: return "ellipsis"
+            case .failed: return "arrow.clockwise"
+            }
+        }
+    }
     private struct Snapshot: Codable {
+        let attemptID: String?
         let id: String
         let token: String
         let state: State
@@ -36,30 +76,36 @@ enum VoiceCaptureStatus {
               let item = try? JSONDecoder().decode(Snapshot.self, from: data),
               item.id == turn.reviewId, item.token == turn.token else { return nil }
         // A terminated process cannot leave a card showing an active microphone indefinitely.
-        return item.state == .failed || item.date.addingTimeInterval(90) > Date() ? item : nil
+        let lifetime: TimeInterval = item.state == .readyToSend ? draftLifetime : 90
+        return item.state == .failed || item.date.addingTimeInterval(lifetime) > Date() ? item : nil
     }
     static func current(for turn: WidgetTurn) -> State { snapshot(for: turn)?.state ?? .idle }
+    static func attemptID(for turn: WidgetTurn) -> String? { snapshot(for: turn)?.attemptID }
     static func message(for turn: WidgetTurn) -> String? { snapshot(for: turn)?.message }
     static func refreshDate(for turn: WidgetTurn) -> Date? {
-        if let item = snapshot(for: turn), [.preparing, .listening, .grading].contains(item.state) {
-            return item.date.addingTimeInterval(91)
+        if let item = snapshot(for: turn), item.state.isActive {
+            return item.date.addingTimeInterval(item.state == .readyToSend ? draftLifetime + 1 : 91)
         }
         guard turn.phase == .recall, let expiry = credentialExpiry,
               expiry.timeIntervalSinceNow > 45 else { return nil }
         return expiry.addingTimeInterval(-44)
     }
-    static func set(_ state: State, turn: WidgetTurn, message: String? = nil) {
-        let item = Snapshot(id: turn.reviewId, token: turn.token, state: state, message: message, date: Date())
+    static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil) {
+        let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: Date())
         defaults?.set(try? JSONEncoder().encode(item), forKey: key)
     }
 }
 
 @available(iOS 16.1, *)
 struct WidgetVoiceAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable { var status: String }
+    struct ContentState: Codable, Hashable {
+        var status: String
+        var phase: VoiceCaptureStatus.State? = nil
+    }
     let word: String
     let reviewID: String
     let token: String
+    var attemptID: String? = nil
 }
 
 @available(iOS 18.0, *)
@@ -70,19 +116,21 @@ struct WidgetRecordIntent: AudioRecordingIntent, LiveActivityIntent {
     static var supportedModes: IntentModes { .background }
     @Parameter(title: "복습 ID") var reviewID: String
     @Parameter(title: "카드 차례") var token: String
-    @Parameter(title: "녹음 마치기", default: false) var stopOnly: Bool
+    @Parameter(title: "음성 보내기", default: false) var stopOnly: Bool
+    @Parameter(title: "녹음 ID") var attemptID: String?
     init() {}
     init(_ turn: WidgetTurn) { self.init(reviewID: turn.reviewId, token: turn.token, stopOnly: false) }
-    init(reviewID: String, token: String, stopOnly: Bool) {
+    init(reviewID: String, token: String, stopOnly: Bool, attemptID: String? = nil) {
         self.reviewID = reviewID
         self.token = token
         self.stopOnly = stopOnly
+        self.attemptID = attemptID
     }
     @MainActor
     func perform() async throws -> some IntentResult {
         // AudioRecordingIntent is performed by the containing app, including on a cold launch.
         #if ORANGE_DUST_APP
-        await WidgetVoiceBackground.shared.toggle(id: reviewID, token: token, stopOnly: stopOnly)
+        await WidgetVoiceBackground.shared.toggle(id: reviewID, token: token, stopOnly: stopOnly, attemptID: attemptID)
         #endif
         return .result()
     }

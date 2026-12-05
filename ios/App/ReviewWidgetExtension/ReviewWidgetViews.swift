@@ -159,71 +159,55 @@ struct ReviewCardView: View {
 
     private func recallControls(_ turn: WidgetTurn) -> some View {
         let state = VoiceCaptureStatus.current(for: turn)
-        let busy = state == .preparing || state == .listening || state == .grading
         return VStack(spacing: 3) {
             if state == .failed, let message = VoiceCaptureStatus.message(for: turn) {
                 Text(verbatim: message).font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
-                    .accessibilityLabel(Text(verbatim: message))
             }
-            HStack(spacing: 4) {
-                recallAction(turn, .forgot, title: "모르겠음", wrapped: "모르\n겠음")
-                    .disabled(busy).opacity(busy ? 0.45 : 1)
+            if state.isActive {
+                if state.canSend {
+                    Label(state.statusLabel, systemImage: state == .readyToSend ? "checkmark" : state.symbol)
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
                 microphoneButton(turn, state: state)
-                recallAction(turn, .showCard, title: "카드보기", wrapped: "카드\n보기")
-                    .accessibilityHint("점수 없이 뜻을 확인해요")
-                    .disabled(busy).opacity(busy ? 0.45 : 1)
+            } else {
+                HStack(spacing: 4) {
+                    recallAction(turn, .forgot, title: "모르겠음", wrapped: "모르\n겠음")
+                    microphoneButton(turn, state: state)
+                    recallAction(turn, .showCard, title: "카드보기", wrapped: "카드\n보기")
+                        .accessibilityHint("점수 없이 뜻을 확인해요")
+                }
             }
         }
     }
 
     private func microphoneButton(_ turn: WidgetTurn, state: VoiceCaptureStatus.State) -> some View {
-        let label = VStack(spacing: 1) {
-            switch state {
-            case .idle, .failed:
-                Image(systemName: "mic.fill").font(.title3.weight(.semibold))
-            case .preparing:
-                Image(systemName: "mic.fill")
-                    .symbolEffect(.pulse, isActive: true)
-                Text("준비 중").foregroundStyle(.primary)
-            case .listening:
-                Image(systemName: "waveform").font(.title3.weight(.semibold))
-                Text("끝내기")
-            case .grading:
-                ProgressView().controlSize(.mini).accessibilityHidden(true)
-                Text("채점 중").foregroundStyle(.primary)
-            }
+        let label = ViewThatFits(in: .horizontal) {
+            Label(state.buttonLabel, systemImage: state.canSend ? "paperplane.fill" : state.symbol)
+                .fixedSize()
+            Text(verbatim: state.buttonLabel)
+                .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
         }
-        .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
+        .font(.subheadline.weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .foregroundStyle(renderingMode == .fullColor
-                         ? WidgetPalette.orange.opacity(state == .listening ? 1 : 0.72) : Color.primary)
+        .foregroundStyle(Color.primary)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(state == .listening ? 0.24 : 0.12)
+        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(state.canSend ? 0.36 : 0.18)
                     : Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
 
-        let name: String
-        switch state {
-        case .idle: name = "마이크로 답하기"
-        case .preparing: name = "마이크 준비 중"
-        case .listening: name = "녹음 중, 답변 끝내기"
-        case .grading: name = "답변 채점 중"
-        case .failed: name = "마이크 다시 시도"
-        }
-        let active = state == .preparing || state == .listening || state == .grading
         return Group {
-            if #available(iOS 18.0, *), active || VoiceCaptureStatus.canRecordFromWidget {
-                Button(intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: state == .listening)) {
-                    label
-                }
+            if #available(iOS 18.0, *), state.isActive || VoiceCaptureStatus.canRecordFromWidget {
+                Button(intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: state.isActive,
+                    attemptID: state.isActive ? VoiceCaptureStatus.attemptID(for: turn) : nil)) { label }
             } else {
                 Button(intent: WidgetVoiceIntent(turn)) { label }
             }
         }
         .buttonStyle(.plain)
-        .disabled(state == .preparing || state == .grading)
-        .accessibilityLabel(Text(verbatim: name))
+        .disabled(state.isActive && !state.canSend)
+        .accessibilityLabel(Text(verbatim: state.buttonLabel))
     }
 
     private func recallAction(_ turn: WidgetTurn, _ action: ReviewAction, title: String, wrapped: String) -> some View {

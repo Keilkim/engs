@@ -10,10 +10,13 @@ final class WidgetVoiceBackground {
     static let shared = WidgetVoiceBackground()
     private let capture = WidgetSpeechCapture()
     private var current: WidgetTurn?
+    private var activeAttempt: String?
+    private var displayedState: VoiceCaptureStatus.State?
     private var ownerID: String?
     private var activity: Activity<WidgetVoiceAttributes>?
     private var observation: AnyCancellable?
     private var activityWatcher: Task<Void, Never>?
+    private var liveUpdate: Task<Void, Never>?
     private var grading: Task<Void, Never>?
     private var executionTime = UIBackgroundTaskIdentifier.invalid
     private var revocation: AnyCancellable?
@@ -30,19 +33,42 @@ final class WidgetVoiceBackground {
             }
     }
 
-    func toggle(id: String, token: String, stopOnly: Bool) async {
+    func toggle(id: String, token: String, stopOnly: Bool, attemptID: String?) async {
         if let current {
             if current.reviewId == id, current.token == token {
-                if stopOnly, capture.phase == .listening { capture.stop() }
-                return
+                if stopOnly {
+                    guard let attemptID, activeAttempt == attemptID, grading == nil else { return }
+                    if capture.expireDraftIfNeeded() {
+                        publish(.failed, current, capture.errorMessage)
+                        await finish()
+                    } else if [.listening, .finishing, .readyToSend].contains(capture.phase) {
+                        show(.sending, current)
+                        holdExecutionTime(current)
+                        capture.send()
+                    }
+                    return
+                }
+                // After iOS suspends a ready draft its timer may not run before the next tap.
+                capture.expireDraftIfNeeded()
+                guard capture.phase == .idle, capture.errorMessage != nil else { return }
             }
             guard !stopOnly, let next = ReviewDeckStore.load().turn, next.phase == .recall,
                   next.reviewId == id, next.token == token else { return }
             await finish()
         }
         let data = ReviewDeckStore.load()
-        guard !stopOnly, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
+        guard current == nil, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
               let owner = data.deck?.ownerId else { return }
+        if stopOnly {
+            // A cold launch cannot submit a transcript that iOS removed with the old process.
+            if VoiceCaptureStatus.current(for: turn).isActive, VoiceCaptureStatus.attemptID(for: turn) == attemptID {
+                publish(.failed, turn, "녹음이 끝났어요. 마이크를 눌러 다시 말해 주세요.")
+            }
+            for live in Activity<WidgetVoiceAttributes>.activities where live.attributes.token == token && live.attributes.attemptID == attemptID {
+                await live.end(nil, dismissalPolicy: .immediate)
+            }
+            return
+        }
         guard WidgetVoiceConsent.isGranted(for: owner), VoiceCaptureStatus.enabledOwner == owner,
               WidgetSpeechCapture.hasPermissions, WidgetVoiceGrader.shared.hasCredential(for: owner) else {
             VoiceCaptureStatus.readyOwner = nil
@@ -55,20 +81,22 @@ final class WidgetVoiceBackground {
             return
         }
         current = turn
+        let attempt = UUID().uuidString
+        activeAttempt = attempt
         ownerID = owner
         publish(.preparing, turn)
         do {
             // Clean up a system activity left by an interrupted process before starting another one.
             for old in Activity<WidgetVoiceAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
-            guard current?.token == token else { return }
+            guard activeAttempt == attempt else { return }
             guard WidgetVoiceGrader.shared.hasCredential(for: owner) else {
                 publish(.failed, turn, "앱에서 말하기 설정을 다시 확인해 주세요.")
                 await finish()
                 return
             }
             let live = try Activity.request(
-                attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token),
-                content: ActivityContent(state: .init(status: "마이크 준비 중"), staleDate: Date().addingTimeInterval(40)),
+                attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token, attemptID: attempt),
+                content: activityContent(.preparing),
                 pushType: nil
             )
             activity = live
@@ -84,15 +112,19 @@ final class WidgetVoiceBackground {
                     }
                 }
             }
-            observation = capture.$phase.dropFirst().sink { [weak self] phase in
+            observation = capture.$phase.combineLatest(capture.$speechDetected).dropFirst().sink { [weak self] _, _ in
                 Task { @MainActor in
-                    guard let self, self.activity?.id == live.id, self.capture.phase == phase else { return }
-                    switch phase {
+                    guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
+                    switch self.capture.phase {
                     case .listening:
-                        self.publish(.listening, turn)
-                        await live.update(ActivityContent(state: .init(status: "듣고 있어요"), staleDate: Date().addingTimeInterval(35)))
+                        self.show(self.capture.speechDetected ? .speaking : .listening, turn)
                     case .finishing:
                         self.holdExecutionTime(turn)
+                        self.show(.finishing, turn)
+                    case .readyToSend:
+                        self.show(.readyToSend, turn)
+                    case .sending:
+                        self.show(.sending, turn)
                     case .idle:
                         if let error = self.capture.errorMessage {
                             self.publish(.failed, turn, error)
@@ -103,12 +135,12 @@ final class WidgetVoiceBackground {
                 }
             }
             capture.start(allowBackground: true) { [weak self] spoken in
-                guard let self, self.current?.token == token else { return }
+                guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
                 self.holdExecutionTime(turn)
-                self.publish(.grading, turn)
+                self.show(.grading, turn)
                 self.grading = Task { @MainActor in
-                    await self.endActivity()
                     do {
+                        try Task.checkCancellation()
                         let score = try await WidgetVoiceGrader.shared.grade(turn: turn, ownerID: owner, transcript: spoken)
                         try Task.checkCancellation()
                         var saved = false
@@ -120,10 +152,10 @@ final class WidgetVoiceBackground {
                         if saved { self.publish(.idle, turn) }
                         else { self.publish(.failed, turn, "카드가 바뀌었어요. 다시 확인해 주세요.") }
                     } catch {
-                        guard self.current?.token == token, !Task.isCancelled else { return }
+                        guard self.activeAttempt == attempt, !Task.isCancelled else { return }
                         self.publish(.failed, turn, error.localizedDescription)
                     }
-                    if self.current?.token == token { await self.finish() }
+                    if self.activeAttempt == attempt { await self.finish() }
                 }
             }
             if capture.phase == .idle, let error = capture.errorMessage {
@@ -133,11 +165,11 @@ final class WidgetVoiceBackground {
                 return
             }
             // Keep the intent alive until the input is attached (or permission/recognition fails).
-            while current?.token == token && capture.phase == .preparing {
+            while activeAttempt == attempt && capture.phase == .preparing {
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
         } catch {
-            if current?.token == token {
+            if activeAttempt == attempt {
                 publish(.failed, turn, "홈 화면에서 녹음을 시작하지 못했어요. 실시간 현황 설정을 확인해 주세요.")
                 await finish()
             }
@@ -145,24 +177,56 @@ final class WidgetVoiceBackground {
     }
 
     private func publish(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, _ message: String? = nil) {
-        VoiceCaptureStatus.set(state, turn: turn, message: message)
+        displayedState = state
+        VoiceCaptureStatus.set(state, turn: turn, message: message, attemptID: activeAttempt)
         WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+    }
+
+    private func activityContent(_ state: VoiceCaptureStatus.State) -> ActivityContent<WidgetVoiceAttributes.ContentState> {
+        ActivityContent(state: .init(status: state.statusLabel, phase: state),
+                        staleDate: Date().addingTimeInterval(state == .readyToSend ? VoiceCaptureStatus.draftLifetime : 90))
+    }
+
+    private func show(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn) {
+        guard state != displayedState else { return }
+        publish(state, turn)
+        guard let live = activity else { return }
+        if state == .readyToSend { holdExecutionTime(turn) }
+        let prior = liveUpdate
+        liveUpdate = Task {
+            await prior?.value
+            guard !Task.isCancelled, self.activity?.id == live.id, self.displayedState == state else { return }
+            await live.update(self.activityContent(state))
+            if state == .readyToSend, self.activity?.id == live.id, self.displayedState == state {
+                // Keep the draft in memory while suspended. A new send intent grants execution again.
+                self.releaseExecutionTime()
+            }
+        }
     }
 
     private func holdExecutionTime(_ turn: WidgetTurn) {
         guard executionTime == .invalid else { return }
+        let attempt = activeAttempt
         executionTime = UIApplication.shared.beginBackgroundTask(withName: "Finish spoken widget answer") { [weak self] in
             Task { @MainActor in
-                guard let self, self.current?.token == turn.token else { return }
-                self.publish(.failed, turn, "채점 시간이 끝났어요. 다시 말해 주세요.")
+                guard let self, self.activeAttempt == attempt, self.executionTime != .invalid else { return }
+                self.publish(.failed, turn, "답변 처리 시간이 끝났어요. 다시 말해 주세요.")
                 await self.finish()
             }
         }
     }
 
+    private func releaseExecutionTime() {
+        let hold = executionTime
+        executionTime = .invalid
+        if hold != .invalid { UIApplication.shared.endBackgroundTask(hold) }
+    }
+
     private func endActivity() async {
         activityWatcher?.cancel()
         activityWatcher = nil
+        liveUpdate?.cancel()
+        liveUpdate = nil
         let ending = activity
         activity = nil
         await ending?.end(nil, dismissalPolicy: .immediate)
@@ -170,6 +234,8 @@ final class WidgetVoiceBackground {
 
     private func finish() async {
         current = nil
+        activeAttempt = nil
+        displayedState = nil
         ownerID = nil
         observation?.cancel()
         observation = nil

@@ -5,6 +5,7 @@ struct WidgetSpeechEndpoint {
     private var noiseFloor: Float?
     private var voicedDuration: TimeInterval = 0
     private var lastVoice: TimeInterval?
+    var hasVoice: Bool { lastVoice != nil }
 
     mutating func observe(decibels: Float, duration: TimeInterval, now: TimeInterval) {
         let floor = noiseFloor ?? decibels
@@ -21,11 +22,33 @@ struct WidgetSpeechEndpoint {
 
     func shouldFinish(now: TimeInterval, startedAt: TimeInterval, lastTranscript: TimeInterval?) -> Bool {
         if now - startedAt >= 25 { return true }
-        if let lastTranscript {
-            return now - max(lastVoice ?? lastTranscript, lastTranscript) >= 1.2
+        // Send closes input immediately. Give the speaker room to think mid-answer
+        // when they haven't tapped it, even if recognition hasn't produced text yet.
+        let lastSpeech = max(lastVoice ?? startedAt, lastTranscript ?? startedAt)
+        let silenceLimit = hasVoice || lastTranscript != nil ? 3.5 : 8.0
+        return now - lastSpeech >= silenceLimit
+    }
+}
+
+/// Recognition and the Send tap can arrive in either order. Only delivery consumes both.
+enum WidgetSpeechPhase {
+    case idle, preparing, listening, finishing, readyToSend, sending
+    enum Action { case none, closeInput, waitForFinal, holdFinal, deliverFinal }
+
+    mutating func requestSend() -> Action {
+        switch self {
+        case .listening: self = .sending; return .closeInput
+        case .finishing: self = .sending; return .waitForFinal
+        case .readyToSend: self = .idle; return .deliverFinal
+        default: return .none
         }
-        // A short answer may produce its first transcript only after endAudio().
-        if let lastVoice { return now - lastVoice >= 1.8 }
-        return now - startedAt >= 8
+    }
+
+    mutating func receiveFinal() -> Action {
+        switch self {
+        case .listening, .finishing: self = .readyToSend; return .holdFinal
+        case .sending: self = .idle; return .deliverFinal
+        default: return .none
+        }
     }
 }

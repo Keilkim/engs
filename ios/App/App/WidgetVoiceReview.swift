@@ -13,7 +13,6 @@ struct WidgetVoiceReview: View {
     @State private var turn: WidgetTurn?
     @State private var ownerID: String?
     @State private var consent = false
-    @State private var pulse = false
     @State private var score: Int?
     @State private var spoken = ""
     @State private var message: String?
@@ -53,7 +52,7 @@ struct WidgetVoiceReview: View {
                         if homeReady {
                             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
                             Text("홈 화면에서 말할 준비가 됐어요").font(.headline)
-                            Text("홈 화면으로 돌아가서 위젯의 마이크를 누르세요. 말이 끝나면 자동으로 채점해요.")
+                            Text("위젯에서 ‘말하기’를 누르고 뜻을 말한 뒤 ‘음성 보내기’를 누르세요.")
                                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
                             Button("완료") { dismiss() }.buttonStyle(.borderedProminent).tint(orange)
                         } else if settingUp != nil {
@@ -71,16 +70,12 @@ struct WidgetVoiceReview: View {
                             }
                         } else if consent {
                             microphone
-                            Text(status).font(.headline).multilineTextAlignment(.center)
                             if !capture.transcript.isEmpty {
                                 Text(verbatim: capture.transcript).multilineTextAlignment(.center)
                             }
                             if let error = capture.errorMessage { Text(error).foregroundStyle(.secondary) }
                             if capture.needsSettings {
                                 Button("설정 열기") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
-                            }
-                            if message != nil && !spoken.isEmpty && gradeTask == nil {
-                                Button("채점 다시 시도") { grade(spoken) }.buttonStyle(.bordered)
                             }
                         } else {
                             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
@@ -113,13 +108,15 @@ struct WidgetVoiceReview: View {
         }
     }
 
-    private var status: String {
-        if gradeTask != nil { return "채점 중…" }
+    private var voiceState: VoiceCaptureStatus.State {
+        if gradeTask != nil { return .grading }
         switch capture.phase {
-        case .idle: return spoken.isEmpty ? "마이크를 눌러 뜻을 말해 주세요" : "인식한 답변"
-        case .preparing: return "마이크 준비 중…"
-        case .listening: return "듣고 있어요"
-        case .finishing: return "답변을 확인하고 있어요…"
+        case .idle: return capture.errorMessage == nil && message == nil ? .idle : .failed
+        case .preparing: return .preparing
+        case .listening: return capture.speechDetected ? .speaking : .listening
+        case .finishing: return .finishing
+        case .readyToSend: return .readyToSend
+        case .sending: return .sending
         }
     }
 
@@ -134,34 +131,33 @@ struct WidgetVoiceReview: View {
     }
 
     private var microphone: some View {
-        Button {
-            if capture.phase == .listening { capture.stop() }
-            else if capture.phase == .idle { configure() }
-        } label: {
-            ZStack {
-                Capsule().fill(orange.opacity(0.12))
-                if capture.phase == .listening {
-                    HStack(spacing: 3) {
-                        ForEach(capture.levels.indices, id: \.self) { i in
-                            Capsule().fill(orange)
-                                .frame(width: 4, height: max(2, 38 * capture.levels[i]))
-                        }
+        let state = voiceState
+        let canRetryGrade = state == .failed && !spoken.isEmpty && message != nil
+        return VStack(spacing: 8) {
+            if state.canSend {
+                Text(verbatim: state.statusLabel).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if capture.phase == .listening {
+                HStack(spacing: 3) {
+                    ForEach(capture.levels.indices, id: \.self) { i in
+                        Capsule().fill(orange)
+                            .frame(width: 4, height: max(2, 26 * capture.levels[i]))
                     }
-                    .animation(reduceMotion ? nil : .linear(duration: 0.075), value: capture.levels)
-                } else {
-                    Image(systemName: "mic.fill").font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(orange.opacity(capture.phase == .preparing && pulse ? 0.18 : 0.58))
                 }
-            }.frame(width: 152, height: 72)
-        }
-        .buttonStyle(.plain)
-        .disabled(gradeTask != nil || capture.phase == .finishing || capture.phase == .preparing)
-        .accessibilityLabel(capture.phase == .listening ? "말하기 마치기" : "뜻 말하기")
-        .accessibilityValue(status)
-        .onChange(of: capture.phase) { phase in
-            if phase == .preparing && !reduceMotion {
-                withAnimation(.easeInOut(duration: 0.65).repeatForever(autoreverses: true)) { pulse = true }
-            } else { pulse = false }
+                .frame(height: 26).accessibilityHidden(true)
+                .animation(reduceMotion ? nil : .linear(duration: 0.075), value: capture.levels)
+            }
+            Button {
+                if state.canSend { capture.send() }
+                else if canRetryGrade { grade(spoken) }
+                else { configure() }
+            } label: {
+                Label(canRetryGrade ? "다시 보내기" : state.buttonLabel,
+                      systemImage: state.canSend ? "paperplane.fill" : state.symbol)
+                    .font(.headline).frame(minWidth: 146, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent).tint(orange)
+            .disabled(state.isActive && !state.canSend)
         }
     }
 

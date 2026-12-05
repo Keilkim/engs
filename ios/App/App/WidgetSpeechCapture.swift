@@ -7,11 +7,12 @@ import UIKit
 /// Captures one spoken meaning. Only the recognized text leaves this component.
 @MainActor
 final class WidgetSpeechCapture: ObservableObject {
-    enum Phase { case idle, preparing, listening, finishing }
+    typealias Phase = WidgetSpeechPhase
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var levels = Array(repeating: CGFloat.zero, count: 15)
     @Published private(set) var transcript = ""
+    @Published private(set) var speechDetected = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var needsSettings = false
 
@@ -22,6 +23,7 @@ final class WidgetSpeechCapture: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var startedAt: TimeInterval = 0
     private var lastTranscriptAt: TimeInterval?
+    private var draftDeadline: Date?
 
     static var hasPermissions: Bool {
         let mic: Bool
@@ -52,6 +54,7 @@ final class WidgetSpeechCapture: ObservableObject {
         attempt = id
         self.onFinal = onFinal
         transcript = ""
+        speechDetected = false
         errorMessage = nil
         needsSettings = false
         phase = .preparing
@@ -86,9 +89,23 @@ final class WidgetSpeechCapture: ObservableObject {
         }
     }
 
-    func stop() {
-        guard phase == .listening else { return }
-        phase = .finishing
+    func send() {
+        guard !expireDraftIfNeeded() else { return }
+        switch phase.requestSend() {
+        case .closeInput: finishInput()
+        case .deliverFinal: deliver()
+        default: break
+        }
+    }
+
+    @discardableResult
+    func expireDraftIfNeeded() -> Bool {
+        guard phase == .readyToSend, let draftDeadline, draftDeadline <= Date() else { return false }
+        fail("음성을 보내는 시간이 지났어요. 다시 말해 주세요.")
+        return true
+    }
+
+    private func finishInput() {
         zeroLevels()
         timer?.invalidate()
         recording?.finishInput()
@@ -96,7 +113,7 @@ final class WidgetSpeechCapture: ObservableObject {
         guard let id = attempt else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.attempt == id else { return }
+                guard let self, self.attempt == id, self.phase == .finishing || self.phase == .sending else { return }
                 self.fail(self.transcript.isEmpty ? "말소리를 듣지 못했어요. 다시 말해 주세요." : "음성 인식을 마치지 못했어요. 다시 말해 주세요.")
             }
         }
@@ -119,15 +136,26 @@ final class WidgetSpeechCapture: ObservableObject {
         do {
             try audio.start { [weak self] text, final, failed in
                 Task { @MainActor in
-                    guard let self, self.attempt == id else { return }
+                    guard let self, self.attempt == id, self.phase == .listening || self.phase == .finishing || self.phase == .sending else { return }
                     if !text.isEmpty, self.transcript != text {
                         self.transcript = text
+                        if !self.speechDetected { self.speechDetected = true }
                         self.lastTranscriptAt = ProcessInfo.processInfo.systemUptime
                     }
                     if final && !text.isEmpty && !failed {
-                        let finished = self.onFinal
-                        self.reset()
-                        finished?(text)
+                        switch self.phase.receiveFinal() {
+                        case .deliverFinal: self.deliver()
+                        case .holdFinal:
+                            self.closeInput()
+                            self.draftDeadline = Date().addingTimeInterval(VoiceCaptureStatus.draftLifetime)
+                            self.timer = Timer.scheduledTimer(withTimeInterval: VoiceCaptureStatus.draftLifetime, repeats: false) { [weak self] _ in
+                                Task { @MainActor in
+                                    guard self?.attempt == id else { return }
+                                    self?.expireDraftIfNeeded()
+                                }
+                            }
+                        default: break
+                        }
                     } else if failed || final {
                         self.fail("말소리를 정확히 듣지 못했어요. 다시 말해 주세요.")
                     }
@@ -158,7 +186,7 @@ final class WidgetSpeechCapture: ObservableObject {
             guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   value == AVAudioSession.InterruptionType.began.rawValue else { return }
             Task { @MainActor in
-                guard let self, self.attempt == id else { return }
+                guard let self, self.attempt == id, self.phase != .readyToSend else { return }
                 self.fail("녹음이 중단됐어요. 다시 말해 주세요.")
             }
         }
@@ -176,9 +204,11 @@ final class WidgetSpeechCapture: ObservableObject {
     private func updateLevels() {
         guard let sample = recording?.input.activity else { return }
         levels = Array(levels.dropFirst()) + [sample.level]
+        if sample.endpoint.hasVoice && !speechDetected { speechDetected = true }
         let now = ProcessInfo.processInfo.systemUptime
         if sample.endpoint.shouldFinish(now: now, startedAt: startedAt, lastTranscript: lastTranscriptAt) {
-            stop()
+            phase = .finishing
+            finishInput()
         }
     }
 
@@ -186,9 +216,7 @@ final class WidgetSpeechCapture: ObservableObject {
         levels = Array(repeating: 0, count: levels.count)
     }
 
-    private func reset() {
-        attempt = nil
-        onFinal = nil
+    private func closeInput() {
         timer?.invalidate()
         timer = nil
         observers.forEach(NotificationCenter.default.removeObserver)
@@ -196,11 +224,27 @@ final class WidgetSpeechCapture: ObservableObject {
         recording?.close()
         recording = nil
         zeroLevels()
+    }
+
+    private func deliver() {
+        let finished = onFinal
+        let text = transcript
+        reset()
+        finished?(text)
+    }
+
+    private func reset() {
+        attempt = nil
+        onFinal = nil
+        draftDeadline = nil
+        closeInput()
+        speechDetected = false
         phase = .idle
     }
 
     private func fail(_ message: String, settings: Bool = false) {
         reset()
+        transcript = ""
         errorMessage = message
         needsSettings = settings
     }
