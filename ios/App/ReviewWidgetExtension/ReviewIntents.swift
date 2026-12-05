@@ -8,18 +8,20 @@ struct ReviewActionIntent: AppIntent {
     @Parameter(title: "복습 ID") var reviewId: String
     @Parameter(title: "카드 차례") var token: String
     @Parameter(title: "답변") var action: String
+    @Parameter(title: "읽을 쪽") var page: Int?
 
     init() {}
 
-    init(_ turn: WidgetTurn, _ action: ReviewAction) {
+    init(_ turn: WidgetTurn, _ action: ReviewAction, page: Int? = nil) {
         self.reviewId = turn.reviewId
         self.token = turn.token
         self.action = action.rawValue
+        self.page = page
     }
 
     func perform() async throws -> some IntentResult {
         if let action = ReviewAction(rawValue: action) {
-            try ReviewDeckStore.update { $0.apply(action, reviewId: reviewId, token: token) }
+            try ReviewDeckStore.update { $0.apply(action, reviewId: reviewId, token: token, page: page) }
             WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()

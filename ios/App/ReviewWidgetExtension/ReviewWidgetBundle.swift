@@ -21,6 +21,7 @@ struct ReviewCardWidget: Widget {
         }
         .configurationDisplayName("오늘 복습")
         .description("단어 카드를 넘기며 바로 복습해요.")
+        .contentMarginsDisabled()
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

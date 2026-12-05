@@ -1,7 +1,7 @@
 import Foundation
 
 enum ReviewPhase: String, Codable { case recall, choice, compare, study }
-enum ReviewAction: String { case forgot, remember, first, second, missed, matched, next }
+enum ReviewAction: String { case forgot, remember, first, second, missed, matched, next, readPage }
 
 struct WidgetTurn {
     let reviewId: String
@@ -11,6 +11,7 @@ struct WidgetTurn {
     let correctFirst: Bool
     let scheduled: Bool
     let sample: Bool
+    var readingPage = 0
 
     var options: [String] {
         guard let other = prompt.distractor else { return [] }
@@ -25,6 +26,7 @@ struct WidgetPractice: Codable {
     var allCorrect = true
     var phase = ReviewPhase.recall
     var correctFirst = true
+    var readingPage: Int?
     // A stable initial value also works for decks from the previous app version.
     var token = "initial"
 }
@@ -54,7 +56,8 @@ struct WidgetReviewData: Codable {
         let resumed = practice.activeId == card.reviewId && parts.indices.contains(practice.partIndex)
         return WidgetTurn(reviewId: card.reviewId, token: practice.token,
                           prompt: parts[resumed ? practice.partIndex : 0], phase: resumed ? practice.phase : .recall,
-                          correctFirst: practice.correctFirst, scheduled: scheduled, sample: deck?.sample == true)
+                          correctFirst: practice.correctFirst, scheduled: scheduled, sample: deck?.sample == true,
+                          readingPage: practice.readingPage ?? 0)
     }
 
     mutating func replaceDeck(_ next: ReviewDeck) {
@@ -71,8 +74,14 @@ struct WidgetReviewData: Codable {
         practice.token = UUID().uuidString
     }
 
-    mutating func apply(_ action: ReviewAction, reviewId: String, token: String, now: Date = Date()) {
+    mutating func apply(_ action: ReviewAction, reviewId: String, token: String, page: Int? = nil, now: Date = Date()) {
         guard let turn, turn.reviewId == reviewId, turn.token == token else { return }
+        if action == .readPage {
+            guard let page, page >= 0, page != turn.readingPage else { return }
+            practice.readingPage = page
+            practice.token = UUID().uuidString
+            return
+        }
         switch (turn.phase, action) {
         case (.recall, .remember):
             practice.activeId = reviewId
@@ -91,6 +100,7 @@ struct WidgetReviewData: Codable {
         default:
             return
         }
+        practice.readingPage = nil
         // A delayed double tap must also be harmless on a single-card repeating deck.
         practice.token = UUID().uuidString
     }
