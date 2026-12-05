@@ -21,6 +21,7 @@
 		BCDE9076A41E4055801D0FE1 /* WidgetVoiceReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65D144E957414744BD8C2EAF /* WidgetVoiceReview.swift */; };
 		D983009A59DD42D4A30D0D95 /* WidgetSpeechEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC38F73C6874DA49D288196 /* WidgetSpeechEndpoint.swift */; };
 		A39E44E2FA894041A2BF03EE /* WidgetVoiceBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E0BD91D7224057ADD1D01E /* WidgetVoiceBackground.swift */; };
+		81B7D772B15548D2BCCC70B3 /* LocalWidgetVoiceGrade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FC1DE1347724D43A9800EAD /* LocalWidgetVoiceGrade.swift */; };
 		E36F521634414C73BA5307D5 /* WidgetVoiceGrader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59FE2C5B42B94B5984FC71B1 /* WidgetVoiceGrader.swift */; };
 		4001B7CAC61844628DE71FDA /* WidgetSpeechCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF9698CED754C6FA7A6F188 /* WidgetSpeechCapture.swift */; };
 		0271A5A48A3563362C98FBDB /* ReviewDeckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */; };
@@ -79,6 +80,7 @@
 		65D144E957414744BD8C2EAF /* WidgetVoiceReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceReview.swift; sourceTree = "<group>"; };
 		3AC38F73C6874DA49D288196 /* WidgetSpeechEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSpeechEndpoint.swift; sourceTree = "<group>"; };
 		24E0BD91D7224057ADD1D01E /* WidgetVoiceBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceBackground.swift; sourceTree = "<group>"; };
+		2FC1DE1347724D43A9800EAD /* LocalWidgetVoiceGrade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWidgetVoiceGrade.swift; sourceTree = "<group>"; };
 		59FE2C5B42B94B5984FC71B1 /* WidgetVoiceGrader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceGrader.swift; sourceTree = "<group>"; };
 		FAF9698CED754C6FA7A6F188 /* WidgetSpeechCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSpeechCapture.swift; sourceTree = "<group>"; };
 		2A5BD11AF61F362D1E82D0F0 /* ReviewWidgetExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ReviewWidgetExtension.entitlements; sourceTree = "<group>"; };
@@ -163,6 +165,7 @@
 				65D144E957414744BD8C2EAF /* WidgetVoiceReview.swift */,
 				3AC38F73C6874DA49D288196 /* WidgetSpeechEndpoint.swift */,
 				24E0BD91D7224057ADD1D01E /* WidgetVoiceBackground.swift */,
+				2FC1DE1347724D43A9800EAD /* LocalWidgetVoiceGrade.swift */,
 				59FE2C5B42B94B5984FC71B1 /* WidgetVoiceGrader.swift */,
 				FAF9698CED754C6FA7A6F188 /* WidgetSpeechCapture.swift */,
 				7908265115AE770DED0ED016 /* MainViewController.swift */,
@@ -321,6 +324,7 @@
 				BCDE9076A41E4055801D0FE1 /* WidgetVoiceReview.swift in Sources */,
 				D983009A59DD42D4A30D0D95 /* WidgetSpeechEndpoint.swift in Sources */,
 				A39E44E2FA894041A2BF03EE /* WidgetVoiceBackground.swift in Sources */,
+				81B7D772B15548D2BCCC70B3 /* LocalWidgetVoiceGrade.swift in Sources */,
 				E36F521634414C73BA5307D5 /* WidgetVoiceGrader.swift in Sources */,
 				4001B7CAC61844628DE71FDA /* WidgetSpeechCapture.swift in Sources */,
 				AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */,

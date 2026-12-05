@@ -53,6 +53,7 @@ export default function ReviewFeedback({ result, answer, onAdvance, held = false
       <div className="practice-feedback-copy">
         <div className="practice-feedback-heading">
           <strong>{feedback.heading}</strong>
+          {Number.isInteger(result.score) && <span>{result.score}/10점</span>}
         </div>
         <span>{feedback.detail}</span>
         <span className="sr-only" id={answerId}>정답: {answer}.</span>

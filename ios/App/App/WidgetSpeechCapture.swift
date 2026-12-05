@@ -18,6 +18,10 @@ final class WidgetSpeechCapture: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var needsSettings = false
 
+    private let locale: Locale
+
+    init(locale: Locale = Locale(identifier: "ko-KR")) { self.locale = locale }
+
     private var attempt: UUID?
     private var onFinal: ((String) -> Void)?
     private var preparation: Task<Void, Never>?
@@ -48,8 +52,8 @@ final class WidgetSpeechCapture: ObservableObject {
         return await speechPermission() == .authorized
     }
 
-    static var koreanRecognizer: SFSpeechRecognizer? {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")),
+    private static func recognizer(for locale: Locale) -> SFSpeechRecognizer? {
+        guard let recognizer = SFSpeechRecognizer(locale: locale),
               recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return nil }
         return recognizer
     }
@@ -142,19 +146,19 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 
     static func prepareKoreanRecognition() async -> Bool {
-        if #available(iOS 26, *), await KoreanSpeechTranscription.installedModule() != nil { return true }
-        return koreanRecognizer != nil
+        if #available(iOS 26, *), await OnDeviceSpeechTranscription.installedModule(for: Locale(identifier: "ko-KR")) != nil { return true }
+        return recognizer(for: Locale(identifier: "ko-KR")) != nil
     }
 
     func prepareNextAnswer() {
         guard nextTranscriber == nil else { return }
-        nextTranscriber = Task { await Self.prepareTranscriber() }
+        nextTranscriber = Task { [locale] in await Self.prepareTranscriber(for: locale) }
     }
 
-    private static func prepareTranscriber() async -> SpeechStream? {
+    private static func prepareTranscriber(for locale: Locale) async -> SpeechStream? {
         guard #available(iOS 26, *), !Task.isCancelled,
-              let module = await KoreanSpeechTranscription.installedModule(), !Task.isCancelled else { return nil }
-        let stream = await KoreanSpeechTranscription.prepare(module)
+              let module = await OnDeviceSpeechTranscription.installedModule(for: locale), !Task.isCancelled else { return nil }
+        let stream = await OnDeviceSpeechTranscription.prepare(module)
         if Task.isCancelled { stream?.cancel(); return nil }
         return stream
     }
@@ -198,8 +202,8 @@ final class WidgetSpeechCapture: ObservableObject {
         let live = await pending?.value
         guard attempt == id, !Task.isCancelled else { return }
         nextTranscriber = nil
-        let recognizer = Self.koreanRecognizer
-        guard live != nil || recognizer != nil else { fail(Self.recognitionUnavailable); return }
+        let recognizer = Self.recognizer(for: locale)
+        guard live != nil || recognizer != nil else { fail(locale.identifier == "ko-KR" ? Self.recognitionUnavailable : "이 기기에서 영어 음성 인식을 사용할 수 없어요. 글자로 답해 주세요."); return }
         let audio = SpeechRecording(recognizer: recognizer, stream: live)
         recording = audio
         do {
@@ -641,12 +645,12 @@ private protocol SpeechStream: AnyObject {
 }
 
 @available(iOS 26, *)
-private final class KoreanSpeechTranscription: SpeechStream {
+private final class OnDeviceSpeechTranscription: SpeechStream {
     @MainActor private static var download: Task<Void, Never>?
 
-    @MainActor static func installedModule() async -> SpeechTranscriber? {
+    @MainActor static func installedModule(for requestedLocale: Locale) async -> SpeechTranscriber? {
         guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ko-KR")) else { return nil }
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale) else { return nil }
         let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
         if await SpeechTranscriber.installedLocales.contains(locale) { return module }
         switch await AssetInventory.status(forModules: [module]) {
@@ -667,9 +671,9 @@ private final class KoreanSpeechTranscription: SpeechStream {
         }
     }
 
-    static func prepare(_ module: SpeechTranscriber) async -> KoreanSpeechTranscription? {
+    static func prepare(_ module: SpeechTranscriber) async -> OnDeviceSpeechTranscription? {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { return nil }
-        let session = KoreanSpeechTranscription(module: module, format: format)
+        let session = OnDeviceSpeechTranscription(module: module, format: format)
         do { try await session.analyzer.prepareToAnalyze(in: format); return session }
         catch { return nil }
     }

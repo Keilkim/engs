@@ -18,12 +18,26 @@ struct ReviewCardWidget: Widget {
         StaticConfiguration(kind: kind, provider: ReviewProvider()) { entry in
             ReviewCardView(snapshot: entry.snapshot)
                 .widgetURL(entry.snapshot.link)
-                .containerBackground(for: .widget) { WidgetPalette.background }
+                .containerBackground(for: .widget) { ReviewCardBackground() }
         }
         .configurationDisplayName("오늘 복습")
         .description("단어 카드를 넘기며 바로 복습해요.")
         .contentMarginsDisabled()
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+private struct ReviewCardBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            WidgetPalette.background
+        } else if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
+        } else {
+            ContainerRelativeShape().fill(.thinMaterial)
+        }
     }
 }
 

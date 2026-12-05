@@ -8,6 +8,16 @@ struct ReviewPrompt: Codable, Equatable {
     var lemma: String?
     var definition: String
     var distractor: String?
+
+    func matchesSpokenDefinition(_ answer: String) -> Bool {
+        let reference = definition.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spoken = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard reference.rangeOfCharacter(from: .alphanumerics) != nil else { return false }
+        if spoken == reference { return true }
+        // Korean dictation regularly adds a sentence-ending period to a dictionary entry.
+        guard let last = reference.unicodeScalars.last, (0xAC00...0xD7A3).contains(last.value) else { return false }
+        return spoken == reference + "."
+    }
 }
 
 struct ReviewCard: Codable {

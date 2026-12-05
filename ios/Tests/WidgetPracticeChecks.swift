@@ -9,20 +9,21 @@ struct WidgetPracticeChecks {
         var snapshot = ReviewSnapshot.sample
         snapshot.voice = .init(state: .sending, attemptID: "old", expiresAt: deadline)
         let pending = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
-        precondition(pending.map(\.date) == [now, deadline])
-        precondition(pending.map(\.snapshot.voice.state) == [.sending, .failed])
+        precondition(pending.map(\.date) == [now])
+        precondition(pending.map(\.snapshot.voice.state) == [.sending])
         precondition(pending[0].snapshot.voice.attemptID == "old")
-        precondition(pending[1].snapshot.voice.attemptID == nil)
-        precondition(pending[1].snapshot.voice.message == VoiceCaptureStatus.submissionTimeoutMessage)
+        precondition(snapshot.voice.at(deadline).message == VoiceCaptureStatus.submissionTimeoutMessage)
         precondition(snapshot.voice.at(deadline.addingTimeInterval(-0.1)).state == .sending)
         precondition(snapshot.voice.at(deadline).state == .failed)
 
-        let retryAt = now.addingTimeInterval(VoiceCaptureStatus.retryDelay)
+        precondition(VoiceCaptureStatus.retryDelay == 10)
+        let retryAt = now.addingTimeInterval(10)
         snapshot.voice = .init(state: .grading, attemptID: "final", expiresAt: deadline, retryAt: retryAt)
         let slow = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
-        precondition(slow.map(\.snapshot.voice.state) == [.grading, .retryAvailable, .retryGrade, .idle])
-        precondition(slow[1].date == retryAt && slow[2].date == deadline)
-        precondition(slow[1].snapshot.voice.attemptID == "final" && slow[2].snapshot.voice.attemptID == "final")
+        precondition(slow.map(\.snapshot.voice.state) == [.grading])
+        precondition(snapshot.voice.at(retryAt).state == .retryAvailable && snapshot.voice.at(retryAt).attemptID == "final")
+        precondition(snapshot.voice.at(deadline).state == .retryGrade && snapshot.voice.at(deadline).attemptID == "final")
+        precondition(snapshot.voice.at(retryAt).state.buttonLabel == "재채점")
         precondition(snapshot.voice.at(retryAt.addingTimeInterval(-0.01)).state == .grading)
         precondition(snapshot.voice.at(deadline.addingTimeInterval(VoiceCaptureStatus.retryLifetime)).state == .idle)
 
@@ -58,6 +59,10 @@ struct WidgetPracticeChecks {
 
     static func main() throws {
         checkVoiceTimeline()
+        let reference = ReviewPrompt(word: "postpone", definition: "미루다")
+        precondition(reference.matchesSpokenDefinition(" 미루다. ") && reference.matchesSpokenDefinition("미루다".decomposedStringWithCanonicalMapping))
+        precondition(!reference.matchesSpokenDefinition("연기하다") && !reference.matchesSpokenDefinition("미루지 않다"))
+        precondition(!ReviewPrompt(word: "negative one", definition: "-1").matchesSpokenDefinition("1"))
         let decks = try JSONDecoder().decode([ReviewDeck].self, from: FileHandle.standardInput.readDataToEndOfFile())
         var data = WidgetReviewData()
         func tap(_ action: ReviewAction) {

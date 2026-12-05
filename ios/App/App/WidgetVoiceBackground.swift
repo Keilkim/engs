@@ -307,8 +307,18 @@ final class WidgetVoiceBackground {
 
     func retryGrade(id: String, token: String, attempt: String) async {
         guard let turn = ReviewDeckStore.load().turn, turn.reviewId == id, turn.token == token, turn.phase == .recall else { return }
-        let shown = VoiceCaptureStatus.presentation(for: turn)
-        guard shown.attemptID == attempt, shown.state == .retryAvailable || shown.state == .retryGrade else { return }
+        var shown = VoiceCaptureStatus.presentation(for: turn)
+        if shown.state == .retryAvailable, shown.attemptID == attempt, activeAttempt == attempt, let grading {
+            // A late first score is still valid. Resubmit the saved answer only
+            // if the request the user was waiting for actually fails.
+            publish(.grading, turn)
+            await grading.value
+            shown = VoiceCaptureStatus.presentation(for: turn)
+        }
+        guard shown.attemptID == attempt, shown.state == .retryGrade else {
+            WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+            return
+        }
         guard let answer, answer.attempt == attempt, currentTurnMatches(turn, owner: answer.owner),
               WidgetVoiceConsent.isGranted(for: answer.owner) else {
             publish(.failed, turn, "답변이 만료됐어요. 다시 말해 주세요.")
@@ -323,10 +333,10 @@ final class WidgetVoiceBackground {
         ownerID = answer.owner
         releaseExecutionTime()
         holdExecutionTime(turn)
-        let timeout = armSubmissionTimeout(turn, attempt: next)
+        _ = armSubmissionTimeout(turn, attempt: next)
         displayedState = nil
         beginGrading(answer.text, turn: turn, owner: answer.owner, attempt: next)
-        await timeout.value
+        await VoiceCaptureStatus.waitForScoreDisplay(turn: turn, attempt: next)
     }
 
     private func submit(_ turn: WidgetTurn, attempt: String, waitForGrade: Bool) async {
@@ -411,6 +421,10 @@ final class WidgetVoiceBackground {
         executionTime = UIApplication.shared.beginBackgroundTask(withName: "Finish spoken widget answer") { [weak self] in
             Task { @MainActor in
                 guard let self, self.activeAttempt == attempt, self.executionTime != .invalid else { return }
+                if self.submissionDeadline != nil {
+                    await self.timeOutSubmission(turn)
+                    return
+                }
                 self.publish(.failed, turn, "답변 처리 시간이 끝났어요. 다시 말해 주세요.")
                 await self.finish()
             }

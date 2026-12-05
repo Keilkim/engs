@@ -12,6 +12,8 @@ import ReviewFeedback from './ReviewFeedback';
 import TapToContinueHint from './TapToContinueHint';
 import { feedbackFor, practiceKeyAction, resultAnnouncement } from './practiceFeedback';
 import { answerFeedback } from '../../native/index.js';
+import { useAuth } from '../../contexts/AuthContext';
+import { gradePracticeSpeech } from '../../services/ai/practiceSpeech';
 
 // The YouTube player only loads when a saved scene is opened.
 const ScenePlayer = lazy(() => import('../../containers/flashcard/ScenePlayer'));
@@ -37,6 +39,7 @@ function Headword({ card }) {
 export default function Review() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
   // Cards picked in 내 단어장 arrive in the navigation state, read once: the practice keeps its own
   // checkpoint from there, so the state is dropped and a reload resumes rather than starts over.
   const [checkIds] = useState(() => location.state?.practiceIds ?? null);
@@ -58,6 +61,14 @@ export default function Review() {
   const card = practice.parts[practice.partIndex];
   const cardKey = `${practice.session?.startedAt}:${practice.currentId}:${practice.partIndex}`;
   const answeredCard = useRef(null);
+  const gradeRequest = useRef(null);
+  useLayoutEffect(() => () => {
+    if (gradeRequest.current) {
+      gradeRequest.current.abort();
+      gradeRequest.current = null;
+      setSpoken(previous => previous?.result === 'grading' ? null : previous);
+    }
+  }, [cardKey, mode, paused, practice.revealed, user?.id]);
   // Speaking already produces an answer; every other mode asks "remembered?" before showing one.
   const recall = mode !== 'speak';
   // The recognizer answers later; it reaches the handler of the card on screen then.
@@ -180,13 +191,36 @@ export default function Review() {
     if (settling()) return;
     respond({ correct, type: 'self' });
   }
-  // A spoken or typed answer that matches the saved expression is graded like a picked meaning and
-  // moves on; another wording or a misheard word is left to the learner, never marked wrong.
-  function answerInEnglish(text, type) {
+  async function answerInEnglish(text, type) {
+    if (gradeRequest.current || mode !== 'speak' || paused || practice.revealed) return;
     const match = compareSpokenAnswer(text, card.answers);
-    setSpoken({ text, result: match });
-    if (match === 'match') respond({ correct: true, type });
-    else practice.reveal();
+    if (match === 'match') {
+      setSpoken({ text, result: match });
+      respond({ correct: true, type, score: 10 });
+      return;
+    }
+    if (type !== 'speech' || !user?.id || !card.definition) {
+      setSpoken({ text, result: match });
+      practice.reveal();
+      return;
+    }
+    const request = new AbortController();
+    gradeRequest.current = request;
+    setSpoken({ text, result: 'grading' });
+    try {
+      const score = await gradePracticeSpeech(user.id, {
+        question: card.definition, expectedMeaning: card.word, transcript: text,
+      }, request.signal);
+      if (request.signal.aborted || gradeRequest.current !== request) return;
+      setSpoken({ text, result: 'scored' });
+      respond({ correct: score >= 8, type, score });
+    } catch {
+      if (request.signal.aborted || gradeRequest.current !== request) return;
+      setSpoken({ text, result: 'error' });
+      practice.reveal();
+    } finally {
+      if (gradeRequest.current === request) gradeRequest.current = null;
+    }
   }
   useEffect(() => { heard.current = text => answerInEnglish(text, 'speech'); });
   // '되돌리기' takes the place of '다시 볼래요': the rest of the tap that answered must not take it back.
@@ -366,7 +400,8 @@ export default function Review() {
           playByTap(card.speech);
         }}>{audio.speaking ? '재생 멈추기' : listened ? '한 번 더 듣기' : '소리 듣기'}</button>}
         {mode === 'speak' && !practice.revealed && <div className="practice-speech">
-          <button className="practice-secondary" onClick={audio.listening ? stopAudio : audio.listen} disabled={!audio.supported}>{audio.listening ? '듣고 있어요 · 멈추기' : '마이크로 답하기'}</button>
+          <button className="practice-secondary" onClick={audio.listening ? audio.finish : audio.listen} disabled={!audio.supported || spoken?.result === 'grading'}>{spoken?.result === 'grading' ? '채점 중' : audio.listening ? '답변 보내기' : '마이크로 답하기'}</button>
+          {audio.supported && <p className="practice-note">말한 답은 선택한 모델로 채점해요. Gemini를 쓰면 문제와 정답, 답변 텍스트를 보내요.</p>}
           {!audio.supported && <p className="practice-note">이 브라우저에서는 글자로 답하거나 조용히 복습할 수 있어요.</p>}
           {audio.transcript && <p role="status">들은 말: {audio.transcript}</p>}
           <form onSubmit={event => {
@@ -375,7 +410,7 @@ export default function Review() {
             stopAudio(); answerInEnglish(typedAnswer.trim(), 'typed');
           }}><label className="sr-only" htmlFor="practice-answer">영어 표현 입력</label><input id="practice-answer" autoComplete="off" value={typedAnswer} onChange={event => setTypedAnswer(event.target.value)} placeholder="글자로 답해도 괜찮아요" /><button disabled={!typedAnswer.trim()}>확인</button></form>
         </div>}
-        {spoken && spoken.result !== 'match' && practice.revealed && <p className="practice-spoken" role="status">내 답: <strong>{spoken.text}</strong><br />표현이 다르게 들어왔어요. 정답과 비교해서 직접 체크해 주세요. 틀린 답으로 기록하지 않았어요.</p>}
+        {spoken && !result && practice.revealed && <p className="practice-spoken" role="status">내 답: <strong>{spoken.text}</strong><br />{spoken.result === 'error' ? '채점 결과를 받지 못했어요. 정답과 비교해서 직접 체크해 주세요.' : '표현이 다르게 들어왔어요. 정답과 비교해서 직접 체크해 주세요.'}</p>}
         {audio.error && <p className="practice-message" role="status">{audio.error}</p>}
 
         <div className="practice-context">

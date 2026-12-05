@@ -78,6 +78,10 @@ final class WidgetVoiceGrader {
         try Task.checkCancellation()
         validatePending()
         guard eligible(ownerID) else { throw accountChanged }
+        if VoiceGradeModel.current(for: ownerID) == .apple {
+            restoreReadiness(for: ownerID)
+            return
+        }
         if hasCredential(for: ownerID) {
             restoreReadiness(for: ownerID)
             return
@@ -140,7 +144,7 @@ final class WidgetVoiceGrader {
     // No transcripts or credentials are returned to the web here. An ID binds the reply to this attempt.
     func sessionRequest(for userID: String?) -> [String: Any] {
         validatePending()
-        guard let owner = userID, eligible(owner) else { return [:] }
+        guard let owner = userID, eligible(owner), VoiceGradeModel.current(for: owner) == .gemini else { return [:] }
         if let issuing { return issuing.owner == owner ? ["id": issuing.id.uuidString] : [:] }
         if let credential = VoiceCredential.read(), credential.usable(by: owner), credential.renewAfter > Date() {
             restoreReadiness(for: owner)
@@ -208,10 +212,17 @@ final class WidgetVoiceGrader {
         let answer = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty else { throw Failure("말소리를 듣지 못했어요. 다시 말해 주세요.") }
         activeGrade?.task.cancel()
+        if turn.prompt.matchesSpokenDefinition(answer) {
+            activeGrade = nil
+            return 10
+        }
         let id = UUID()
         let scoring = Task {
             try Task.checkCancellation()
             guard isCurrent(turn, owner: ownerID) else { throw accountChanged }
+            if VoiceGradeModel.current(for: ownerID) == .apple {
+                return try await LocalWidgetVoiceGrade.score(prompt: turn.prompt, transcript: answer)
+            }
             let credential = try await credentialForGrade(turn: turn, owner: ownerID)
             do {
                 return try await cloudScore(turn: turn, owner: ownerID, answer: answer, credential: credential)

@@ -70,6 +70,7 @@ test('widget consent and bridge availability match each installed grading implem
     const sessionMethods = ['getVoiceSessionRequest', 'finishVoiceSession'];
     for (const [methods, consent, sessionAvailable, provider] of [
       [sessionMethods, { granted: true, gradingProvider: 'gemini' }, true, 'gemini'],
+      [sessionMethods, { granted: true, gradingProvider: 'apple' }, true, 'apple'],
       [sessionMethods, { granted: true }, true, 'appleWithGeminiFallback'],
       [[], { granted: true }, false, 'apple'],
       [['getVoiceSessionRequest'], {}, false, 'apple'],

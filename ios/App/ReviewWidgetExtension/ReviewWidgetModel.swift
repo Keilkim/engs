@@ -67,15 +67,16 @@ struct ReviewProvider: TimelineProvider {
         let now = entry.date
         let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))
         var refresh = nextDay ?? now.addingTimeInterval(3600)
-        var entries = [entry]
-        if let retry = entry.snapshot.voice.retryAt, retry > now, retry < (entry.snapshot.voice.expiresAt ?? .distantFuture) {
-            var slower = entry.snapshot
-            slower.voice = slower.voice.at(retry)
-            entries.append(ReviewEntry(date: retry, snapshot: slower))
+        let voice = entry.snapshot.voice
+        if voice.state.isSubmitting {
+            // A future retry or failure baked into this timeline can cover a score
+            // already saved by the app. Re-read the card at the next deadline.
+            let next = [voice.retryAt, voice.expiresAt].compactMap { $0 }.filter { $0 > now }.min()
+            return Timeline(entries: [entry], policy: .after(next ?? refresh))
         }
+        var entries = [entry]
         if let expiration = entry.snapshot.voice.expiresAt {
-            // Archive the recovery controls now so a suspended app or deferred provider
-            // reload cannot leave the current recording or sending state on screen.
+            // An inactive control can expire even while the host app is suspended.
             var expired = entry.snapshot
             expired.voice = expired.voice.at(expiration)
             entries.append(ReviewEntry(date: expiration, snapshot: expired))

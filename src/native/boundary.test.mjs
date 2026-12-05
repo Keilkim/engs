@@ -111,6 +111,11 @@ test('on the web, src/native/index.js loads nothing native', async () => {
   // Each export, called as shared code would on the web. A new export must be added here,
   // so no door is left untested.
   const calls = {
+    setVoiceGradeModel: async () => assert.equal(await web.setVoiceGradeModel('u1', 'apple'), false),
+    gradeSpeechOnDevice: async () => assert.deepEqual(await web.gradeSpeechOnDevice('u1', {}), { provider: 'gemini' }),
+    practiceMicrophoneAvailable: () => assert.equal(web.practiceMicrophoneAvailable(), false),
+    listenForPracticeSpeech: async () => assert.equal(await web.listenForPracticeSpeech('attempt'), null),
+    endPracticeSpeech: async () => assert.equal(await web.endPracticeSpeech('attempt'), undefined),
     isNativeApp: () => assert.equal(web.isNativeApp(), false),
     signInNativeOAuth: async () => assert.equal(await web.signInNativeOAuth({}, 'google'), false),
     resumeWidgetMicrophone: async () => assert.equal(await web.resumeWidgetMicrophone('u1'), false),

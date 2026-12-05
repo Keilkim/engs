@@ -197,14 +197,16 @@ struct ReviewCardView: View {
     private func microphoneButton(_ turn: WidgetTurn, state: VoiceCaptureStatus.State) -> some View {
         if #available(iOS 18.0, *) {
             if (state == .retryAvailable || state == .retryGrade), let attempt = snapshot.voice.attemptID {
-                Button(intent: WidgetRetryGradeIntent(turn, attemptID: attempt)) {
-                    voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: true)
-                }.buttonStyle(.plain)
+                Toggle(isOn: false, intent: WidgetRetryGradeIntent(turn, attemptID: attempt)) {
+                    voiceLabel(state.buttonLabel, emphasized: true)
+                }
+                .toggleStyle(PendingButtonStyle(pending: gradingLabel))
+                .accessibilityHint("방금 보낸 답을 다시 채점해요")
             } else if state.isActive && !state.canSend {
                 // A disabled control can leave its tap to the widget's default app link.
                 Button(intent: RefreshVoiceStatusIntent()) {
                     if state.isSubmitting {
-                        voiceLabel("채점 중", symbol: "paperplane.fill", emphasized: true, flying: true)
+                        gradingLabel
                     } else {
                         voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: state == .unmuting)
                     }
@@ -221,7 +223,7 @@ struct ReviewCardView: View {
                         Toggle(isOn: false, intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: true, attemptID: snapshot.voice.attemptID)) { label }
                     }
                 }
-                .toggleStyle(PendingButtonStyle(pending: voiceLabel("채점 중", symbol: "paperplane.fill", emphasized: true, flying: true)))
+                .toggleStyle(PendingButtonStyle(pending: gradingLabel))
             } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
                 let pending = state.microphoneStartState
                 Group {
@@ -251,16 +253,20 @@ struct ReviewCardView: View {
         .buttonStyle(.plain)
     }
 
-    private func voiceLabel(_ title: String, symbol: String, emphasized: Bool = false, flying: Bool = false) -> some View {
+    private var gradingLabel: some View {
+        voiceLabel("채점 중", symbol: "paperplane.fill", emphasized: true, flying: true)
+    }
+
+    private func voiceLabel(_ title: String, symbol: String? = nil, emphasized: Bool = false, flying: Bool = false) -> some View {
         HStack(spacing: small ? 2 : 4) {
             if flying {
                 VoiceSendPlane().frame(width: small ? 12 : 19, height: small ? 14 : 22)
                     .accessibilityHidden(true)
-            } else {
+            } else if let symbol {
                 Image(systemName: symbol).font(small ? .caption2 : .footnote)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+            Text(verbatim: title).lineLimit(symbol == nil ? 1 : 2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 1)
         .font((small ? Font.caption : .subheadline).weight(.semibold))

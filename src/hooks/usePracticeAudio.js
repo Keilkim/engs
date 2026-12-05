@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { canSpeak, isSpeaking, speakText, stopSpeaking } from '../utils/tts';
+import { endPracticeSpeech, listenForPracticeSpeech, practiceMicrophoneAvailable } from '../native/index.js';
 
 // The first playback must come from a user action (iOS unlocks speech on a tap);
 // later cards in listen mode play automatically. Never grade silence/errors.
@@ -20,7 +21,7 @@ export default function usePracticeAudio(onTranscript) {
   const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState('');
   const [transcript, setTranscript] = useState('');
-  const supported = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const supported = practiceMicrophoneAvailable() || (typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition));
   useEffect(() => { callback.current = onTranscript; }, [onTranscript]);
 
   const stop = useCallback(() => {
@@ -75,6 +76,22 @@ export default function usePracticeAudio(onTranscript) {
     setError('');
     setTranscript('');
     if (!supported) { setError('이 브라우저는 음성 입력을 지원하지 않아요. 조용히 모드로 계속해 주세요.'); return; }
+    if (practiceMicrophoneAvailable()) {
+      const id = crypto.randomUUID();
+      const token = generation.current;
+      recognition.current = { abort: () => endPracticeSpeech(id), stop: () => endPracticeSpeech(id, true) };
+      setListening(true);
+      listenForPracticeSpeech(id).then(text => {
+        if (token !== generation.current || !text) return;
+        setTranscript(text);
+        callback.current(text);
+      }).catch(error => {
+        if (token === generation.current) setError(error.message || '말소리를 듣지 못했어요.');
+      }).finally(() => {
+        if (token === generation.current) { recognition.current = null; setListening(false); }
+      });
+      return;
+    }
     const Constructor = window.SpeechRecognition || window.webkitSpeechRecognition;
     const instance = new Constructor();
     const token = generation.current;
@@ -105,5 +122,6 @@ export default function usePracticeAudio(onTranscript) {
   }, [stop, supported]);
 
   const reset = useCallback(() => { stop(); setError(''); setTranscript(''); }, [stop]);
-  return { play, listen, stop, reset, playing, listening, speaking, error, transcript, supported, soundAsked };
+  const finish = () => recognition.current?.stop();
+  return { play, listen, finish, stop, reset, playing, listening, speaking, error, transcript, supported, soundAsked };
 }

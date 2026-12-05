@@ -96,6 +96,7 @@ export function widgetVoiceSessionAvailable() {
 }
 
 export function widgetVoiceGradingProvider(consent) {
+  if (consent?.gradingProvider === 'apple') return 'apple';
   if (consent?.gradingProvider === 'gemini') return 'gemini';
   // Older apps omitted the provider. Only the mixed version exposed the session methods.
   return widgetVoiceSessionAvailable() ? 'appleWithGeminiFallback' : 'apple';

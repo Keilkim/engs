@@ -35,6 +35,7 @@ enum WidgetVoiceConsent {
 /// installed app without this plugin simply keeps the web behaviour.
 @objc(ReviewWidgetPlugin)
 public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
+    @MainActor private var practiceMicrophone: (id: String, capture: WidgetSpeechCapture)?
     public let identifier = "ReviewWidgetPlugin"
     public let jsName = "ReviewWidget"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -45,6 +46,10 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getVoiceSessionRequest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finishVoiceSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoiceConsent", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setVoiceGradeModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "gradePracticeSpeech", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "listenForPracticeSpeech", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "endPracticeSpeech", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "revokeVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearPendingAnswers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setBadge", returnType: CAPPluginReturnPromise)
@@ -106,8 +111,77 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func getVoiceConsent(_ call: CAPPluginCall) {
         Task { @MainActor in
-            let granted = consentOwner(call).map { WidgetVoiceConsent.isGranted(for: $0) } ?? false
-            call.resolve(["granted": granted, "gradingProvider": "gemini"])
+            guard let owner = consentOwner(call) else { call.resolve(["granted": false]); return }
+            call.resolve(["granted": WidgetVoiceConsent.isGranted(for: owner),
+                          "gradingProvider": VoiceGradeModel.current(for: owner).rawValue,
+                          "appleAvailable": LocalWidgetVoiceGrade.isAvailable])
+        }
+    }
+
+    @objc func setVoiceGradeModel(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let owner = consentOwner(call), let name = call.getString("model"), let model = VoiceGradeModel(rawValue: name),
+                  model == .gemini || LocalWidgetVoiceGrade.isAvailable else { call.resolve(["saved": false]); return }
+            model.save(for: owner)
+            notifyListeners("widgetVoiceConsentChanged", data: [:])
+            WidgetVoiceGrader.shared.requestDidChange?()
+            call.resolve(["saved": true])
+        }
+    }
+
+    @objc func gradePracticeSpeech(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let owner = consentOwner(call) else { call.reject("로그인을 확인해 주세요."); return }
+            guard VoiceGradeModel.current(for: owner) == .apple else { call.resolve(["provider": "gemini"]); return }
+            guard let question = call.getString("question"), let expected = call.getString("expectedMeaning"),
+                  let answer = call.getString("transcript") else { call.reject("채점할 답이 없어요."); return }
+            do {
+                let prompt = ReviewPrompt(word: question, definition: expected)
+                let score = try await LocalWidgetVoiceGrade.score(prompt: prompt, transcript: answer)
+                guard consentOwner(call) == owner else { call.reject("계정이 바뀌었어요."); return }
+                call.resolve(["provider": "apple", "score": score])
+            } catch { call.reject("기기에서 채점을 마치지 못했어요. 다시 시도해 주세요.") }
+        }
+    }
+
+    @objc func listenForPracticeSpeech(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard isAppPage, UIApplication.shared.applicationState == .active, let id = call.getString("id"),
+                  practiceMicrophone == nil else { call.reject("마이크를 열 수 없어요."); return }
+            let capture = WidgetSpeechCapture(locale: Locale(identifier: "en-US"))
+            practiceMicrophone = (id, capture)
+            defer {
+                if practiceMicrophone?.id == id {
+                    capture.cancel()
+                    practiceMicrophone = nil
+                }
+            }
+            var final: String?
+            capture.start { final = $0 }
+            while practiceMicrophone?.id == id {
+                if capture.phase == .readyToSend { capture.send() }
+                if let final { call.resolve(["transcript": final]); return }
+                if capture.phase == .idle {
+                    if let error = capture.errorMessage { call.reject(error) } else { call.resolve() }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func endPracticeSpeech(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            if isAppPage, let mic = practiceMicrophone, mic.id == call.getString("id") {
+                if call.getBool("submit") == true && mic.capture.phase != .preparing {
+                    mic.capture.send()
+                } else {
+                    mic.capture.cancel()
+                    practiceMicrophone = nil
+                }
+            }
+            call.resolve()
         }
     }
 

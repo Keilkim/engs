@@ -66,7 +66,10 @@ export function watchWidgetVoiceConsent(userId, changed) {
     if (!active) return;
     const current = ++version;
     const result = await callPlugin('ReviewWidget', 'getVoiceConsent', { userId });
-    if (active && current === version) changed(result?.granted === true, widgetVoiceGradingProvider(result));
+    if (active && current === version) {
+      const available = typeof result?.appleAvailable === 'boolean' ? result.appleAvailable : null;
+      changed(result?.granted === true, widgetVoiceGradingProvider(result), available);
+    }
   }
   // A native consent sheet can change the setting while the web page is still open.
   const subscription = loadPlugin('ReviewWidget')
@@ -82,6 +85,32 @@ export async function revokeWidgetVoiceConsent(userId) {
   if (!userId) return false;
   const result = await callPlugin('ReviewWidget', 'revokeVoiceConsent', { userId });
   return result?.revoked === true;
+}
+
+export async function setVoiceGradeModel(userId, model) {
+  const result = await callPlugin('ReviewWidget', 'setVoiceGradeModel', { userId, model });
+  return result?.saved === true;
+}
+
+export async function gradeSpeechOnDevice(userId, card) {
+  if (!isPluginAvailable('ReviewWidget', 'gradePracticeSpeech')) return { provider: 'gemini' };
+  const result = await callPlugin('ReviewWidget', 'gradePracticeSpeech', { userId, ...card });
+  if (!result) throw new Error('기기에서 채점하지 못했어요. 다시 시도해 주세요.');
+  return result;
+}
+
+export function practiceMicrophoneAvailable() {
+  return isPluginAvailable('ReviewWidget', 'listenForPracticeSpeech') && isPluginAvailable('ReviewWidget', 'endPracticeSpeech');
+}
+
+export async function listenForPracticeSpeech(id) {
+  if (!practiceMicrophoneAvailable()) return null;
+  const { plugin } = await loadPlugin('ReviewWidget');
+  return (await plugin.listenForPracticeSpeech({ id })).transcript || null;
+}
+
+export function endPracticeSpeech(id, submit = false) {
+  return callPlugin('ReviewWidget', 'endPracticeSpeech', { id, submit });
 }
 
 /**

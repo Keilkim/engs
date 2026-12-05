@@ -8,7 +8,7 @@ import notify
 enum VoiceCaptureStatus {
     static let draftLifetime: TimeInterval = 45
     static let submissionLifetime: TimeInterval = 20
-    static let retryDelay: TimeInterval = 6
+    static let retryDelay: TimeInterval = 10
     static let retryLifetime: TimeInterval = 120
     static let submissionTimeoutMessage = "시간 안에 채점 결과를 받지 못했어요. 다시 말해 주세요."
 
@@ -44,6 +44,7 @@ enum VoiceCaptureStatus {
             switch self {
             case .muted, .unmuting: return "말하기"
             case .preparing: return "준비 중"
+            case .retryAvailable, .retryGrade: return "재채점"
             case .speaking, .finishing, .readyToSend: return "보내기"
             default: return statusLabel
             }
@@ -182,6 +183,19 @@ enum VoiceCaptureStatus {
     static func current(for turn: WidgetTurn) -> State { presentation(for: turn).state }
     static func attemptID(for turn: WidgetTurn) -> String? { presentation(for: turn).attemptID }
 
+    // WidgetKit reloads after an intent returns. Give a quick score a chance to
+    // replace the loading state in that reload, even if app-requested reloads are deferred.
+    @available(iOS 18.0, macOS 13.0, *)
+    static func waitForScoreDisplay(turn: WidgetTurn, attempt: String) async {
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: .seconds(retryDelay + 5)) // Includes speech finalization.
+        while clock.now < end && !Task.isCancelled {
+            let voice = presentation(for: turn)
+            guard voice.attemptID == attempt, voice.state.canSend || voice.state == .sending || voice.state == .grading else { return }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+    }
+
     static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil, at date: Date = Date(), submissionDeadline: Date? = nil) {
         let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: date, submissionDeadline: submissionDeadline)
         defaults?.set(try? JSONEncoder().encode(item), forKey: key)
@@ -318,7 +332,9 @@ struct WidgetStudyMicrophoneIntent: AppIntent {
         guard window != nil || attemptID != nil else { return .result() }
         let tap = WidgetMicrophoneTap(reviewID: reviewID, token: token, studyWindowID: window,
                                       attemptID: attemptID, deadline: Date().addingTimeInterval(0.8))
-        if (try? await tap.deliver()) != true {
+        if (try? await tap.deliver()) == true {
+            if let attemptID { await VoiceCaptureStatus.waitForScoreDisplay(turn: turn, attempt: attemptID) }
+        } else {
             // Let a new recording intent wake a suspended app on the next tap.
             if let target = studyWindowID ?? attemptID { VoiceCaptureStatus.unreachableMicrophoneTarget = target }
         }

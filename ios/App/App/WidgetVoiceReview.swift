@@ -73,7 +73,7 @@ struct WidgetVoiceReview: View {
                             }
                         } else {
                             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
-                            Text("말한 뜻은 iPhone에서 글로 바꿔요. 문제와 정답, 인식된 답변 텍스트를 Google Gemini에 보내 10점 만점으로 채점해요.")
+                            Text("말한 뜻은 iPhone에서 글로 바꿔요. Apple Intelligence를 선택하면 이 기기에서 채점해요. Gemini를 선택했거나 기기 내 모델을 쓸 수 없으면 문제와 정답, 답변 텍스트를 Google Gemini에 보내요.")
                                 .multilineTextAlignment(.center)
                             Button(homeRecordingSupported ? "동의하고 설정하기" : "동의하고 말하기") {
                                 guard let ownerID, isCurrent(turn) else { return }
