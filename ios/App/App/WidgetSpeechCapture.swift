@@ -19,7 +19,7 @@ final class WidgetSpeechCapture: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var needsSettings = false
 
-    private let locale: Locale
+    private var locale: Locale
 
     init(locale: Locale = Locale(identifier: "ko-KR")) { self.locale = locale }
 
@@ -59,10 +59,19 @@ final class WidgetSpeechCapture: ObservableObject {
         return recognizer
     }
 
-    static let recognitionUnavailable = "이 기기에서 한국어 음성 인식을 사용할 수 없어요. 카드보기로 연습할 수 있어요."
+    static func recognitionUnavailable(for locale: Locale) -> String {
+        let language = locale.identifier == "en-US" ? "영어" : "한국어"
+        return "이 기기에서 \(language) 음성 인식을 사용할 수 없어요."
+    }
 
-    func start(allowBackground: Bool = false, reuseOnly: Bool = false, onFinal: @escaping (String) -> Void) {
+    func start(allowBackground: Bool = false, reuseOnly: Bool = false, answerLocale: Locale? = nil,
+               onFinal: @escaping (String) -> Void) {
         guard phase == .idle else { return }
+        if let answerLocale, answerLocale != locale {
+            nextTranscriber?.cancel()
+            nextTranscriber = nil
+            locale = answerLocale
+        }
         let id = UUID()
         attempt = id
         self.onFinal = onFinal
@@ -147,9 +156,9 @@ final class WidgetSpeechCapture: ObservableObject {
         needsSettings = false
     }
 
-    static func prepareKoreanRecognition() async -> Bool {
-        if #available(iOS 26, *), await OnDeviceSpeechTranscription.installedModule(for: Locale(identifier: "ko-KR")) != nil { return true }
-        return recognizer(for: Locale(identifier: "ko-KR")) != nil
+    static func prepareRecognition(for locale: Locale) async -> Bool {
+        if #available(iOS 26, *), await OnDeviceSpeechTranscription.installedModule(for: locale) != nil { return true }
+        return recognizer(for: locale) != nil
     }
 
     func prepareNextAnswer() {
@@ -208,7 +217,7 @@ final class WidgetSpeechCapture: ObservableObject {
         guard attempt == id, !Task.isCancelled else { return }
         nextTranscriber = nil
         let recognizer = Self.recognizer(for: locale)
-        guard live != nil || recognizer != nil else { fail(locale.identifier == "ko-KR" ? Self.recognitionUnavailable : "이 기기에서 영어 음성 인식을 사용할 수 없어요. 글자로 답해 주세요."); return }
+        guard live != nil || recognizer != nil else { fail(Self.recognitionUnavailable(for: locale)); return }
         let audio = SpeechRecording(recognizer: recognizer, stream: live)
         recording = audio
         do {

@@ -84,7 +84,7 @@ struct ReviewCardView: View {
     private func face(_ turn: WidgetTurn, compact: Bool) -> some View {
         switch turn.phase {
         case .recall:
-            Text(verbatim: turn.prompt.word)
+            Text(verbatim: turn.question)
                 .font(compact ? .headline : (showsBackground && small ? Font.title : .largeTitle).bold())
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -96,7 +96,7 @@ struct ReviewCardView: View {
         case .choice:
             VStack(alignment: .leading, spacing: compact ? 3 : 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(verbatim: turn.prompt.word)
+                    Text(verbatim: turn.question)
                         .font(compact ? .subheadline.bold() : .headline)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -193,7 +193,7 @@ struct ReviewCardView: View {
                     .frame(minWidth: 0, maxWidth: .infinity)
                 recallAction(turn, .showCard, title: "카드보기", wrapped: "카드\n보기")
                     .frame(minWidth: 0, maxWidth: .infinity)
-                    .accessibilityHint("점수 없이 뜻을 확인해요")
+                    .accessibilityHint("점수 없이 정답을 확인해요")
             }
         }
     }
@@ -360,7 +360,7 @@ struct ReviewLockView: View {
             if family == .accessoryRectangular {
                 VStack(alignment: .leading) {
                     Text(label).font(.caption.weight(.semibold))
-                    Text(turn.prompt.word).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                    Text(verbatim: turn.question).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             } else if turn.scheduled && snapshot.target > 0 {
                 Gauge(value: Double(min(snapshot.done, snapshot.target)), in: 0...Double(snapshot.target)) {

@@ -172,7 +172,7 @@ final class WidgetVoiceBackground {
                 guard activeAttempt == attempt else { return }
             } else {
                 let live = try Activity.request(
-                    attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token, attemptID: attempt),
+                    attributes: WidgetVoiceAttributes(word: turn.question, reviewID: id, token: token, attemptID: attempt),
                     content: activityContent(.preparing),
                     pushType: nil
                 )
@@ -220,7 +220,7 @@ final class WidgetVoiceBackground {
                 await discardObsoleteAnswer()
                 return
             }
-            capture.start(allowBackground: true, reuseOnly: resumingWindow != nil) { [weak self] spoken in
+            capture.start(allowBackground: true, reuseOnly: resumingWindow != nil, answerLocale: turn.direction.answerLocale) { [weak self] spoken in
                 guard let self, self.activeAttempt == attempt, self.grading == nil, self.currentTurnMatches(turn, owner: owner) else { return }
                 self.holdExecutionTime(turn)
                 self.capture.prepareNextAnswer()
@@ -397,7 +397,7 @@ final class WidgetVoiceBackground {
 
     private func activityContent(_ state: VoiceCaptureStatus.State) -> ActivityContent<WidgetVoiceAttributes.ContentState> {
         let stale = state.isSubmitting ? submissionDeadline : Date().addingTimeInterval(state == .readyToSend ? VoiceCaptureStatus.draftLifetime : 90)
-        return ActivityContent(state: .init(status: state.statusLabel, phase: state, word: current?.prompt.word,
+        return ActivityContent(state: .init(status: state.statusLabel, phase: state, word: current?.question,
                                             reviewID: current?.reviewId, token: current?.token, attemptID: activeAttempt), staleDate: stale)
     }
 

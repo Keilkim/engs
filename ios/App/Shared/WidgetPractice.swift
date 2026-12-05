@@ -3,6 +3,12 @@ import Foundation
 enum ReviewPhase: String, Codable { case recall, choice, compare, study }
 enum ReviewAction: String, Codable { case forgot, remember, showCard, first, second, missed, matched, next, readPage }
 
+enum WidgetReviewDirection: String, Codable {
+    case englishToMeaning, meaningToEnglish
+
+    var answerLocale: Locale { Locale(identifier: self == .meaningToEnglish ? "en-US" : "ko-KR") }
+}
+
 struct WidgetTurn {
     let reviewId: String
     let token: String
@@ -14,10 +20,25 @@ struct WidgetTurn {
     var readingPage = 0
     var score: Int?
     var ungraded = false
+    var direction = WidgetReviewDirection.englishToMeaning
+    var englishDistractor: String?
+
+    var question: String { direction == .meaningToEnglish ? prompt.definition : prompt.word }
+    var expectedAnswer: String { direction == .meaningToEnglish ? prompt.word : prompt.definition }
+    var gradingPrompt: ReviewPrompt { ReviewPrompt(word: question, definition: expectedAnswer) }
+
+    func matchesSpokenAnswer(_ text: String) -> Bool {
+        if direction == .englishToMeaning { return prompt.matchesSpokenDefinition(text) }
+        // English dictation capitalizes the first word and adds sentence punctuation.
+        let reference = expectedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard reference.rangeOfCharacter(from: .alphanumerics) != nil else { return false }
+        return spoken == reference || [".", "?", "!"].contains { spoken == reference + $0 }
+    }
 
     var options: [String] {
-        guard let other = prompt.distractor else { return [] }
-        return correctFirst ? [prompt.definition, other] : [other, prompt.definition]
+        guard let other = direction == .meaningToEnglish ? englishDistractor : prompt.distractor else { return [] }
+        return correctFirst ? [expectedAnswer, other] : [other, expectedAnswer]
     }
 }
 
@@ -52,6 +73,27 @@ struct WidgetReviewData: Codable {
     var practice = WidgetPractice()
     // Keep the answer on screen after committing it, including across a sync which removes it from the due list.
     var feedback: WidgetFeedback?
+    private(set) var directionsByOwner: [String: WidgetReviewDirection]?
+
+    var reviewDirection: WidgetReviewDirection {
+        deck?.ownerId.flatMap { directionsByOwner?[$0] } ?? .englishToMeaning
+    }
+
+    @discardableResult
+    mutating func setReviewDirection(_ direction: WidgetReviewDirection, for owner: String) -> Bool {
+        guard deck?.signedIn == true, deck?.ownerId == owner else { return false }
+        guard reviewDirection != direction else { return true }
+        var preferences = directionsByOwner ?? [:]
+        preferences[owner] = direction
+        directionsByOwner = preferences
+        if feedback == nil {
+            // A visible choice has already revealed the answer. Keep the part ungraded.
+            if practice.phase == .choice { practice.phase = .compare }
+            practice.readingPage = nil
+            practice.token = UUID().uuidString
+        }
+        return true
+    }
 
     func pending(for ownerId: String?) -> [PendingAnswer] {
         answers.filter { $0.ownerId == nil || $0.ownerId == ownerId }
@@ -71,14 +113,24 @@ struct WidgetReviewData: Codable {
     }
 
     private var practiceTurn: WidgetTurn? {
-        guard let (card, scheduled) = currentCard() else { return nil }
+        guard let deck, let (card, scheduled) = currentCard() else { return nil }
         let parts = card.prompts
         let resumed = practice.activeId == card.reviewId && parts.indices.contains(practice.partIndex)
         let phase = resumed ? practice.phase : .recall
-        return WidgetTurn(reviewId: card.reviewId, token: practice.token,
-                          prompt: parts[resumed ? practice.partIndex : 0], phase: phase,
-                          correctFirst: practice.correctFirst, scheduled: scheduled, sample: deck?.sample == true,
-                          readingPage: practice.readingPage ?? 0, ungraded: phase == .choice || phase == .compare)
+        let prompt = parts[resumed ? practice.partIndex : 0]
+        let direction = reviewDirection
+        var englishDistractor: String?
+        if direction == .meaningToEnglish, let meaning = prompt.distractor {
+            // The deck builder already selected a different sense. Use its English side.
+            englishDistractor = [deck.cards, deck.practiceCards].joined().lazy
+                .filter { $0.reviewId != card.reviewId }.flatMap(\.prompts)
+                .first { $0.definition == meaning && !$0.word.isEmpty &&
+                         $0.word.caseInsensitiveCompare(prompt.word) != .orderedSame }?.word
+        }
+        return WidgetTurn(reviewId: card.reviewId, token: practice.token, prompt: prompt, phase: phase,
+                          correctFirst: practice.correctFirst, scheduled: scheduled, sample: deck.sample,
+                          readingPage: practice.readingPage ?? 0, ungraded: phase == .choice || phase == .compare,
+                          direction: direction, englishDistractor: englishDistractor)
     }
 
     var turn: WidgetTurn? {
@@ -109,7 +161,7 @@ struct WidgetReviewData: Codable {
             let page = feedback == nil ? nil : practice.readingPage
             practice = WidgetPractice(lastCompletedId: practice.lastCompletedId, readingPage: page,
                                       deferredIds: practice.deferredIds, token: token)
-        } else if practice.phase == .choice && previous?.prompt.distractor != current?.prompt.distractor {
+        } else if practice.phase == .choice && previous?.options != current?.options {
             // The web deck builder may choose a different distractor on refresh. The learner has
             // already seen the answer; invalidate old buttons without reopening graded recall.
             if current?.options.isEmpty == true { practice.phase = .compare }

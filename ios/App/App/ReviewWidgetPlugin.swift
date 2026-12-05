@@ -3,6 +3,7 @@ import UIKit
 import Capacitor
 import WidgetKit
 import UserNotifications
+import notify
 
 extension Notification.Name {
     static let widgetVoiceConsentRevoked = Notification.Name("widgetVoiceConsentRevoked")
@@ -47,6 +48,7 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "finishVoiceSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setVoiceGradeModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setWidgetReviewDirection", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "gradePracticeSpeech", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "listenForPracticeSpeech", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endPracticeSpeech", returnType: CAPPluginReturnPromise),
@@ -103,18 +105,38 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         return url.scheme == appURL.scheme && url.host == appURL.host && url.port == appURL.port
     }
 
-    @MainActor private func consentOwner(_ call: CAPPluginCall) -> String? {
+    @MainActor private func consentOwner(_ call: CAPPluginCall, in data: WidgetReviewData? = nil) -> String? {
         guard isAppPage, let id = call.getString("userId"), !id.isEmpty,
-              let deck = ReviewDeckStore.load().deck, deck.signedIn, deck.ownerId == id else { return nil }
+              let deck = (data ?? ReviewDeckStore.load()).deck, deck.signedIn, deck.ownerId == id else { return nil }
         return id
     }
 
     @objc func getVoiceConsent(_ call: CAPPluginCall) {
         Task { @MainActor in
-            guard let owner = consentOwner(call) else { call.resolve(["granted": false]); return }
+            let data = ReviewDeckStore.load()
+            guard let owner = consentOwner(call, in: data) else { call.resolve(["granted": false]); return }
             call.resolve(["granted": WidgetVoiceConsent.isGranted(for: owner),
                           "gradingProvider": VoiceGradeModel.current(for: owner).rawValue,
-                          "appleAvailable": LocalWidgetVoiceGrade.isAvailable])
+                          "appleAvailable": LocalWidgetVoiceGrade.isAvailable,
+                          "reviewDirection": data.reviewDirection.rawValue])
+        }
+    }
+
+    @objc func setWidgetReviewDirection(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let owner = consentOwner(call), let value = call.getString("direction"),
+                  let direction = WidgetReviewDirection(rawValue: value) else { call.resolve(["saved": false]); return }
+            do {
+                var saved = false
+                try ReviewDeckStore.update { saved = $0.setReviewDirection(direction, for: owner) }
+                if saved {
+                    WidgetVoiceGrader.shared.validatePending()
+                    notify_post(VoiceCaptureStatus.silentChoiceNotification)
+                    WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+                    notifyListeners("widgetVoiceConsentChanged", data: [:])
+                }
+                call.resolve(["saved": saved])
+            } catch { call.reject("위젯 출제 방향을 저장하지 못했어요.", nil, error) }
         }
     }
 

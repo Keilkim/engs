@@ -266,7 +266,7 @@ struct ReviewReadingView: View {
                 result.append(Block(id: result.count, bold: bold, option: option, lines: lines[...], slots: lines.count))
             }
         }
-        append(turn.prompt.word, bold: true)
+        append(turn.phase == .choice || turn.phase == .recall ? turn.question : turn.prompt.word, bold: true)
         switch turn.phase {
         case .choice:
             for (index, option) in turn.options.enumerated() { append(option, option: index) }

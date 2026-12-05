@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../../components/feedback';
-import { isNativeApp, revokeWidgetVoiceConsent, setVoiceGradeModel, watchWidgetVoiceConsent } from '../../native/index.js';
+import { isNativeApp, revokeWidgetVoiceConsent, setVoiceGradeModel, setWidgetReviewDirection, watchWidgetVoiceConsent } from '../../native/index.js';
 
 const gradingDescriptions = {
   gemini: '이 iPhone에서 음성을 글로 바꾼 뒤, 문제와 정답, 답변 텍스트를 Google Gemini에 보내 채점해요.',
@@ -12,14 +12,16 @@ export default function WidgetVoiceConsentSection({ userId }) {
   const toast = useToast();
   const [gradingProvider, setGradingProvider] = useState(null);
   const [selection, setSelection] = useState(null);
+  const [direction, setDirection] = useState(null);
   const [saving, setSaving] = useState(false);
   const mounted = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
-    const stop = watchWidgetVoiceConsent(userId, (granted, provider, appleAvailable) => {
+    const stop = watchWidgetVoiceConsent(userId, (granted, provider, appleAvailable, reviewDirection) => {
       setGradingProvider(granted ? provider : null);
       setSelection(typeof appleAvailable === 'boolean' ? { model: provider, appleAvailable } : null);
+      setDirection(reviewDirection);
     });
     return () => {
       mounted.current = false;
@@ -49,7 +51,16 @@ export default function WidgetVoiceConsentSection({ userId }) {
     else toast.show({ tone: 'error', message: '이 기기에서 채점 모델을 바꾸지 못했어요.' });
   }
 
-  if (isNativeApp() && !gradingProvider && !selection) return null;
+  async function changeDirection(value) {
+    setSaving(true);
+    const saved = await setWidgetReviewDirection(userId, value);
+    if (!mounted.current) return;
+    setSaving(false);
+    if (saved) setDirection(value);
+    else toast.show({ tone: 'error', message: '위젯 출제 방향을 저장하지 못했어요. 다시 시도해 주세요.' });
+  }
+
+  if (isNativeApp() && !gradingProvider && !selection && !direction) return null;
   return (
     <section className="settings-section" aria-label="음성 채점">
       <div className="section-title">음성 채점</div>
@@ -67,6 +78,14 @@ export default function WidgetVoiceConsentSection({ userId }) {
         {selection && <div className="setting-row">{selection.appleAvailable
           ? '홈 말하기와 위젯에 함께 적용돼요. 기기 내 모델을 사용할 수 없으면 Gemini가 채점해요.'
           : '이 기기에서는 Gemini가 홈 말하기와 위젯 답변을 채점해요.'}</div>}
+        {direction && <div className="setting-row">
+          <label htmlFor="widget-review-direction">위젯 출제 방향</label>
+          <select id="widget-review-direction" value={direction} disabled={saving}
+            onChange={event => changeDirection(event.target.value)}>
+            <option value="englishToMeaning">영어 보고 뜻 말하기</option>
+            <option value="meaningToEnglish">뜻 보고 영어 말하기</option>
+          </select>
+        </div>}
         {gradingProvider && <>
           <div className="setting-row">{gradingDescriptions[gradingProvider]}</div>
           <button type="button" className="section-header" disabled={saving} onClick={revoke}>

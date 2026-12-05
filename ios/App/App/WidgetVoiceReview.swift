@@ -46,15 +46,15 @@ struct WidgetVoiceReview: View {
             ScrollView {
                 VStack(spacing: 20) {
                     if let turn {
-                        Text(verbatim: turn.prompt.word)
+                        Text(verbatim: turn.question)
                             .font(.largeTitle.bold()).multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
                         if settingUp != nil {
                             ProgressView("말하기 준비 중…").tint(orange)
                         } else if let score {
                             Text("\(score) / 10점").font(.title.bold().monospacedDigit())
-                            Text(verbatim: turn.prompt.definition).multilineTextAlignment(.center)
-                            Text(score >= WidgetReviewData.passingVoiceScore ? "뜻을 기억했어요" : "다시 복습해요")
+                            Text(verbatim: turn.expectedAnswer).multilineTextAlignment(.center)
+                            Text(score >= WidgetReviewData.passingVoiceScore ? "정답을 기억했어요" : "다시 복습해요")
                                 .foregroundStyle(.secondary)
                             Button("다음 카드") { nextCard() }.buttonStyle(.borderedProminent).tint(orange)
                         } else if consent && homeRecordingSupported {
@@ -73,7 +73,7 @@ struct WidgetVoiceReview: View {
                             }
                         } else {
                             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
-                            Text("말한 뜻은 iPhone에서 글로 바꿔요. Apple Intelligence를 선택하면 이 기기에서 채점해요. Gemini를 선택했거나 기기 내 모델을 쓸 수 없으면 문제와 정답, 답변 텍스트를 Google Gemini에 보내요.")
+                            Text("말한 답은 iPhone에서 글로 바꿔요. Apple Intelligence를 선택하면 이 기기에서 채점해요. Gemini를 선택했거나 기기 내 모델을 쓸 수 없으면 문제와 정답, 답변 텍스트를 Google Gemini에 보내요.")
                                 .multilineTextAlignment(.center)
                             Button(homeRecordingSupported ? "동의하고 설정하기" : "동의하고 말하기") {
                                 guard let ownerID, isCurrent(turn) else { return }
@@ -188,8 +188,8 @@ struct WidgetVoiceReview: View {
                 return
             }
             guard !Task.isCancelled else { return }
-            guard await WidgetSpeechCapture.prepareKoreanRecognition() else {
-                message = WidgetSpeechCapture.recognitionUnavailable
+            guard await WidgetSpeechCapture.prepareRecognition(for: turn.direction.answerLocale) else {
+                message = WidgetSpeechCapture.recognitionUnavailable(for: turn.direction.answerLocale)
                 return
             }
             if homeRecordingSupported && !liveActivitiesEnabled {
@@ -229,7 +229,7 @@ struct WidgetVoiceReview: View {
         }
         message = nil
         spoken = ""
-        capture.start { text in grade(text) }
+        capture.start(answerLocale: turn.direction.answerLocale) { text in grade(text) }
     }
 
     private func grade(_ text: String) {

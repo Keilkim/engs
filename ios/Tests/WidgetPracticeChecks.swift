@@ -57,6 +57,50 @@ struct WidgetPracticeChecks {
         precondition(retry[0].snapshot.voice.attemptID == "new" && retry[1].snapshot.voice.state == .idle)
     }
 
+    private static func checkReviewDirections(_ decks: [ReviewDeck]) throws {
+        var data = WidgetReviewData()
+        data.replaceDeck(decks[0])
+        // Previous builds wrote no direction field.
+        data = try JSONDecoder().decode(WidgetReviewData.self, from: JSONEncoder().encode(data))
+        let original = data.turn!
+        precondition(original.question == "used to" && original.direction.answerLocale.identifier == "ko-KR")
+        precondition(!data.setReviewDirection(.meaningToEnglish, for: "other"))
+        precondition(data.setReviewDirection(.meaningToEnglish, for: "learner"))
+        let reverse = data.turn!
+        precondition(reverse.question == original.prompt.definition && reverse.expectedAnswer == "used to")
+        precondition(reverse.direction.answerLocale.identifier == "en-US" && reverse.token != original.token)
+        precondition(reverse.gradingPrompt.word == reverse.question && reverse.gradingPrompt.definition == "used to")
+        precondition(reverse.matchesSpokenAnswer("Used to.") && !reverse.matchesSpokenAnswer("use") && !reverse.matchesSpokenAnswer(reverse.question))
+        precondition(Set(reverse.options) == ["used to", "postpone"])
+        data.replaceDeck(decks[0])
+        precondition(!data.applyVoiceScore(10, reviewId: original.reviewId, token: original.token))
+        data.apply(.forgot, reviewId: original.reviewId, token: original.token)
+        precondition(data.turn!.token == reverse.token && data.answers.isEmpty)
+        data.apply(.showCard, reviewId: reverse.reviewId, token: reverse.token)
+        let choice = data.turn!
+        precondition(choice.phase == .choice && Set(choice.options) == Set(reverse.options))
+        data.setReviewDirection(.englishToMeaning, for: "learner")
+        data.apply(.first, reviewId: choice.reviewId, token: choice.token)
+        precondition(data.turn!.phase == .compare && data.answers.isEmpty)
+        data.apply(.next, reviewId: choice.reviewId, token: data.turn!.token)
+        precondition(data.turn!.question == "every day" && data.turn!.expectedAnswer == "매일")
+        data.setReviewDirection(.meaningToEnglish, for: "learner")
+        let second = data.turn!
+        precondition(second.question == "매일" && second.expectedAnswer == "every day")
+        precondition(data.applyVoiceScore(10, reviewId: second.reviewId, token: second.token))
+        precondition(data.turn!.score == 10 && data.answers.isEmpty) // first part was revealed
+        data = try JSONDecoder().decode(WidgetReviewData.self, from: JSONEncoder().encode(data))
+        data.replaceDeck(decks[2]) // sign out
+        precondition(!data.setReviewDirection(.englishToMeaning, for: "learner"))
+        data.replaceDeck(decks[3]) // another account
+        precondition(data.reviewDirection == .englishToMeaning)
+        data.replaceDeck(decks[1]) // original account, only one word
+        let single = data.turn!
+        precondition(single.question == "미루다" && single.matchesSpokenAnswer("Postpone.") && single.options.isEmpty)
+        data.apply(.showCard, reviewId: single.reviewId, token: single.token)
+        precondition(data.turn!.phase == .compare)
+    }
+
     static func main() throws {
         checkVoiceTimeline()
         let reference = ReviewPrompt(word: "postpone", definition: "미루다")
@@ -64,6 +108,7 @@ struct WidgetPracticeChecks {
         precondition(!reference.matchesSpokenDefinition("연기하다") && !reference.matchesSpokenDefinition("미루지 않다"))
         precondition(!ReviewPrompt(word: "negative one", definition: "-1").matchesSpokenDefinition("1"))
         let decks = try JSONDecoder().decode([ReviewDeck].self, from: FileHandle.standardInput.readDataToEndOfFile())
+        try checkReviewDirections(decks)
         var data = WidgetReviewData()
         func tap(_ action: ReviewAction) {
             let turn = data.turn!

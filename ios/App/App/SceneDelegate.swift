@@ -30,7 +30,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                   let site = root.bridge?.config.serverURL,
                   let url = URL(string: "/widget-login?voice=1", relativeTo: site)?.absoluteURL else { return }
             let saved = ReviewDeckStore.load()
-            let tapped = saved.turn.flatMap { $0.reviewId == id && $0.token == token ? $0.prompt : nil }
+            let tapped = saved.turn.flatMap { $0.reviewId == id && $0.token == token ? $0.gradingPrompt : nil }
             self.microphoneCard = (id, token, saved.deck?.ownerId, tapped)
             root.webView?.load(URLRequest(url: url))
         }
@@ -50,8 +50,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let refreshed = ReviewDeckStore.load()
         guard microphoneCard?.token == card.token, refreshed.deck?.ownerId == owner,
               let turn = refreshed.turn, turn.phase == .recall, turn.reviewId == card.id,
-              turn.token == card.token || (card.owner == owner && card.prompt?.word == turn.prompt.word &&
-                                           card.prompt?.definition == turn.prompt.definition),
+              turn.token == card.token || (card.owner == owner && card.prompt == turn.gradingPrompt),
               root.presentedViewController == nil else { return false }
         let screen = UIHostingController(rootView: WidgetVoiceReview(requestedID: turn.reviewId, requestedToken: turn.token))
         screen.rootView.onHomeSetupReady = { [weak screen] in

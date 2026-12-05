@@ -68,7 +68,9 @@ export function watchWidgetVoiceConsent(userId, changed) {
     const result = await callPlugin('ReviewWidget', 'getVoiceConsent', { userId });
     if (active && current === version) {
       const available = typeof result?.appleAvailable === 'boolean' ? result.appleAvailable : null;
-      changed(result?.granted === true, widgetVoiceGradingProvider(result), available);
+      const direction = ['englishToMeaning', 'meaningToEnglish'].includes(result?.reviewDirection)
+        && isPluginAvailable('ReviewWidget', 'setWidgetReviewDirection') ? result.reviewDirection : null;
+      changed(result?.granted === true, widgetVoiceGradingProvider(result), available, direction);
     }
   }
   // A native consent sheet can change the setting while the web page is still open.
@@ -89,6 +91,11 @@ export async function revokeWidgetVoiceConsent(userId) {
 
 export async function setVoiceGradeModel(userId, model) {
   const result = await callPlugin('ReviewWidget', 'setVoiceGradeModel', { userId, model });
+  return result?.saved === true;
+}
+
+export async function setWidgetReviewDirection(userId, direction) {
+  const result = await callPlugin('ReviewWidget', 'setWidgetReviewDirection', { userId, direction });
   return result?.saved === true;
 }
 

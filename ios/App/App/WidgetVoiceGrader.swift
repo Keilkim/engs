@@ -111,7 +111,7 @@ final class WidgetVoiceGrader {
     func reconnectHomeMicrophone(for owner: String) async throws -> Bool {
         guard #available(iOS 18, *), eligible(owner), WidgetSpeechCapture.hasPermissions,
               ActivityAuthorizationInfo().areActivitiesEnabled,
-              await WidgetSpeechCapture.prepareKoreanRecognition() else { return false }
+              await WidgetSpeechCapture.prepareRecognition(for: ReviewDeckStore.load().reviewDirection.answerLocale) else { return false }
         try await prepare(ownerID: owner)
         guard eligible(owner) else { throw accountChanged }
         restoreReadiness(for: owner)
@@ -212,7 +212,7 @@ final class WidgetVoiceGrader {
         let answer = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty else { throw Failure("말소리를 듣지 못했어요. 다시 말해 주세요.") }
         activeGrade?.task.cancel()
-        if turn.prompt.matchesSpokenDefinition(answer) {
+        if turn.matchesSpokenAnswer(answer) {
             activeGrade = nil
             return 10
         }
@@ -221,7 +221,8 @@ final class WidgetVoiceGrader {
             try Task.checkCancellation()
             guard isCurrent(turn, owner: ownerID) else { throw accountChanged }
             if VoiceGradeModel.current(for: ownerID) == .apple {
-                return try await LocalWidgetVoiceGrade.score(prompt: turn.prompt, transcript: answer)
+                return try await LocalWidgetVoiceGrade.score(prompt: turn.gradingPrompt, transcript: answer,
+                                                            requiresEnglish: turn.direction == .meaningToEnglish)
             }
             let credential = try await credentialForGrade(turn: turn, owner: ownerID)
             do {
@@ -259,8 +260,10 @@ final class WidgetVoiceGrader {
         request.httpShouldHandleCookies = false
         request.setValue("Bearer " + credential.token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["task": "widget-review-score", "question": turn.prompt.word,
-            "expectedMeaning": turn.prompt.definition, "transcript": answer])
+        var payload = ["task": "widget-review-score", "question": turn.question,
+                       "expectedMeaning": turn.expectedAnswer, "transcript": answer]
+        if turn.direction == .meaningToEnglish { payload["answerLanguage"] = "en" }
+        request.httpBody = try JSONEncoder().encode(payload)
         let result: (Data, URLResponse)
         do {
             result = try await http.data(for: request)

@@ -112,6 +112,7 @@ test('on the web, src/native/index.js loads nothing native', async () => {
   // so no door is left untested.
   const calls = {
     setVoiceGradeModel: async () => assert.equal(await web.setVoiceGradeModel('u1', 'apple'), false),
+    setWidgetReviewDirection: async () => assert.equal(await web.setWidgetReviewDirection('u1', 'meaningToEnglish'), false),
     gradeSpeechOnDevice: async () => assert.deepEqual(await web.gradeSpeechOnDevice('u1', {}), { provider: 'gemini' }),
     practiceMicrophoneAvailable: () => assert.equal(web.practiceMicrophoneAvailable(), false),
     listenForPracticeSpeech: async () => assert.equal(await web.listenForPracticeSpeech('attempt'), null),
