@@ -2,19 +2,28 @@ import { normalizeReadingPosition, parseReadingBookmark, READING_BOOKMARK_TYPE }
 
 // Use an annotation without selection geometry or review data. This works with
 // existing databases and cannot create a flashcard or a document highlight.
-export function createReadingBookmarkStore({ client, captureScope, assertScope }) {
+export function createReadingBookmarkStore({ client, captureScope, assertScope, cache }) {
+  const cacheName = 'recent-reading-bookmark';
+  const remember = (userId, sourceId, bookmark) => {
+    cache?.write(userId, cacheName, { sourceId: String(sourceId), bookmark });
+    return bookmark;
+  };
   const filter = (query, sourceId, userId) => query.eq('source_id', sourceId)
     .eq('user_id', userId).eq('type', 'highlight')
     .ilike('ai_analysis_json', `%"type":"${READING_BOOKMARK_TYPE}"%`);
 
   return {
+    peek(userId, sourceId) {
+      const last = cache?.read(userId, cacheName, null);
+      return last?.sourceId === String(sourceId) ? normalizeReadingPosition(last.bookmark) : null;
+    },
     async load(sourceId) {
       const scope = await captureScope();
-      const { data, error } = await filter(client.from('annotations').select('*'), sourceId, scope.userId)
+      const { data, error } = await filter(client.from('annotations').select('id, ai_analysis_json, created_at'), sourceId, scope.userId)
         .order('created_at', { ascending: false }).limit(1).abortSignal(scope.signal);
       assertScope(scope);
       if (error) throw error;
-      return parseReadingBookmark(data?.[0]);
+      return remember(scope.userId, sourceId, parseReadingBookmark(data?.[0]));
     },
     async save(sourceId, position, existingId) {
       const normalized = normalizeReadingPosition(position);
@@ -35,7 +44,7 @@ export function createReadingBookmarkStore({ client, captureScope, assertScope }
       if (error) throw error;
       const bookmark = parseReadingBookmark(data);
       if (!bookmark) throw new Error('Invalid saved bookmark');
-      return bookmark;
+      return remember(scope.userId, sourceId, bookmark);
     },
     async remove(sourceId) {
       const scope = await captureScope();
@@ -44,6 +53,7 @@ export function createReadingBookmarkStore({ client, captureScope, assertScope }
         .abortSignal(scope.signal);
       assertScope(scope);
       if (error) throw error;
+      remember(scope.userId, sourceId, null);
     },
   };
 }

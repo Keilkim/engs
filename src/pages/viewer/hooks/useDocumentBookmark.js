@@ -4,6 +4,7 @@ import useReadingPosition from '../../../hooks/useReadingPosition';
 import { viewAnchorY, viewSeenY } from '../../../utils/readingBookmark';
 import { latestPosition, resumeTarget } from '../../../utils/resumePosition';
 import { scrollToSpot } from './annotationFocus';
+import { documentBookmarkPosition } from './documentBookmark';
 
 // Before positions were remembered per account, this browser kept only a page number.
 // It still opens there until the first new position replaces it.
@@ -20,16 +21,18 @@ function legacyPagePosition(sourceId) {
  * The document viewer's reading place: the manual bookmark (a sideways swipe on the page,
  * or the header's bookmark button / the B key: saveAtView) plus
  * the automatically remembered page and scroll spot. On opening it goes to `focus`
- * ({ page, y, onArrive }, e.g. a word opened from review) or else to the newer of the
- * remembered spot and the bookmark; from then on it remembers where the learner is.
+ * ({ page, y, onArrive }, e.g. a word opened from review). Home's bookmark link
+ * opens the manual mark. Other entries resume at the most recently saved position.
  */
 export default function useDocumentBookmark({ sourceId, source, containerNode, zoomWrapperRef,
-  scrollContainerRef, zoomScale, currentPage, setCurrentPage, totalPages, focus = null }) {
+  scrollContainerRef, zoomScale, currentPage, setCurrentPage, totalPages, focus = null, preferBookmark = false, homeBookmark = null }) {
   const reading = useReadingBookmark(sourceId);
   const remembered = useReadingPosition(sourceId);
   const { bookmark, ready, settled, save } = reading;
   const { note } = remembered;
   const pages = Math.max(1, totalPages);
+  const originalPages = source?.ocr_data?.sourcePageCount;
+  const bookmarkPages = Number.isInteger(originalPages) ? Math.max(pages, originalPages) : pages;
   const loaded = !!source && String(source.id) === String(sourceId);
 
   // Where to open is decided once, when everything it depends on is known (or has been
@@ -38,9 +41,13 @@ export default function useDocumentBookmark({ sourceId, source, containerNode, z
   // on another page by then has chosen where to read, and nothing is restored over it.
   const [plan, setPlan] = useState({ for: null, target: null });
   const [arrivedFor, setArrivedFor] = useState(null);
-  if (loaded && plan.for !== sourceId && (focus || (settled && remembered.ready))) {
+  // A completed read can report that a bookmark shown on Home has since been removed.
+  const manual = preferBookmark && !ready ? homeBookmark : bookmark;
+  const documentMark = manual?.kind === 'document' ? manual : null;
+  if (loaded && plan.for !== sourceId && (focus || (preferBookmark && ready && documentMark) || (settled && remembered.ready))) {
     const moved = !focus && currentPage !== 0;
-    const latest = latestPosition(bookmark?.kind === 'document' ? bookmark : null, remembered.position);
+    const automatic = remembered.position?.kind === 'document' ? remembered.position : null;
+    const latest = preferBookmark && documentMark ? documentMark : latestPosition(documentMark, automatic);
     setPlan({ for: sourceId, target: focus || (moved ? null : resumeTarget(latest || legacyPagePosition(sourceId))) });
   }
   const planned = plan.for === sourceId;
@@ -71,7 +78,8 @@ export default function useDocumentBookmark({ sourceId, source, containerNode, z
     let frame;
     const arrive = () => {
       frame = requestAnimationFrame(() => {
-        scrollToSpot({ scroller: scrollContainerRef.current, image, y: target.y });
+        const scroller = scrollContainerRef.current || (containerNode.scrollHeight > containerNode.clientHeight ? containerNode : null);
+        scrollToSpot({ scroller, image, y: target.y });
         setArrivedFor(sourceId);
         target.onArrive?.();
       });
@@ -103,7 +111,7 @@ export default function useDocumentBookmark({ sourceId, source, containerNode, z
       if (!scroller) {
         // A page that fits the screen is seen whole. One such page has no progress to
         // show (it would read as "done" the moment it opens), so it records none.
-        note(pages > 1 ? { ...spot, seen: 100, pages } : spot);
+        note(bookmarkPages > 1 ? { ...spot, seen: 100, pages: bookmarkPages } : spot);
         return;
       }
       const rect = image.getBoundingClientRect();
@@ -111,7 +119,7 @@ export default function useDocumentBookmark({ sourceId, source, containerNode, z
       const box = scroller.getBoundingClientRect();
       const view = { imageTop: rect.top, imageHeight: rect.height,
         scrollerTop: box.top, scrollerHeight: scroller.clientHeight || box.height };
-      note({ ...spot, y: viewAnchorY(view), seen: viewSeenY(view), pages });
+      note({ ...spot, y: viewAnchorY(view), seen: viewSeenY(view), pages: bookmarkPages });
     };
     measure();
     if (!scroller) return undefined;
@@ -123,30 +131,18 @@ export default function useDocumentBookmark({ sourceId, source, containerNode, z
       image?.removeEventListener('load', measure);
       scroller.removeEventListener('scroll', measure);
     };
-  }, [arrived, zoomScale, currentPage, pages, note, scrollContainerRef, zoomWrapperRef, containerNode]);
+  }, [arrived, zoomScale, currentPage, pages, bookmarkPages, note, scrollContainerRef, zoomWrapperRef, containerNode]);
 
-  const saveAtPoint = useCallback((_clientX, clientY) => {
+  const saveBookmark = useCallback((clientY) => {
     if (zoomScale > 1 || !ready) return;
-    const rect = zoomWrapperRef.current?.getBoundingClientRect();
-    if (!rect?.height) return;
-    const y = Math.max(0, Math.min(100, (clientY - rect.top) / rect.height * 100));
-    save({ kind: 'document', page: currentPage, y });
-  }, [zoomScale, ready, currentPage, save, zoomWrapperRef]);
-
-  // The button / B key: the spot that restoring would bring back to this same view
-  // (the line a fifth of the way down). A page seen whole is bookmarked at its top.
-  const saveAtView = useCallback(() => {
-    if (zoomScale > 1 || !ready) return;
-    const image = zoomWrapperRef.current?.querySelector('img');
-    const rect = image?.getBoundingClientRect();
-    if (!rect?.height) return;
-    const scroller = scrollContainerRef.current;
-    const box = scroller?.getBoundingClientRect() || { top: 0, bottom: window.innerHeight, height: window.innerHeight };
-    const whole = rect.top >= box.top && rect.bottom <= box.bottom;
-    const y = whole ? 0 : viewAnchorY({ imageTop: rect.top, imageHeight: rect.height,
-      scrollerTop: box.top, scrollerHeight: scroller?.clientHeight || box.height });
-    save({ kind: 'document', page: currentPage, y });
-  }, [zoomScale, ready, currentPage, save, zoomWrapperRef, scrollContainerRef]);
+    const image = zoomWrapperRef.current?.querySelector('img')?.getBoundingClientRect();
+    const box = (scrollContainerRef.current || containerNode)?.getBoundingClientRect();
+    const viewport = box && { top: Math.max(0, box.top), bottom: Math.min(window.innerHeight, box.bottom) };
+    const position = documentBookmarkPosition({ page: currentPage, pages: bookmarkPages, image, viewport, clientY });
+    if (position) save(position);
+  }, [zoomScale, ready, currentPage, bookmarkPages, save, zoomWrapperRef, scrollContainerRef, containerNode]);
+  const saveAtPoint = useCallback((_clientX, clientY) => saveBookmark(clientY), [saveBookmark]);
+  const saveAtView = useCallback(() => saveBookmark(), [saveBookmark]);
 
   return { ...reading, saveAtPoint, saveAtView };
 }

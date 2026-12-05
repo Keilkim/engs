@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPositionRecorder, isFinishedVideo, latestPosition, readingProgress, resumeTarget } from './resumePosition.js';
+import { createPositionRecorder, isFinishedVideo, latestPosition, navigationBookmark, readingProgress, resumeTarget } from './resumePosition.js';
 
 const at = (iso, position) => ({ ...position, savedAt: iso });
+
+test('Home hands off an exact bookmark only for the active account and requested source', () => {
+  const position = { kind: 'video', time: 598, duration: 600 };
+  const handoff = { userId: 'A', sourceId: 42, position };
+  assert.deepEqual(navigationBookmark(handoff, 'A', '42'), position);
+  assert.equal(navigationBookmark(handoff, 'B', '42'), null);
+  assert.equal(navigationBookmark(handoff, 'A', '37'), null);
+  assert.equal(navigationBookmark(handoff, null, '42'), null);
+  assert.equal(navigationBookmark({ ...handoff, position: { kind: 'video', time: -1 } }, 'A', '42'), null);
+});
 
 test('the more recently saved of the bookmark and the automatic position wins', () => {
   const bookmark = at('2026-11-20T10:00:00Z', { kind: 'video', time: 30 });

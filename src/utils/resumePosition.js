@@ -1,5 +1,13 @@
 // Where to pick a source back up, from the automatically remembered position and
 // the learner's own bookmark. Pure, so the viewers, Home and the tests share one rule.
+import { normalizeReadingPosition } from './readingBookmark.js';
+
+/** A bookmark passed from Home is usable only for the same account and source. */
+export function navigationBookmark(handoff, userId, sourceId) {
+  if (!userId || !handoff || handoff.userId !== userId || sourceId == null
+      || handoff.sourceId == null || String(handoff.sourceId) !== String(sourceId)) return null;
+  return normalizeReadingPosition(handoff.position);
+}
 
 // The last few seconds of a video (credits, end cards) count as watched to the end.
 // Short clips get a proportionally smaller tail, so a 20-second clip is not "done" at 10s.

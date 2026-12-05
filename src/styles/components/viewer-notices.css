@@ -128,3 +128,43 @@
 .embed-video-view .open-original-btn:active {
   transform: scale(0.98);
 }
+
+.embed-progress-bookmark {
+  width: 100%;
+  max-width: 420px;
+  font-size: var(--font-sm);
+}
+
+.embed-progress-bookmark summary {
+  padding: 12px 0;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.embed-progress-bookmark form,
+.embed-progress-bookmark label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.embed-progress-bookmark form {
+  flex-wrap: wrap;
+}
+
+.embed-progress-bookmark input,
+.embed-progress-bookmark button {
+  min-height: 44px;
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-base);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.embed-progress-bookmark input {
+  width: 5.5em;
+  font-size: max(16px, 1em);
+}

@@ -12,6 +12,7 @@ import { shelfRelativeTime } from '../../services/shelf';
 import useDiscoveryShelf from '../../hooks/useDiscoveryShelf';
 import DiscoverShelf, { ShelfSkeletonRow } from '../../components/discover/DiscoverShelf';
 import useHomeLibrary from './useHomeLibrary';
+import useRecentBookmark from './useRecentBookmark';
 import useLibrarySearch, { searchLibrary } from './useLibrarySearch';
 import useContentSearch from './useContentSearch';
 import SearchResults from './SearchResults';
@@ -40,6 +41,7 @@ function onIdle(work, timeout = 2000) {
 
 export default function Home() {
   const { user } = useAuth();
+  const userId = user?.id;
   const navigate = useNavigate();
   // Paints from the per-account cache, then revalidates quietly. Review has its
   // own state: its entry must not wait on (or vanish with) the source list.
@@ -117,6 +119,17 @@ export default function Home() {
     )[0];
   }, [sources]);
 
+  const { bookmark: recentBookmark, progress: recentProgress } = useRecentBookmark(
+    userId, recentSource?.id, positions[recentSource?.id],
+  );
+
+  function openRecentSource() {
+    const path = recentSource.type === 'youtube' ? 'youtube' : 'viewer';
+    navigate(`/${path}/${recentSource.id}?resume=bookmark`, { state: {
+      resumeBookmark: recentBookmark ? { userId, sourceId: recentSource.id, position: recentBookmark } : null,
+    } });
+  }
+
   function openSource(source) {
     if (source.type === 'youtube') {
       navigate(`/youtube/${source.id}`);
@@ -169,7 +182,6 @@ export default function Home() {
   }, []);
 
   // With cards due, read today's first batch while Home is idle, so 'n개 복습 시작' opens on a card.
-  const userId = user?.id;
   const hasDue = reviewCount > 0;
   useEffect(() => (userId && hasDue ? onIdle(() => warmReviewStart(userId)) : undefined), [userId, hasDue]);
 
@@ -271,14 +283,19 @@ export default function Home() {
         )}
         {!loading && recentSource && (
           <section className="continue-section" aria-label={t('home.continueLearning') || '이어서 보기'}>
-            <button className="continue-card" {...pressToWarm(recentSource)} onClick={() => openSource(recentSource)}>
+            <button className="continue-card" {...pressToWarm(recentSource)} onClick={openRecentSource}>
               <span className="continue-thumb" data-type={recentSource.type}>
                 <SourcePreview source={recentSource} />
-                <ReadingProgressBar position={positions[String(recentSource.id)]} className="on-thumbnail" announce />
+                <ReadingProgressBar progress={recentProgress} className="on-thumbnail" />
               </span>
               <span className="continue-text">
                 <span className="continue-title">{recentSource.title || '제목 없음'}</span>
-                <TranslatableText className="continue-cta" textKey="home.pickUp">Pick up where you left off</TranslatableText>
+                <span className="continue-detail">
+                  {recentProgress != null && <span className="continue-percent">
+                    {recentBookmark ? '북마크' : '마지막 위치'} {Math.round(recentProgress * 1000) / 10}%
+                  </span>}
+                  <TranslatableText className="continue-cta" textKey="home.pickUp">Pick up where you left off</TranslatableText>
+                </span>
               </span>
             </button>
           </section>

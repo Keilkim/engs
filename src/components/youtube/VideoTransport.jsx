@@ -65,8 +65,8 @@ export default function VideoTransport({
   const bookmark = reading.bookmark?.kind === 'video' ? reading.bookmark : null;
   const atBookmark = !!bookmark && Math.abs(bookmark.time - currentTime) < 1;
   const toggleBookmarkHere = useCallback(
-    () => (atBookmark ? reading.remove() : reading.save({ kind: 'video', time: currentTime })),
-    [atBookmark, reading, currentTime],
+    () => (atBookmark ? reading.remove() : reading.save({ kind: 'video', time: currentTime, duration })),
+    [atBookmark, reading, currentTime, duration],
   );
   const timePress = useLongPress({ disabled: !reading.ready, onLongPress: toggleBookmarkHere });
 

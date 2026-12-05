@@ -6,8 +6,32 @@ import '../../../styles/components/viewer-notices.css';
 // note above the player says plainly what this source can and cannot do (with
 // the details one tap away), with the way out to the host app right under it,
 // both seen before the tall vertical frame.
-export default function EmbedVideoView({ media, title }) {
+export default function EmbedVideoView({ media, title, readingBookmark }) {
   const [showDetails, setShowDetails] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState(null);
+  const { bookmark, ready, save, remove } = readingBookmark;
+  const savedPercent = bookmark?.kind === 'progress' ? bookmark.percent : null;
+
+  async function updateBookmark(position) {
+    if (!ready || saving) return;
+    setSaving(true);
+    try {
+      if (position) await save(position);
+      else {
+        await remove();
+        setDraft(null);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function submitBookmark(event) {
+    event.preventDefault();
+    const input = event.currentTarget.elements.namedItem('percent');
+    if (input.validity.valid) void updateBookmark({ kind: 'progress', percent: input.valueAsNumber });
+  }
   // The host's player fills in on its own schedule (or never, for a private
   // post); until it loads, a line in the frame says what is coming.
   const [loadedUrl, setLoadedUrl] = useState(null);
@@ -40,6 +64,22 @@ export default function EmbedVideoView({ media, title }) {
       <a href={media.canonicalUrl} target="_blank" rel="noopener noreferrer" className="open-original-btn">
         {media.label}에서 열기
       </a>
+      <details className="embed-progress-bookmark">
+        <summary>{savedPercent === null ? '진도 북마크 추가' : `진도 북마크 · ${savedPercent}%`}</summary>
+        <form onSubmit={submitBookmark} aria-busy={saving}>
+          <label>본 지점
+            <input name="percent" type="number" inputMode="numeric" min="0" max="100" step="1" required
+              placeholder="0–100" value={draft ?? savedPercent ?? ''} onChange={event => setDraft(event.target.value)}
+              disabled={!ready || saving}
+              aria-label="본 지점 (0~100%)" />
+            %
+          </label>
+          <button type="submit" disabled={!ready || saving}>저장</button>
+          {savedPercent !== null && (
+            <button type="button" disabled={!ready || saving} onClick={() => updateBookmark(null)}>삭제</button>
+          )}
+        </form>
+      </details>
       <div className="embed-video-frame" data-provider={media.provider}>
         <p className="embed-video-placeholder" aria-hidden={loaded}>
           {media.label} 플레이어를 불러오는 중이에요

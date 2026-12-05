@@ -1,5 +1,6 @@
 import { useState, useEffect, useEffectEvent, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../contexts/AuthContext';
 import YouTube from 'react-youtube';
 import { VideoViewerSkeleton } from '../../components/ViewerSkeleton';
 import ViewerHeader from '../../components/ViewerHeader';
@@ -24,7 +25,7 @@ import { buildPauseChunks } from '../../utils/pauseChunker';
 import { wordForm } from '../../utils/wordForms';
 import useReadingBookmark from '../../hooks/useReadingBookmark';
 import useReadingPosition from '../../hooks/useReadingPosition';
-import { latestPosition, resumeTarget } from '../../utils/resumePosition';
+import { latestPosition, navigationBookmark, resumeTarget } from '../../utils/resumePosition';
 import { safeJsonParse } from '../../utils/errors';
 import VideoTransport from '../../components/youtube/VideoTransport';
 import FirstHint from '../../components/FirstHint';
@@ -271,6 +272,9 @@ function VideoSourceViewer({ id }) {
   // start at its scene and let the word glow once, instead of the remembered spot.
   const [searchParams, setSearchParams] = useSearchParams();
   const [focusId] = useState(() => searchParams.get('focus'));
+  const resumeBookmark = searchParams.get('resume') === 'bookmark';
+  const handoff = useLocation().state?.resumeBookmark;
+  const { user } = useAuth();
   const [focusShown, setFocusShown] = useState(false);
   const markFocusShown = useCallback(() => setFocusShown(true), []);
   const {
@@ -501,35 +505,40 @@ function VideoSourceViewer({ id }) {
     if (!transportIsPlaying) flushPosition();
   }, [transportIsPlaying, flushPosition]);
 
-  // Open at the focused word's line, else at the newer of the remembered spot and the
-  // bookmark (a video watched to the end starts over). A ?focus= word is looked up among
-  // the saved words first, so the player being ready sooner never skips it; a learner who
-  // already played or moved the video keeps their own place.
+  // A focused word opens its line. Home's bookmark opens the exact marked second;
+  // ordinary opens use the latest spot and restart a finished video.
   const learnerStarted = transportIsPlaying || displayTime > 1;
   useEffect(() => {
     if (!player.isReady || String(source?.id) !== String(id) || restoredBookmarkFor.current === id) return;
     if (focusId && annotationsFor !== id) return;
     const duration = player.duration || source?.youtube_data?.duration;
     const seek = time => handleSeek(duration > 0 ? Math.min(time, duration) : time);
-    const clearFocus = () => {
-      if (focusId) setSearchParams(params => { params.delete('focus'); return params; }, { replace: true });
+    const clearRequest = () => {
+      if (focusId || resumeBookmark) setSearchParams(params => {
+        params.delete('focus');
+        if (resumeBookmark) params.delete('resume');
+        return params;
+      }, { replace: true });
     };
     if (focus) {
       restoredBookmarkFor.current = id;
       const row = rows.find(item => item.start <= focus.time && focus.time < item.end);
       seek(row ? row.start : focus.time);
-      clearFocus();
+      clearRequest();
       return;
     }
-    if (!learnerStarted && (!readingBookmark.settled || !remembered.ready)) return;
+    const mark = resumeBookmark && !readingBookmark.ready
+      ? navigationBookmark(handoff, user?.id, id) : readingBookmark.bookmark;
+    const bookmark = mark?.kind === 'video' ? mark : null;
+    const exact = resumeBookmark && bookmark;
+    if (!learnerStarted && (!readingBookmark.settled || (!exact && !remembered.ready))) return;
     restoredBookmarkFor.current = id;
-    clearFocus();
+    clearRequest();
     if (learnerStarted) return;
-    const bookmark = readingBookmark.bookmark?.kind === 'video' ? readingBookmark.bookmark : null;
-    const target = resumeTarget(latestPosition(bookmark, remembered.position));
-    if (target) seek(target.time);
-  }, [id, source?.id, source?.youtube_data?.duration, readingBookmark.settled, readingBookmark.bookmark,
-    remembered.ready, remembered.position, focus, focusId, annotationsFor, learnerStarted, rows, player.isReady,
+    const target = exact || resumeTarget(latestPosition(bookmark, remembered.position));
+    if (target?.kind === 'video') seek(target.time);
+  }, [id, source?.id, source?.youtube_data?.duration, readingBookmark.settled, readingBookmark.ready, readingBookmark.bookmark,
+    remembered.ready, remembered.position, focus, focusId, resumeBookmark, handoff, user?.id, annotationsFor, learnerStarted, rows, player.isReady,
     player.duration, handleSeek, setSearchParams]);
 
   // Press start → pause playback (engine or video) only if playing. Captions

@@ -7,8 +7,7 @@ import './reading-progress.css';
  * or nothing has been read yet. `announce` adds the number for screen readers
  * (inside a button whose text is read out); otherwise it is decorative.
  */
-export default function ReadingProgressBar({ position, className = '', announce = false }) {
-  const progress = readingProgress(position);
+export default function ReadingProgressBar({ position, progress = readingProgress(position), className = '', announce = false }) {
   if (!(progress > 0)) return null;
   return (
     <span className={`reading-progress ${className}`.trim()} style={{ '--progress': progress }}

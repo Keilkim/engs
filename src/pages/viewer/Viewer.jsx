@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { deleteSource } from '../../services/source';
 import { deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
 import WordQuickMenu from '../../components/modals/WordQuickMenu';
@@ -20,6 +20,8 @@ import ImportNotices from './components/ImportNotices';
 import { classifyMediaUrl } from '../../lib/mediaUrl';
 import { getMobileSafeAreaBottom } from '../../utils/positioning';
 import useDocumentBookmark from './hooks/useDocumentBookmark';
+import { useAuth } from '../../contexts/AuthContext';
+import { navigationBookmark } from '../../utils/resumePosition';
 import { annotationSpot, FOCUS_HIGHLIGHT_MS } from './hooks/annotationFocus';
 import { useViewTransform, MIN_ZOOM, MAX_ZOOM } from './hooks/useViewTransform';
 import { lineRects } from './components/selectionLines';
@@ -52,6 +54,8 @@ export default function Viewer() {
 
 function SourceViewer({ id }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useAuth();
 
   // Source data (from custom hook)
   const {
@@ -198,6 +202,8 @@ const zoomOrigin = { x: 0, y: 0 };
   const readingBookmark = useDocumentBookmark({
     sourceId: id, source, containerNode, zoomWrapperRef, scrollContainerRef,
     zoomScale, currentPage, setCurrentPage, totalPages, focus,
+    preferBookmark: searchParams.get('resume') === 'bookmark',
+    homeBookmark: navigationBookmark(location.state?.resumeBookmark, user?.id, id),
   });
 
   // The first document opened: one note beside the page on what its gestures do,
@@ -926,7 +932,7 @@ const zoomOrigin = { x: 0, y: 0 };
           </div>
         )}
         {embedMedia ? (
-          <EmbedVideoView media={embedMedia} title={source.title} />
+          <EmbedVideoView key={id} media={embedMedia} title={source.title} readingBookmark={readingBookmark} />
         ) : (
           <ImageContentView
             source={source}

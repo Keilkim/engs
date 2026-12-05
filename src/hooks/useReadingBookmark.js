@@ -48,7 +48,8 @@ export default function useReadingBookmark(sourceId) {
       if (generation.current === token) {
         setState({ sourceId, bookmark: next, ready: true });
         toast.show({ tone: 'success', key: 'bookmark',
-          message: position ? '북마크를 저장했어요. 다음에 여기서 이어 볼게요.' : '북마크를 삭제했어요.' });
+          message: !position ? '북마크를 삭제했어요.' : position.kind === 'progress'
+            ? `${position.percent}%에 북마크를 저장했어요.` : '북마크를 저장했어요. 다음에 여기서 이어 볼게요.' });
       }
     } catch {
       if (generation.current === token) toast.show({ tone: 'error', key: 'bookmark', message: '북마크를 변경하지 못했어요. 다시 시도해 주세요.' });

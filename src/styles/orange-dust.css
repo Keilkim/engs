@@ -248,10 +248,14 @@ button:not(:disabled):active { transform: scale(.98); }
    in a row too short even for that the line under it gives way. The thresholds are
    the title's two lines (or one) plus the gap and that line, at each title size. */
 .continue-text { container: continue-text / size; align-self: stretch; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; overflow: hidden; }
+.continue-text:has(.continue-percent) { min-height: 68px; gap: 2px; }
+.continue-detail { flex: none; }
+.continue-percent { display: block; color: var(--color-text); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1.45; }
 .continue-title { font-family: var(--font-display); color: var(--color-text); font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.02em; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; }
 .continue-cta { display: block; font-size: 12px; line-height: 1.6; color: var(--color-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* After the title's own rule, so the short-row clamp wins. */
 @container continue-text (max-height: 74px) { .continue-title { -webkit-line-clamp: 1; } }
+@container continue-text (max-height: 95px) { .continue-text:has(.continue-percent) > .continue-title { -webkit-line-clamp: 1; } }
 @container continue-text (max-height: 50px) { .continue-cta { display: none; } }
 .curiosity-card { padding: 0 var(--home-inset); display: flex; align-items: center; gap: 18px; }
 .curiosity-card .overview-symbol { color: var(--color-success); width: 44px; height: 44px; font-size: 25px; }

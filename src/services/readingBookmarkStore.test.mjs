@@ -9,7 +9,12 @@ function fixture() {
   let nextId = 1;
   let failure = false;
   let afterQuery;
+  const cache = new Map();
   const store = createReadingBookmarkStore({
+    cache: {
+      read: (user, name) => cache.get(user + name),
+      write: (user, name, value) => cache.set(user + name, value),
+    },
     captureScope: async () => ({ userId }),
     assertScope: scope => { if (scope.userId !== userId) throw new Error('Account changed'); },
     client: { from(table) {
@@ -63,6 +68,17 @@ test('video and document bookmarks survive a reload and replace the saved positi
   await store.remove(1);
   assert.equal(await store.load(1), null);
   assert.deepEqual(await store.load(2), document);
+});
+
+test('the most recent confirmed mark remains available offline only for its own account and source', async () => {
+  const f = fixture();
+  const position = { kind: 'progress', percent: 0 };
+  await f.store.save(5, position);
+  assert.deepEqual(f.store.peek('a', '5'), position);
+  assert.equal(f.store.peek('a', 6), null);
+  assert.equal(f.store.peek('b', 5), null);
+  await f.store.remove(5);
+  assert.equal(f.store.peek('a', 5), null);
 });
 
 test('load, update, and delete stay scoped to the current account and source', async () => {

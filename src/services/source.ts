@@ -85,6 +85,32 @@ export interface SourceListRow {
 
 export const SOURCE_LIST_COLUMNS = 'id, title, type, pinned, created_at, last_accessed, file_path, video_id:youtube_data->>video_id';
 
+// Older manual bookmarks predate stored lengths. Normally the scalar metadata
+// provides the length without transferring any page images, OCR words or captions.
+export async function getBookmarkDimensions(sourceId: string | number, kind: string, rememberedPages?: number) {
+  const scope = await captureSessionScope();
+  const { data, error } = await supabase.from('sources')
+    .select('duration:youtube_data->>duration, page_count:ocr_data->>sourcePageCount, last_page:ocr_data->pages->-1->>pageIndex')
+    .eq('id', sourceId).eq('user_id', scope.userId).abortSignal(scope.signal).maybeSingle();
+  assertSessionScope(scope);
+  if (error) throw error;
+  const row = data as { duration?: string, page_count?: string, last_page?: string } | null;
+  let pages = Number(row?.page_count) || (row?.last_page != null ? Number(row.last_page) + 1 : rememberedPages);
+  if (data && kind === 'document' && pages == null) {
+    // Pre-OCR imports stored their only page count in the serialized page array.
+    // A null array is the viewer's single-image format (including URL screenshots).
+    const legacy = await supabase.from('sources').select('pages')
+      .eq('id', sourceId).eq('user_id', scope.userId).abortSignal(scope.signal).maybeSingle();
+    assertSessionScope(scope);
+    if (legacy.error) throw legacy.error;
+    if (legacy.data) {
+      const images = legacy.data.pages == null ? [] : JSON.parse(legacy.data.pages);
+      if (Array.isArray(images)) pages = Math.max(1, images.length);
+    }
+  }
+  return { pages, duration: Number(row?.duration) || undefined };
+}
+
 // Home and the discovery shelf ask for the list at the same moment; one request serves both.
 let listing: { userId: string; withThumbnails: boolean; promise: Promise<SourceListRow[]> } | null = null;
 

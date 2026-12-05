@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bookmarkScrollDelta, BOOKMARK_VIEW_OFFSET } from './readingBookmark.js';
+import { bookmarkProgress, bookmarkScrollDelta, BOOKMARK_VIEW_OFFSET, normalizeReadingPosition } from './readingBookmark.js';
+
+test('manual progress uses the exact bookmark line or second, including one-page sources and closing seconds', () => {
+  assert.equal(bookmarkProgress({ kind: 'document', page: 1, y: 50, seen: 100, pages: 4 }), 0.375);
+  assert.equal(bookmarkProgress({ kind: 'document', page: 0, y: 50 }, { pages: 1 }), 0.5);
+  assert.equal(bookmarkProgress({ kind: 'document', page: 0, y: 0 }), null);
+  assert.equal(bookmarkProgress({ kind: 'document', page: 2, y: 50 }, { pages: 2 }), null);
+  assert.equal(bookmarkProgress({ kind: 'video', time: 595 }, { duration: 600 }), 595 / 600);
+  assert.equal(bookmarkProgress({ kind: 'video', time: 0, duration: 120 }), 0);
+  assert.equal(bookmarkProgress({ kind: 'video', time: 15 }), null);
+});
+
+test('embedded video percentage survives normalization including either endpoint', () => {
+  for (const percent of [0, 42, 100]) {
+    const position = { kind: 'progress', percent };
+    assert.deepEqual(normalizeReadingPosition(position), position);
+    assert.equal(bookmarkProgress(position), percent / 100);
+  }
+  for (const percent of [-1, 101, '50', NaN]) {
+    assert.equal(normalizeReadingPosition({ kind: 'progress', percent }), null);
+  }
+});
 
 test('restoring a bookmark leaves room above it instead of pinning it to the top edge', () => {
   // Page image starts 40px below the scroller top and is 2000px tall; the bookmark is halfway down.
