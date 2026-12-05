@@ -10,6 +10,42 @@ enum WidgetPalette {
     })
 }
 
+private struct VoiceSendingLabel: View {
+    let status: String
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        VoiceSendPlane()
+            .frame(width: 34, height: 34)
+            .foregroundStyle(Color.primary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(0.36) : Color.primary.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+            .accessibilityLabel(Text(verbatim: status))
+    }
+}
+
+private struct VoiceSendToggleStyle: ToggleStyle {
+    let state: VoiceCaptureStatus.State
+
+    func makeBody(configuration: Configuration) -> some View {
+        if configuration.isOn {
+            VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel)
+        } else {
+            VStack(spacing: 3) {
+                Label(state.statusLabel, systemImage: state == .readyToSend ? "checkmark" : state.symbol)
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                configuration.label
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: state.buttonLabel))
+            .accessibilityValue(Text(verbatim: state.statusLabel))
+        }
+    }
+}
+
 struct ReviewCardView: View {
     let snapshot: ReviewSnapshot
     @Environment(\.widgetFamily) private var family
@@ -165,11 +201,6 @@ struct ReviewCardView: View {
                     .lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
             }
             if state.isActive {
-                if state.canSend {
-                    Label(state.statusLabel, systemImage: state == .readyToSend ? "checkmark" : state.symbol)
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                }
                 microphoneButton(turn, state: state)
             } else {
                 HStack(spacing: 4) {
@@ -189,24 +220,23 @@ struct ReviewCardView: View {
                 // A disabled control can leave its tap to the widget's default app link.
                 Button(intent: RefreshVoiceStatusIntent()) {
                     if state.isSubmitting {
-                        VoiceSendPlane()
-                            .frame(width: 34, height: 34)
-                            .foregroundStyle(Color.primary)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(0.36) : Color.primary.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(Rectangle())
-                            .accessibilityLabel(Text(verbatim: state.statusLabel))
+                        VoiceSendingLabel(status: state.statusLabel)
                     } else {
                         voiceLabel(state.buttonLabel, symbol: state.symbol)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("현재 상태를 다시 확인해요")
-            } else if state != .needsSetup && (state.canSend || VoiceCaptureStatus.voiceEnabledForCurrentDeck) {
-                Button(intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: state.canSend,
-                    attemptID: state.canSend ? VoiceCaptureStatus.attemptID(for: turn) : nil)) {
-                    voiceLabel(state.buttonLabel, symbol: state.canSend ? "paperplane.fill" : state.symbol, emphasized: state.canSend)
+            } else if state.canSend {
+                // WidgetKit can show the toggle's submitted appearance before the intent reloads the timeline.
+                Toggle(isOn: false, intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token,
+                    stopOnly: true, attemptID: VoiceCaptureStatus.attemptID(for: turn))) {
+                    voiceLabel(state.buttonLabel, symbol: "paperplane.fill", emphasized: true)
+                }
+                .toggleStyle(VoiceSendToggleStyle(state: state))
+            } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
+                Button(intent: WidgetRecordIntent(turn)) {
+                    voiceLabel(state.buttonLabel, symbol: state.symbol)
                 }
                 .buttonStyle(.plain)
             } else {
