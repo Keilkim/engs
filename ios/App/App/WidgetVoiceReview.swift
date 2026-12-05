@@ -64,9 +64,6 @@ struct WidgetVoiceReview: View {
                             Text(score >= WidgetReviewData.passingVoiceScore ? "뜻을 기억했어요" : "다시 복습해요")
                                 .foregroundStyle(.secondary)
                             Button("다음 카드") { nextCard() }.buttonStyle(.borderedProminent).tint(orange)
-                        } else if !LocalWidgetVoiceGrade.isAvailable {
-                            Text(WidgetVoiceGrader.unavailableMessage)
-                                .multilineTextAlignment(.center).foregroundStyle(.secondary)
                         } else if consent && homeRecordingSupported {
                             Button("홈 화면 말하기 설정") { configure() }.buttonStyle(.borderedProminent).tint(orange)
                             if !WidgetSpeechCapture.hasPermissions || !liveActivitiesEnabled {
@@ -87,10 +84,10 @@ struct WidgetVoiceReview: View {
                             }
                         } else {
                             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
-                            Text("이 iPhone에서 말한 뜻을 글로 바꾸고 Apple Intelligence로 10점 만점으로 채점해요.")
+                            Text("말한 뜻은 iPhone에서 글로 바꿔요. 문제와 정답, 인식된 답변 텍스트를 Google Gemini에 보내 10점 만점으로 채점해요.")
                                 .multilineTextAlignment(.center)
                             Button(homeRecordingSupported ? "동의하고 설정하기" : "동의하고 말하기") {
-                                guard let ownerID else { return }
+                                guard let ownerID, isCurrent(turn) else { return }
                                 WidgetVoiceConsent.grant(for: ownerID)
                                 consent = true
                                 configure()
@@ -105,6 +102,12 @@ struct WidgetVoiceReview: View {
         .padding(20)
         .onAppear(perform: openCard)
         .onDisappear(perform: stopSession)
+        .onReceive(NotificationCenter.default.publisher(for: .widgetVoiceConsentRevoked)) { note in
+            guard let ownerID, note.object as? String == ownerID else { return }
+            stopSession()
+            consent = false
+            homeReady = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             stopSession()
         }
@@ -174,20 +177,13 @@ struct WidgetVoiceReview: View {
         ownerID = id
         turn = current
         consent = WidgetVoiceConsent.isGranted(for: id)
-        VoiceCaptureStatus.localGradingReady = LocalWidgetVoiceGrade.isAvailable
         if consent { configure() }
     }
 
     private func configure() {
-        guard let ownerID, consent, settingUp == nil else { return }
+        guard let ownerID, consent, WidgetVoiceConsent.isGranted(for: ownerID), let turn, isCurrent(turn), settingUp == nil else { return }
         message = nil
         VoiceCaptureStatus.enabledOwner = ownerID
-        VoiceCaptureStatus.localGradingReady = LocalWidgetVoiceGrade.isAvailable
-        guard VoiceCaptureStatus.localGradingReady else {
-            VoiceCaptureStatus.readyOwner = nil
-            WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
-            return
-        }
         settingUp = Task { @MainActor in
             defer { settingUp = nil }
             guard await WidgetSpeechCapture.requestPermissions() else {
@@ -203,12 +199,18 @@ struct WidgetVoiceReview: View {
                 message = "홈 화면에서 녹음하려면 iPhone 설정에서 Orange Dust의 실시간 현황을 켜 주세요."
                 return
             }
-            guard VoiceCaptureStatus.enabledOwner == ownerID, let turn, isCurrent(turn) else { return }
-            if homeRecordingSupported {
-                VoiceCaptureStatus.readyOwner = ownerID
-                homeReady = true
-                WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
-            } else { begin() }
+            do {
+                try await WidgetVoiceGrader.shared.prepare(ownerID: ownerID)
+                try Task.checkCancellation()
+                guard WidgetVoiceConsent.isGranted(for: ownerID), VoiceCaptureStatus.enabledOwner == ownerID, isCurrent(turn) else { return }
+                if homeRecordingSupported {
+                    VoiceCaptureStatus.readyOwner = ownerID
+                    homeReady = true
+                    WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+                } else { begin() }
+            } catch {
+                if !Task.isCancelled { message = error.localizedDescription }
+            }
         }
     }
 
@@ -219,7 +221,7 @@ struct WidgetVoiceReview: View {
     }
 
     private func begin() {
-        guard let turn, consent, isCurrent(turn) else {
+        guard let turn, let ownerID, consent, WidgetVoiceConsent.isGranted(for: ownerID), isCurrent(turn) else {
             message = "카드가 바뀌었어요. 위젯에서 현재 단어를 확인해 주세요."
             return
         }

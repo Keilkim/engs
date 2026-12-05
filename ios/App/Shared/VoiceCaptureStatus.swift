@@ -13,22 +13,22 @@ enum VoiceCaptureStatus {
     }
 
     private static var defaults: UserDefaults? { UserDefaults(suiteName: ReviewDeckStore.appGroup) }
-    private static let key = "widgetVoice.capture"
+    private static let key = "widgetVoice.gemini.capture"
     static var enabledOwner: String? {
-        get { defaults?.string(forKey: "widgetVoice.owner") }
-        set { defaults?.set(newValue, forKey: "widgetVoice.owner") }
+        get { defaults?.string(forKey: "widgetVoice.gemini.owner") }
+        set { defaults?.set(newValue, forKey: "widgetVoice.gemini.owner") }
+    }
+    static var credentialExpiry: Date? {
+        get { defaults?.object(forKey: "widgetVoice.gemini.expiry") as? Date }
+        set { defaults?.set(newValue, forKey: "widgetVoice.gemini.expiry") }
     }
     static var readyOwner: String? {
-        get { defaults?.string(forKey: "widgetVoice.readyOwner") }
-        set { defaults?.set(newValue, forKey: "widgetVoice.readyOwner") }
-    }
-    static var localGradingReady: Bool {
-        get { defaults?.bool(forKey: "widgetVoice.localGradingReady") == true }
-        set { defaults?.set(newValue, forKey: "widgetVoice.localGradingReady") }
+        get { defaults?.string(forKey: "widgetVoice.gemini.readyOwner") }
+        set { defaults?.set(newValue, forKey: "widgetVoice.gemini.readyOwner") }
     }
     static var canRecordFromWidget: Bool {
         guard let owner = enabledOwner, owner == readyOwner, owner == ReviewDeckStore.load().deck?.ownerId else { return false }
-        return localGradingReady
+        return (credentialExpiry?.timeIntervalSinceNow ?? 0) > 45
     }
 
     private static func snapshot(for turn: WidgetTurn) -> Snapshot? {
@@ -44,7 +44,9 @@ enum VoiceCaptureStatus {
         if let item = snapshot(for: turn), [.preparing, .listening, .grading].contains(item.state) {
             return item.date.addingTimeInterval(91)
         }
-        return nil
+        guard turn.phase == .recall, let expiry = credentialExpiry,
+              expiry.timeIntervalSinceNow > 45 else { return nil }
+        return expiry.addingTimeInterval(-44)
     }
     static func set(_ state: State, turn: WidgetTurn, message: String? = nil) {
         let item = Snapshot(id: turn.reviewId, token: turn.token, state: state, message: message, date: Date())

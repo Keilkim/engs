@@ -12,7 +12,7 @@ import { supabase } from '../services/supabase';
 import { getUserSetting, USER_SETTINGS_KEYS } from '../services/settings.js';
 import { localDateString } from '../utils/dateUtils';
 import { todayProgress, widgetBatches } from './deck.js';
-import { callPlugin, isPluginAvailable, loadPlugin, widgetVoiceUsesCloudFallback } from './platform.js';
+import { callPlugin, isPluginAvailable, loadPlugin, widgetVoiceSessionAvailable } from './platform.js';
 import { readReminder, scheduleReminders } from './reminders.js';
 import { createReviewSurfaces } from './surfaces.js';
 
@@ -110,7 +110,7 @@ async function fetchVoiceSession(url, init) {
 }
 
 function refreshVoiceSession() {
-  if (!widgetVoiceUsesCloudFallback()) return;
+  if (!widgetVoiceSessionAvailable()) return;
   voiceReader ??= loadPlugin('ReviewWidget').then(async ({ plugin }) => {
     const { createVoiceSessionReader } = await import('./voiceSession.js');
     const read = createVoiceSessionReader({ plugin, captureScope: captureSessionScope, assertScope: assertSessionScope, fetchSession: fetchVoiceSession });

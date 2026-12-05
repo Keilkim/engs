@@ -7,12 +7,11 @@
 //     instead of throwing.
 // Shared code must not import '@capacitor/*' or '@capacitor-community/*' itself;
 // src/native/boundary.test.mjs fails the build's tests if it does. See docs/web-vs-app.md.
-import { callPlugin, isNative, isPluginAvailable, loadPlugin } from './platform.js';
+import { callPlugin, isNative, isPluginAvailable, loadPlugin, widgetVoiceGradingProvider } from './platform.js';
 import { appPathFor } from './links.js';
 import { changeReminder, readReminder, remindersSupported } from './reminders.js';
 
 export { isNative as isNativeApp };
-export { widgetVoiceUsesCloudFallback } from './platform.js';
 
 let signingIn = null;
 export async function signInNativeOAuth(auth, provider) {
@@ -61,7 +60,7 @@ export function watchWidgetVoiceConsent(userId, changed) {
     if (!active) return;
     const current = ++version;
     const result = await callPlugin('ReviewWidget', 'getVoiceConsent', { userId });
-    if (active && current === version) changed(result?.granted === true);
+    if (active && current === version) changed(result?.granted === true, widgetVoiceGradingProvider(result));
   }
   // A native consent sheet can change the setting while the web page is still open.
   const subscription = loadPlugin('ReviewWidget')

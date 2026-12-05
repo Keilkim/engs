@@ -64,17 +64,20 @@ test('an older installed app without the plugin or the method falls back instead
   assert.equal(called, 1);
 });
 
-test('only widget builds with both legacy credential methods use the cloud-grading bridge', () => {
+test('widget consent and bridge availability match each installed grading implementation', () => {
   const previous = globalThis.Capacitor;
   try {
-    for (const [methods, expected] of [
-      [['getVoiceConsent', 'revokeVoiceConsent'], false],
-      [['getVoiceSessionRequest'], false],
-      [['finishVoiceSession'], false],
-      [['getVoiceSessionRequest', 'finishVoiceSession'], true],
+    const sessionMethods = ['getVoiceSessionRequest', 'finishVoiceSession'];
+    for (const [methods, consent, sessionAvailable, provider] of [
+      [sessionMethods, { granted: true, gradingProvider: 'gemini' }, true, 'gemini'],
+      [sessionMethods, { granted: true }, true, 'appleWithGeminiFallback'],
+      [[], { granted: true }, false, 'apple'],
+      [['getVoiceSessionRequest'], {}, false, 'apple'],
+      [['finishVoiceSession'], {}, false, 'apple'],
     ]) {
-      globalThis.Capacitor = appWith({ ReviewWidget: methods });
-      assert.equal(native.widgetVoiceUsesCloudFallback(), expected);
+      globalThis.Capacitor = appWith({ ReviewWidget: ['getVoiceConsent', 'revokeVoiceConsent', ...methods] });
+      assert.equal(native.widgetVoiceSessionAvailable(), sessionAvailable);
+      assert.equal(native.widgetVoiceGradingProvider(consent), provider);
     }
   } finally {
     globalThis.Capacitor = previous;
@@ -294,6 +297,18 @@ test('a zero new-card allowance still offers learned words for practice', () => 
   const groups = widgetBatches(active, active.slice(0, 2), { size: 5, newLimit: 0 });
   assert.deepEqual(groups.daily.map(item => item.id), [2]);
   assert.deepEqual(groups.practice.map(item => item.id), [3]);
+});
+
+test('widget recognition finishes quiet answers and tolerates pauses and steady noise', { skip: process.platform !== 'darwin' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'widget-speech-'));
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  try {
+    const bin = join(dir, 'check');
+    execFileSync('xcrun', ['swiftc', 'ios/App/App/WidgetSpeechEndpoint.swift', 'ios/Tests/WidgetSpeechEndpointChecks.swift', '-o', bin], { cwd: root });
+    execFileSync(bin);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Swift plays JS decks through recall, choices, multi-part grading and single-card repeats', { skip: process.platform !== 'darwin' }, () => {

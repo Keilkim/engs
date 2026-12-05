@@ -3,7 +3,7 @@
 
 import { handleCors, requireUser, consumeQuota, QUOTAS } from './_lib/security.js';
 import { buildGeminiRequest, upstreamSignal, UPSTREAM_ERROR_HEADER } from './_lib/gemini.js';
-import { widgetReviewEchoScore, widgetReviewScoreBody, widgetReviewScore } from './_lib/widgetReviewScore.js';
+import { widgetReviewExactScore, widgetReviewScoreBody, widgetReviewScore } from './_lib/widgetReviewScore.js';
 import { issueWidgetReviewSession, requireWidgetScoreUser, widgetReviewSecret } from './_lib/widgetReviewSession.js';
 
 export default async function handler(req, res) {
@@ -35,7 +35,7 @@ export default async function handler(req, res) {
   if (!(await consumeQuota(res, user, 'gemini', 1, QUOTAS.gemini))) return;
 
   if (isWidgetReview) {
-    const score = widgetReviewEchoScore(req.body);
+    const score = widgetReviewExactScore(req.body);
     if (score !== null) return res.status(200).json({ score });
   }
   try {

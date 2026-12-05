@@ -90,8 +90,13 @@ const platform = createPlatform();
 
 export const { isNative, isPluginAvailable, loadPlugin, callPlugin } = platform;
 
-// Only earlier widget builds can request credentials for cloud grading.
-export function widgetVoiceUsesCloudFallback() {
+export function widgetVoiceSessionAvailable() {
   return isPluginAvailable('ReviewWidget', 'getVoiceSessionRequest')
     && isPluginAvailable('ReviewWidget', 'finishVoiceSession');
+}
+
+export function widgetVoiceGradingProvider(consent) {
+  if (consent?.gradingProvider === 'gemini') return 'gemini';
+  // Older apps omitted the provider. Only the mixed version exposed the session methods.
+  return widgetVoiceSessionAvailable() ? 'appleWithGeminiFallback' : 'apple';
 }

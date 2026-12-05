@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { widgetReviewEchoScore, widgetReviewScore, widgetReviewScoreBody } from '../../../api/_lib/widgetReviewScore.js';
+import { widgetReviewExactScore, widgetReviewScore, widgetReviewScoreBody } from '../../../api/_lib/widgetReviewScore.js';
 
 const card = { question: 'pick up', expectedMeaning: '데리러 가다', transcript: '데리러 가는 거예요' };
 const answer = (score, finishReason = 'STOP') => ({
@@ -22,11 +22,15 @@ test('the grading prompt keeps card text and speech in the data role and ignores
   }
 });
 
-test('only matching word sequences count as prompt echoes and a matching reference earns full credit', () => {
-  assert.equal(widgetReviewEchoScore({ ...card, transcript: 'ＰＩＣＫ,  UP!' }), 0);
-  assert.equal(widgetReviewEchoScore({ ...card, expectedMeaning: 'Pick up!', transcript: 'pick-up' }), 10);
-  assert.equal(widgetReviewEchoScore({ ...card, transcript: 'pickup' }), null);
-  assert.equal(widgetReviewEchoScore({ ...card, transcript: 'pick up, 데리러 간다는 뜻' }), null);
+test('literal references and prompt echoes take the fast path; synonyms and changed meanings require grading', () => {
+  assert.equal(widgetReviewExactScore({ ...card, transcript: card.expectedMeaning.normalize('NFD') }), 10);
+  assert.equal(widgetReviewExactScore({ question: 'postpone', expectedMeaning: '연기하다', transcript: '미루다' }), null);
+  assert.equal(widgetReviewExactScore({ ...card, transcript: '데리러 가지 않다' }), null);
+  assert.equal(widgetReviewExactScore({ question: 'below zero', expectedMeaning: '-1', transcript: '1' }), null);
+  assert.equal(widgetReviewExactScore({ ...card, transcript: 'ＰＩＣＫ,  UP!' }), 0);
+  assert.equal(widgetReviewExactScore({ ...card, expectedMeaning: 'Pick up!', transcript: 'pick-up' }), 10);
+  assert.equal(widgetReviewExactScore({ ...card, transcript: 'pickup' }), null);
+  assert.equal(widgetReviewExactScore({ ...card, transcript: 'pick up, 데리러 간다는 뜻' }), null);
   assert.equal(widgetReviewScoreBody({ ...card, transcript: '…?!' }), null);
 });
 
@@ -75,6 +79,10 @@ test('the scoring endpoint authenticates, checks quota before grading, and retur
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, { score: 8 });
   assert.equal(calls, 1);
+  req.body.transcript = card.expectedMeaning;
+  await route(req, response);
+  assert.deepEqual(response.body, { score: 10 });
+  assert.equal(calls, 1, 'a literal answer needs no generation');
   req.body.transcript = 'Pick up!';
   await route(req, response);
   assert.deepEqual(response.body, { score: 0 });

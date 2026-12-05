@@ -11,7 +11,7 @@ extension Notification.Name {
 
 @MainActor
 enum WidgetVoiceConsent {
-    private static func key(_ owner: String) -> String { "widgetVoice.textGrading.v1." + owner }
+    private static func key(_ owner: String) -> String { "widgetVoice.geminiConsent.v1." + owner }
 
     static func isGranted(for owner: String) -> Bool {
         UserDefaults.standard.bool(forKey: key(owner))
@@ -25,7 +25,6 @@ enum WidgetVoiceConsent {
     static func revoke(for owner: String) {
         UserDefaults.standard.removeObject(forKey: key(owner))
         WidgetVoiceGrader.shared.revokeConsent(for: owner)
-        NotificationCenter.default.post(name: .widgetVoiceConsentRevoked, object: owner)
         NotificationCenter.default.post(name: .widgetVoiceConsentChanged, object: owner)
         WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
     }
@@ -42,6 +41,8 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeck", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingAnswers", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getVoiceSessionRequest", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "finishVoiceSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "revokeVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearPendingAnswers", returnType: CAPPluginReturnPromise),
@@ -52,11 +53,31 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         super.load()
         NotificationCenter.default.addObserver(self, selector: #selector(voiceConsentChanged(_:)),
                                               name: .widgetVoiceConsentChanged, object: nil)
-        Task { @MainActor in WidgetVoiceGrader.clearLegacySession() }
+        Task { @MainActor [weak self] in
+            WidgetVoiceGrader.shared.requestDidChange = { [weak self] in
+                self?.notifyListeners("widgetVoiceSessionChanged", data: [:])
+            }
+        }
     }
 
     @objc private func voiceConsentChanged(_ notification: Notification) {
         notifyListeners("widgetVoiceConsentChanged", data: [:])
+    }
+
+    @objc func getVoiceSessionRequest(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard isAppPage else { call.resolve(); return }
+            call.resolve(WidgetVoiceGrader.shared.sessionRequest(for: call.getString("userId")))
+        }
+    }
+
+    @objc func finishVoiceSession(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard isAppPage else { call.resolve(); return }
+            WidgetVoiceGrader.shared.finishSession(id: call.getString("id"), userID: call.getString("userId"),
+                                           token: call.getString("token"), expiresAt: call.getString("expiresAt"), error: call.getString("error"))
+            call.resolve()
+        }
     }
 
     @MainActor private var isAppPage: Bool {
@@ -73,7 +94,7 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func getVoiceConsent(_ call: CAPPluginCall) {
         Task { @MainActor in
             let granted = consentOwner(call).map { WidgetVoiceConsent.isGranted(for: $0) } ?? false
-            call.resolve(["granted": granted])
+            call.resolve(["granted": granted, "gradingProvider": "gemini"])
         }
     }
 

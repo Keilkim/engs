@@ -43,13 +43,8 @@ final class WidgetVoiceBackground {
         let data = ReviewDeckStore.load()
         guard !stopOnly, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
               let owner = data.deck?.ownerId else { return }
-        VoiceCaptureStatus.localGradingReady = LocalWidgetVoiceGrade.isAvailable
-        guard VoiceCaptureStatus.localGradingReady else {
-            VoiceCaptureStatus.readyOwner = nil
-            publish(.failed, turn, WidgetVoiceGrader.unavailableMessage)
-            return
-        }
-        guard VoiceCaptureStatus.enabledOwner == owner, WidgetSpeechCapture.hasPermissions else {
+        guard WidgetVoiceConsent.isGranted(for: owner), VoiceCaptureStatus.enabledOwner == owner,
+              WidgetSpeechCapture.hasPermissions, WidgetVoiceGrader.shared.hasCredential(for: owner) else {
             VoiceCaptureStatus.readyOwner = nil
             publish(.failed, turn, "마이크를 눌러 말하기 설정을 확인해 주세요.")
             return
@@ -66,6 +61,11 @@ final class WidgetVoiceBackground {
             // Clean up a system activity left by an interrupted process before starting another one.
             for old in Activity<WidgetVoiceAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
             guard current?.token == token else { return }
+            guard WidgetVoiceGrader.shared.hasCredential(for: owner) else {
+                publish(.failed, turn, "앱에서 말하기 설정을 다시 확인해 주세요.")
+                await finish()
+                return
+            }
             let live = try Activity.request(
                 attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token),
                 content: ActivityContent(state: .init(status: "마이크 준비 중"), staleDate: Date().addingTimeInterval(40)),

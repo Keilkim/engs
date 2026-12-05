@@ -46,7 +46,7 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>사진을 골라 공부할 자료로 추가할 때 사진 보관함을 써요.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>위젯에서 말한 뜻을 iPhone에서 글자로 바꿔 채점해요.</string>
+	<string>위젯에서 말한 뜻을 이 iPhone에서 글자로 바꿔요.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

@@ -21,7 +21,7 @@ final class WidgetSpeechCapture: ObservableObject {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var startedAt: TimeInterval = 0
-    private var lastSpeechAt: TimeInterval?
+    private var lastTranscriptAt: TimeInterval?
 
     static var hasPermissions: Bool {
         let mic: Bool
@@ -122,7 +122,7 @@ final class WidgetSpeechCapture: ObservableObject {
                     guard let self, self.attempt == id else { return }
                     if !text.isEmpty, self.transcript != text {
                         self.transcript = text
-                        self.lastSpeechAt = ProcessInfo.processInfo.systemUptime
+                        self.lastTranscriptAt = ProcessInfo.processInfo.systemUptime
                     }
                     if final && !text.isEmpty && !failed {
                         let finished = self.onFinal
@@ -145,7 +145,7 @@ final class WidgetSpeechCapture: ObservableObject {
         }
 
         startedAt = ProcessInfo.processInfo.systemUptime
-        lastSpeechAt = nil
+        lastTranscriptAt = nil
         phase = .listening
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -174,14 +174,11 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 
     private func updateLevels() {
-        let level = recording?.input.latestLevel ?? 0
-        levels = Array(levels.dropFirst()) + [level]
+        guard let sample = recording?.input.activity else { return }
+        levels = Array(levels.dropFirst()) + [sample.level]
         let now = ProcessInfo.processInfo.systemUptime
-        if level > 0.20 { lastSpeechAt = now }
-        if now - startedAt >= 25 || (!transcript.isEmpty && now - (lastSpeechAt ?? now) >= 1.5) {
+        if sample.endpoint.shouldFinish(now: now, startedAt: startedAt, lastTranscript: lastTranscriptAt) {
             stop()
-        } else if lastSpeechAt == nil && now - startedAt >= 8 {
-            fail("말소리를 듣지 못했어요. 다시 말해 주세요.")
         }
     }
 
@@ -249,11 +246,12 @@ private final class SpeechInput {
     private let lock = NSLock()
     private var ended = false
     private var level: CGFloat = 0
+    private var endpoint = WidgetSpeechEndpoint()
 
-    var latestLevel: CGFloat {
+    var activity: (level: CGFloat, endpoint: WidgetSpeechEndpoint) {
         lock.lock()
         defer { lock.unlock() }
-        return level
+        return (level, endpoint)
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
@@ -275,6 +273,8 @@ private final class SpeechInput {
             }
         }
         let decibels = 20 * log10f(max(rms, 0.00001))
+        endpoint.observe(decibels: decibels, duration: Double(buffer.frameLength) / buffer.format.sampleRate,
+                         now: ProcessInfo.processInfo.systemUptime)
         level = CGFloat(min(1, max(0, (decibels + 55) / 50)))
     }
 
