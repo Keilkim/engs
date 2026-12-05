@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../../components/feedback';
-import { revokeWidgetVoiceConsent, watchWidgetVoiceConsent } from '../../native/index.js';
+import { revokeWidgetVoiceConsent, watchWidgetVoiceConsent, widgetVoiceUsesCloudFallback } from '../../native/index.js';
 
 export default function WidgetVoiceConsentSection({ userId }) {
   const toast = useToast();
@@ -35,6 +35,11 @@ export default function WidgetVoiceConsentSection({ userId }) {
     <section className="settings-section" aria-label="위젯 음성 채점">
       <div className="section-title">위젯 음성 채점</div>
       <div className="settings-card">
+        <div className="setting-row">
+          {widgetVoiceUsesCloudFallback()
+            ? '기기에서 채점할 수 없으면 문제와 정답, 답변 텍스트를 Google Gemini에 보내 채점해요.'
+            : 'Apple Intelligence가 위젯에서 말한 답을 이 iPhone에서 채점해요.'}
+        </div>
         <button type="button" className="section-header" disabled={saving} onClick={revoke}>
           음성 채점 동의 철회
         </button>

@@ -64,6 +64,23 @@ test('an older installed app without the plugin or the method falls back instead
   assert.equal(called, 1);
 });
 
+test('only widget builds with both legacy credential methods use the cloud-grading bridge', () => {
+  const previous = globalThis.Capacitor;
+  try {
+    for (const [methods, expected] of [
+      [['getVoiceConsent', 'revokeVoiceConsent'], false],
+      [['getVoiceSessionRequest'], false],
+      [['finishVoiceSession'], false],
+      [['getVoiceSessionRequest', 'finishVoiceSession'], true],
+    ]) {
+      globalThis.Capacitor = appWith({ ReviewWidget: methods });
+      assert.equal(native.widgetVoiceUsesCloudFallback(), expected);
+    }
+  } finally {
+    globalThis.Capacitor = previous;
+  }
+});
+
 test('a plugin that fails to load or rejects resolves to the fallback, and loading can be tried again', async () => {
   let attempts = 0;
   const platform = createPlatform({

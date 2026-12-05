@@ -12,6 +12,7 @@ import { appPathFor } from './links.js';
 import { changeReminder, readReminder, remindersSupported } from './reminders.js';
 
 export { isNative as isNativeApp };
+export { widgetVoiceUsesCloudFallback } from './platform.js';
 
 let signingIn = null;
 export async function signInNativeOAuth(auth, provider) {

@@ -89,3 +89,9 @@ export function createPlatform({ bridge = () => globalThis.Capacitor, loaders = 
 const platform = createPlatform();
 
 export const { isNative, isPluginAvailable, loadPlugin, callPlugin } = platform;
+
+// Only earlier widget builds can request credentials for cloud grading.
+export function widgetVoiceUsesCloudFallback() {
+  return isPluginAvailable('ReviewWidget', 'getVoiceSessionRequest')
+    && isPluginAvailable('ReviewWidget', 'finishVoiceSession');
+}

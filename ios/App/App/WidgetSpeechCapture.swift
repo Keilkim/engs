@@ -114,7 +114,7 @@ final class WidgetSpeechCapture: ObservableObject {
             fail(Self.recognitionUnavailable)
             return
         }
-        let audio = SpeechRecording(recognizer: recognizer)
+        let audio = SpeechRecording(recognizer: recognizer, allowBackground: allowBackground)
         recording = audio
         do {
             try audio.start { [weak self] text, final, failed in
@@ -134,7 +134,13 @@ final class WidgetSpeechCapture: ObservableObject {
                 }
             }
         } catch {
-            fail("마이크를 시작할 수 없어요. 연결 상태를 확인하고 다시 시도해 주세요.")
+            let reason = error as NSError
+            if reason.domain == NSOSStatusErrorDomain,
+               [AVAudioSession.ErrorCode.cannotInterruptOthers, .insufficientPriority].contains(where: { $0.rawValue == reason.code }) {
+                fail("지금은 마이크를 사용할 수 없어요. 통화나 다른 녹음을 마친 뒤 마이크를 다시 눌러 주세요.")
+            } else {
+                fail("녹음을 시작하지 못했어요. 마이크를 다시 눌러 주세요.")
+            }
             return
         }
 
@@ -287,17 +293,22 @@ private final class SpeechRecording {
     let input = SpeechInput()
     private let engine = AVAudioEngine()
     private let recognizer: SFSpeechRecognizer
+    private let settings: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)
     private var task: SFSpeechRecognitionTask?
     private var hasTap = false
     private var active = false
     private var previousAudioSettings: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
-    init(recognizer: SFSpeechRecognizer) { self.recognizer = recognizer }
+    init(recognizer: SFSpeechRecognizer, allowBackground: Bool) {
+        self.recognizer = recognizer
+        // A widget recording starts in the background, where iOS can deny requests to interrupt other audio.
+        settings = allowBackground ? (.playAndRecord, .default, [.mixWithOthers]) : (.record, .measurement, [])
+    }
 
     func start(result: @escaping (String, Bool, Bool) -> Void) throws {
         let session = AVAudioSession.sharedInstance()
         let previous = (session.category, session.mode, session.categoryOptions)
-        try session.setCategory(.record, mode: .measurement)
+        try session.setCategory(settings.category, mode: settings.mode, options: settings.options)
         previousAudioSettings = previous
         try session.setActive(true)
         active = true
@@ -330,7 +341,8 @@ private final class SpeechRecording {
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
             active = false
         }
-        if let previous = previousAudioSettings, session.category == .record, session.mode == .measurement {
+        if let previous = previousAudioSettings, session.category == settings.category, session.mode == settings.mode,
+           session.categoryOptions == settings.options {
             try? session.setCategory(previous.0, mode: previous.1, options: previous.2)
         }
         previousAudioSettings = nil

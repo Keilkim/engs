@@ -64,6 +64,9 @@ struct WidgetVoiceReview: View {
                             Text(score >= WidgetReviewData.passingVoiceScore ? "뜻을 기억했어요" : "다시 복습해요")
                                 .foregroundStyle(.secondary)
                             Button("다음 카드") { nextCard() }.buttonStyle(.borderedProminent).tint(orange)
+                        } else if !LocalWidgetVoiceGrade.isAvailable {
+                            Text(WidgetVoiceGrader.unavailableMessage)
+                                .multilineTextAlignment(.center).foregroundStyle(.secondary)
                         } else if consent && homeRecordingSupported {
                             Button("홈 화면 말하기 설정") { configure() }.buttonStyle(.borderedProminent).tint(orange)
                             if !WidgetSpeechCapture.hasPermissions || !liveActivitiesEnabled {
@@ -84,7 +87,7 @@ struct WidgetVoiceReview: View {
                             }
                         } else {
                             Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
-                            Text("말한 뜻을 iPhone에서 글로 바꿔요. Apple Intelligence로 채점할 수 없을 때는 단어와 정답, 인식된 답변 텍스트를 Google Gemini에 보내 10점 만점으로 채점해요.")
+                            Text("이 iPhone에서 말한 뜻을 글로 바꾸고 Apple Intelligence로 10점 만점으로 채점해요.")
                                 .multilineTextAlignment(.center)
                             Button(homeRecordingSupported ? "동의하고 설정하기" : "동의하고 말하기") {
                                 guard let ownerID else { return }
@@ -171,6 +174,7 @@ struct WidgetVoiceReview: View {
         ownerID = id
         turn = current
         consent = WidgetVoiceConsent.isGranted(for: id)
+        VoiceCaptureStatus.localGradingReady = LocalWidgetVoiceGrade.isAvailable
         if consent { configure() }
     }
 
@@ -179,6 +183,11 @@ struct WidgetVoiceReview: View {
         message = nil
         VoiceCaptureStatus.enabledOwner = ownerID
         VoiceCaptureStatus.localGradingReady = LocalWidgetVoiceGrade.isAvailable
+        guard VoiceCaptureStatus.localGradingReady else {
+            VoiceCaptureStatus.readyOwner = nil
+            WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+            return
+        }
         settingUp = Task { @MainActor in
             defer { settingUp = nil }
             guard await WidgetSpeechCapture.requestPermissions() else {
@@ -194,18 +203,12 @@ struct WidgetVoiceReview: View {
                 message = "홈 화면에서 녹음하려면 iPhone 설정에서 Orange Dust의 실시간 현황을 켜 주세요."
                 return
             }
-            do {
-                try await WidgetVoiceGrader.shared.prepare(ownerID: ownerID)
-                try Task.checkCancellation()
-                guard VoiceCaptureStatus.enabledOwner == ownerID, ReviewDeckStore.load().deck?.ownerId == ownerID else { return }
-                if homeRecordingSupported {
-                    VoiceCaptureStatus.readyOwner = ownerID
-                    homeReady = true
-                    WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
-                } else { begin() }
-            } catch {
-                if !Task.isCancelled { message = error.localizedDescription }
-            }
+            guard VoiceCaptureStatus.enabledOwner == ownerID, let turn, isCurrent(turn) else { return }
+            if homeRecordingSupported {
+                VoiceCaptureStatus.readyOwner = ownerID
+                homeReady = true
+                WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+            } else { begin() }
         }
     }
 

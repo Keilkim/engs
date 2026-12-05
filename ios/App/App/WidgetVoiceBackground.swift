@@ -33,7 +33,7 @@ final class WidgetVoiceBackground {
     func toggle(id: String, token: String, stopOnly: Bool) async {
         if let current {
             if current.reviewId == id, current.token == token {
-                if capture.phase == .listening { capture.stop() }
+                if stopOnly, capture.phase == .listening { capture.stop() }
                 return
             }
             guard !stopOnly, let next = ReviewDeckStore.load().turn, next.phase == .recall,
@@ -44,8 +44,12 @@ final class WidgetVoiceBackground {
         guard !stopOnly, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
               let owner = data.deck?.ownerId else { return }
         VoiceCaptureStatus.localGradingReady = LocalWidgetVoiceGrade.isAvailable
-        guard VoiceCaptureStatus.enabledOwner == owner, WidgetSpeechCapture.hasPermissions,
-              VoiceCaptureStatus.localGradingReady || WidgetVoiceGrader.shared.hasCredential(for: owner) else {
+        guard VoiceCaptureStatus.localGradingReady else {
+            VoiceCaptureStatus.readyOwner = nil
+            publish(.failed, turn, WidgetVoiceGrader.unavailableMessage)
+            return
+        }
+        guard VoiceCaptureStatus.enabledOwner == owner, WidgetSpeechCapture.hasPermissions else {
             VoiceCaptureStatus.readyOwner = nil
             publish(.failed, turn, "마이크를 눌러 말하기 설정을 확인해 주세요.")
             return
@@ -70,7 +74,7 @@ final class WidgetVoiceBackground {
             activity = live
             activityWatcher = Task { [weak self] in
                 for await state in live.activityStateUpdates {
-                    guard !Task.isCancelled, let self, self.current?.token == token else { return }
+                    guard !Task.isCancelled, let self, self.activity?.id == live.id else { return }
                     if state == .dismissed || state == .ended {
                         if self.grading == nil {
                             self.publish(.failed, turn, "녹음을 마쳤어요. 다시 말할 수 있어요.")
@@ -82,7 +86,7 @@ final class WidgetVoiceBackground {
             }
             observation = capture.$phase.dropFirst().sink { [weak self] phase in
                 Task { @MainActor in
-                    guard let self, self.current?.token == token, self.capture.phase == phase else { return }
+                    guard let self, self.activity?.id == live.id, self.capture.phase == phase else { return }
                     switch phase {
                     case .listening:
                         self.publish(.listening, turn)
@@ -121,6 +125,12 @@ final class WidgetVoiceBackground {
                     }
                     if self.current?.token == token { await self.finish() }
                 }
+            }
+            if capture.phase == .idle, let error = capture.errorMessage {
+                // Release this attempt before the intent returns so the next tap can start a new recording.
+                publish(.failed, turn, error)
+                await finish()
+                return
             }
             // Keep the intent alive until the input is attached (or permission/recognition fails).
             while current?.token == token && capture.phase == .preparing {

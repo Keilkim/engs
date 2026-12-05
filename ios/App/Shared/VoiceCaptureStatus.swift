@@ -18,10 +18,6 @@ enum VoiceCaptureStatus {
         get { defaults?.string(forKey: "widgetVoice.owner") }
         set { defaults?.set(newValue, forKey: "widgetVoice.owner") }
     }
-    static var credentialExpiry: Date? {
-        get { defaults?.object(forKey: "widgetVoice.expiry") as? Date }
-        set { defaults?.set(newValue, forKey: "widgetVoice.expiry") }
-    }
     static var readyOwner: String? {
         get { defaults?.string(forKey: "widgetVoice.readyOwner") }
         set { defaults?.set(newValue, forKey: "widgetVoice.readyOwner") }
@@ -32,7 +28,7 @@ enum VoiceCaptureStatus {
     }
     static var canRecordFromWidget: Bool {
         guard let owner = enabledOwner, owner == readyOwner, owner == ReviewDeckStore.load().deck?.ownerId else { return false }
-        return localGradingReady || (credentialExpiry?.timeIntervalSinceNow ?? 0) > 45
+        return localGradingReady
     }
 
     private static func snapshot(for turn: WidgetTurn) -> Snapshot? {
@@ -48,9 +44,7 @@ enum VoiceCaptureStatus {
         if let item = snapshot(for: turn), [.preparing, .listening, .grading].contains(item.state) {
             return item.date.addingTimeInterval(91)
         }
-        guard turn.phase == .recall, !localGradingReady, let expiry = credentialExpiry,
-              expiry.timeIntervalSinceNow > 45 else { return nil }
-        return expiry.addingTimeInterval(-44)
+        return nil
     }
     static func set(_ state: State, turn: WidgetTurn, message: String? = nil) {
         let item = Snapshot(id: turn.reviewId, token: turn.token, state: state, message: message, date: Date())

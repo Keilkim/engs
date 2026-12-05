@@ -24,7 +24,6 @@ enum WidgetVoiceConsent {
 
     static func revoke(for owner: String) {
         UserDefaults.standard.removeObject(forKey: key(owner))
-        if VoiceCaptureStatus.readyOwner == owner { VoiceCaptureStatus.readyOwner = nil }
         WidgetVoiceGrader.shared.revokeConsent(for: owner)
         NotificationCenter.default.post(name: .widgetVoiceConsentRevoked, object: owner)
         NotificationCenter.default.post(name: .widgetVoiceConsentChanged, object: owner)
@@ -43,8 +42,6 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeck", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingAnswers", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getVoiceSessionRequest", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "finishVoiceSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "revokeVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearPendingAnswers", returnType: CAPPluginReturnPromise),
@@ -55,31 +52,11 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         super.load()
         NotificationCenter.default.addObserver(self, selector: #selector(voiceConsentChanged(_:)),
                                               name: .widgetVoiceConsentChanged, object: nil)
-        Task { @MainActor [weak self] in
-            WidgetVoiceGrader.shared.requestDidChange = { [weak self] in
-                self?.notifyListeners("widgetVoiceSessionChanged", data: [:])
-            }
-        }
+        Task { @MainActor in WidgetVoiceGrader.clearLegacySession() }
     }
 
     @objc private func voiceConsentChanged(_ notification: Notification) {
         notifyListeners("widgetVoiceConsentChanged", data: [:])
-    }
-
-    @objc func getVoiceSessionRequest(_ call: CAPPluginCall) {
-        Task { @MainActor in
-            guard isAppPage else { call.resolve(); return }
-            call.resolve(WidgetVoiceGrader.shared.sessionRequest(for: call.getString("userId")))
-        }
-    }
-
-    @objc func finishVoiceSession(_ call: CAPPluginCall) {
-        Task { @MainActor in
-            guard isAppPage else { call.resolve(); return }
-            WidgetVoiceGrader.shared.finishSession(id: call.getString("id"), userID: call.getString("userId"),
-                                           token: call.getString("token"), expiresAt: call.getString("expiresAt"), error: call.getString("error"))
-            call.resolve()
-        }
     }
 
     @MainActor private var isAppPage: Bool {
