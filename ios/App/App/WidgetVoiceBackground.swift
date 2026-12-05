@@ -113,44 +113,33 @@ final class WidgetVoiceBackground {
         let attempt = UUID().uuidString
         activeAttempt = attempt
         ownerID = owner
-        let grader = WidgetVoiceGrader.shared
-        let needsCredential = !grader.hasCredential(for: owner)
-        let resuming = !needsCredential && capture.hasPreparedMicrophone && activity?.activityState == .active
+        // Grading credentials are read or renewed by grade() when the user sends an answer.
+        let resuming = capture.hasPreparedMicrophone && activity?.activityState == .active
         if resuming {
             // Reserve the turn against other buttons. The next visible state can be "listening".
             displayedState = .preparing
             VoiceCaptureStatus.set(.preparing, turn: turn, attemptID: attempt)
         } else {
-            publish(needsCredential ? .connecting : .preparing, turn)
+            publish(.preparing, turn)
         }
         do {
             // Clean up a system activity left by an interrupted process before starting another one.
-            for old in Activity<WidgetVoiceAttributes>.activities where old.id != activity?.id { await old.end(nil, dismissalPolicy: .immediate) }
-            guard activeAttempt == attempt else { return }
-            if needsCredential || !grader.hasCredential(for: owner) {
-                do {
-                    try await grader.prepare(ownerID: owner, fromWidget: true)
-                } catch {
-                    guard activeAttempt == attempt else { return }
-                    if currentTurnMatches(turn, owner: owner) {
-                        publish(failureState(for: error), turn, error.localizedDescription)
-                    }
+            if !resuming {
+                for old in Activity<WidgetVoiceAttributes>.activities where old.id != activity?.id {
+                    await old.end(nil, dismissalPolicy: .immediate)
+                }
+                guard activeAttempt == attempt else { return }
+                guard currentTurnMatches(turn, owner: owner) else {
+                    await finish()
+                    return
+                }
+                if let message = setupNeeded(for: owner) {
+                    if VoiceCaptureStatus.readyOwner == owner { VoiceCaptureStatus.readyOwner = nil }
+                    publish(.needsSetup, turn, message)
                     await finish()
                     return
                 }
             }
-            guard activeAttempt == attempt else { return }
-            guard currentTurnMatches(turn, owner: owner) else {
-                await finish()
-                return
-            }
-            if let message = setupNeeded(for: owner) {
-                if VoiceCaptureStatus.readyOwner == owner { VoiceCaptureStatus.readyOwner = nil }
-                publish(.needsSetup, turn, message)
-                await finish()
-                return
-            }
-            if displayedState != .preparing { publish(.preparing, turn) }
             if let live = activity, live.activityState == .active {
                 if !resuming { await live.update(activityContent(.preparing)) }
                 guard activeAttempt == attempt else { return }
@@ -211,9 +200,14 @@ final class WidgetVoiceBackground {
                 await finish()
                 return
             }
-            // Keep the intent alive until the input is attached (or permission/recognition fails).
-            while activeAttempt == attempt && capture.phase == .preparing {
-                try await Task.sleep(nanoseconds: 50_000_000)
+            // Release the start intent as soon as audio is accepted, even if local transcription is warming up.
+            if capture.phase == .preparing {
+                for await phase in capture.$phase.values {
+                    if phase != .preparing || activeAttempt != attempt { break }
+                }
+            }
+            if activeAttempt == attempt, capture.phase == .listening {
+                show(capture.speechDetected ? .speaking : .listening, turn)
             }
         } catch {
             if activeAttempt == attempt {
@@ -244,7 +238,7 @@ final class WidgetVoiceBackground {
             await finish()
             throw error
         }
-        publish(.idle, turn)
+        VoiceCaptureStatus.set(.idle, turn: turn)
         WidgetCenter.shared.reloadAllTimelines()
         if warm { capture.prepareNextAnswer() }
         await finish(keepStudy: warm)
@@ -424,7 +418,7 @@ final class WidgetVoiceBackground {
         VoiceCaptureStatus.clearStudyWindow()
     }
 
-    private func idleAfterGrade(owner: String) async {
+    private func idleAfterGrade(owner: String) {
         let window = VoiceCaptureStatus.beginStudyWindow(owner: owner)
         idleTimer = Task { @MainActor in
             var deadline = window.deadline
@@ -436,15 +430,20 @@ final class WidgetVoiceBackground {
                       let updated = VoiceCaptureStatus.studyWindow, updated.id == window.id else { return }
                 if updated.deadline <= Date() { await self.finish(); return }
                 deadline = updated.deadline
-                await self.showMuted(until: deadline)
+                self.showMuted(window: updated)
             }
         }
-        await showMuted(until: window.deadline)
+        showMuted(window: window)
     }
 
-    private func showMuted(until date: Date) async {
-        if let live = activity {
-            await live.update(ActivityContent(state: .init(status: "음소거", phase: .muted, word: "Orange Dust"), staleDate: date))
+    private func showMuted(window: VoiceCaptureStatus.StudyWindow) {
+        guard let live = activity else { return }
+        let prior = liveUpdate
+        liveUpdate = Task {
+            await prior?.value
+            guard !Task.isCancelled, self.activity?.id == live.id, self.current == nil,
+                  VoiceCaptureStatus.studyWindow?.id == window.id else { return }
+            await live.update(ActivityContent(state: .init(status: "음소거", phase: .muted, word: "Orange Dust"), staleDate: window.deadline))
         }
     }
 
@@ -474,10 +473,8 @@ final class WidgetVoiceBackground {
         grading = nil
         let hold = executionTime
         executionTime = .invalid
-        liveUpdate?.cancel()
-        liveUpdate = nil
         if warm, let studyOwner {
-            await idleAfterGrade(owner: studyOwner)
+            idleAfterGrade(owner: studyOwner)
         } else {
             studyOwner = nil
             await endActivity()

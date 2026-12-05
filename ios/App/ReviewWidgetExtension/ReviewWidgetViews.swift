@@ -26,31 +26,12 @@ private struct VoiceSendingLabel: View {
     }
 }
 
-private struct MicrophonePreparingLabel: View {
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                ProgressView().controlSize(.small)
-                Text("준비 중").font(.caption.weight(.semibold)).fixedSize()
-            }
-            ProgressView().controlSize(.small)
-        }
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(0.18) : Color.primary.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 10))
-        .accessibilityLabel("마이크 준비 중")
-    }
-}
-
-private struct VoiceButtonStyle: ToggleStyle {
-    let sending: Bool
+private struct PendingButtonStyle<Pending: View>: ToggleStyle {
+    let pending: Pending
 
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if configuration.isOn {
-            if sending { VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel) }
-            else { MicrophonePreparingLabel() }
+            pending
         } else {
             configuration.label
         }
@@ -68,16 +49,21 @@ struct ReviewCardView: View {
     var body: some View {
         switch snapshot.state {
         case let .card(turn):
-            ViewThatFits(in: .vertical) {
-                face(turn, compact: false)
-                face(turn, compact: true)
-                VStack(spacing: 4) {
-                    if turn.phase == .study || turn.phase == .compare { feedbackLabel(turn) }
-                    ReviewReadingView(turn: turn)
-                    if turn.phase != .choice { controls(turn) }
+            VStack(spacing: 4) {
+                ViewThatFits(in: .vertical) {
+                    face(turn, compact: false)
+                    face(turn, compact: true)
+                    VStack(spacing: 4) {
+                        if turn.phase == .study || turn.phase == .compare { feedbackLabel(turn) }
+                        ReviewReadingView(turn: turn)
+                        if turn.phase == .study || turn.phase == .compare { controls(turn) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: turn.phase == .recall ? .center : .topLeading)
+                if turn.phase == .recall {
+                    recallControls(turn).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(cardInsets(for: turn))
         default:
             VStack(alignment: .leading, spacing: 4) {
@@ -107,21 +93,17 @@ struct ReviewCardView: View {
         // A small card needs the full width of its three bottom touch targets.
         let side: CGFloat = small ? (turn.phase == .recall ? 7 : 13) : 16
         return EdgeInsets(top: min(margins.top, 10), leading: min(margins.leading, side),
-                          bottom: min(margins.bottom, 10), trailing: min(margins.trailing, side))
+                          bottom: min(margins.bottom, turn.phase == .recall ? 6 : 10), trailing: min(margins.trailing, side))
     }
 
     @ViewBuilder
     private func face(_ turn: WidgetTurn, compact: Bool) -> some View {
         switch turn.phase {
         case .recall:
-            VStack(spacing: 4) {
-                Text(verbatim: turn.prompt.word)
-                    .font(compact ? .headline : (showsBackground && small ? Font.title : .largeTitle).bold())
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                controls(turn)
-            }
+            Text(verbatim: turn.prompt.word)
+                .font(compact ? .headline : (showsBackground && small ? Font.title : .largeTitle).bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         case .choice:
             VStack(alignment: .leading, spacing: compact ? 3 : 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -240,7 +222,7 @@ struct ReviewCardView: View {
                     if state.isSubmitting {
                         VoiceSendingLabel(status: state.statusLabel)
                     } else if state == .preparing {
-                        MicrophonePreparingLabel()
+                        voiceLabel("준비 중", symbol: "mic.fill")
                     } else {
                         voiceLabel(state.buttonLabel, symbol: state.symbol)
                     }
@@ -253,12 +235,12 @@ struct ReviewCardView: View {
                     stopOnly: true, attemptID: snapshot.voice.attemptID)) {
                     voiceLabel(state.buttonLabel, symbol: "paperplane.fill", emphasized: true)
                 }
-                .toggleStyle(VoiceButtonStyle(sending: true))
+                .toggleStyle(PendingButtonStyle(pending: VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel)))
             } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
                 Toggle(isOn: false, intent: WidgetRecordIntent(turn)) {
                     voiceLabel(state.buttonLabel, symbol: state.symbol)
                 }
-                .toggleStyle(VoiceButtonStyle(sending: false))
+                .toggleStyle(PendingButtonStyle(pending: voiceLabel("준비 중", symbol: "mic.fill")))
             } else {
                 openVoiceApp(turn, title: "앱에서 설정")
             }
@@ -276,7 +258,7 @@ struct ReviewCardView: View {
 
     private func voiceLabel(_ title: String, symbol: String, emphasized: Bool = false) -> some View {
         ViewThatFits(in: .horizontal) {
-            Label(title, systemImage: symbol).fixedSize()
+            Label(title, systemImage: symbol).labelStyle(.titleAndIcon).fixedSize()
             Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
         }
         .font(.subheadline.weight(.semibold))
@@ -303,7 +285,8 @@ struct ReviewCardView: View {
 
         return Group {
             if #available(iOS 18, *) {
-                Button(intent: WidgetSilentAnswerIntent(turn, action)) { label }
+                Toggle(isOn: false, intent: WidgetSilentAnswerIntent(turn, action)) { label }
+                    .toggleStyle(PendingButtonStyle(pending: label.background(.primary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))))
             } else {
                 Button(intent: ReviewActionIntent(turn, action)) { label }
             }

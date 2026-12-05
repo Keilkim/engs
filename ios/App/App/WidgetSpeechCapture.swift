@@ -24,6 +24,8 @@ final class WidgetSpeechCapture: ObservableObject {
     private let microphone = StudyMicrophone()
     private var nextTranscriber: Task<SpeechStream?, Never>?
     private var recording: SpeechRecording?
+    // A quick Send can mute the microphone before local recognition is ready.
+    private var submittedBuffers: [AVAudioPCMBuffer]?
     var hasPreparedMicrophone: Bool { microphone.isPrepared }
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
@@ -114,8 +116,9 @@ final class WidgetSpeechCapture: ObservableObject {
     private func finishInput() {
         zeroLevels()
         timer?.invalidate()
-        microphone.mute()
-        recording?.input.end()
+        let buffered = microphone.mute()
+        if let recording { recording.input.end() }
+        else { submittedBuffers = buffered }
         // A recognizer can stall after endAudio. Never grade a partial result on timeout.
         guard let id = attempt else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
@@ -127,7 +130,7 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 
     func cancel(keepPrepared: Bool = false) {
-        reset()
+        if attempt != nil || phase != .idle { reset() }
         if !keepPrepared {
             microphone.close()
             nextTranscriber?.cancel()
@@ -159,7 +162,8 @@ final class WidgetSpeechCapture: ObservableObject {
     private func beginListening(_ id: UUID, allowBackground: Bool) async {
         timer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.attempt == id, self.phase == .preparing else { return }
+                guard let self, self.attempt == id, self.recording == nil,
+                      self.phase == .preparing || self.phase == .listening else { return }
                 self.fail("말하기 준비가 지연됐어요. 다시 말하기를 눌러 주세요.")
             }
         }
@@ -178,6 +182,10 @@ final class WidgetSpeechCapture: ObservableObject {
             failStarting(error)
             return
         }
+        startedAt = ProcessInfo.processInfo.systemUptime
+        lastTranscriptAt = nil
+        observeInterruptions(id, allowBackground: allowBackground)
+        phase = .listening
         prepareNextAnswer()
         let pending = nextTranscriber
         let live = await pending?.value
@@ -215,15 +223,18 @@ final class WidgetSpeechCapture: ObservableObject {
                     }
                 }
             }
+            if let buffered = submittedBuffers {
+                submittedBuffers = nil
+                for buffer in buffered { audio.input.append(buffer) }
+                audio.input.end()
+                return // Send already armed the final-result timeout.
+            }
             microphone.connect(audio.input)
         } catch {
             failStarting(error)
             return
         }
 
-        startedAt = ProcessInfo.processInfo.systemUptime
-        lastTranscriptAt = nil
-        phase = .listening
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -231,6 +242,9 @@ final class WidgetSpeechCapture: ObservableObject {
                 self.updateLevels()
             }
         }
+    }
+
+    private func observeInterruptions(_ id: UUID, allowBackground: Bool) {
         let center = NotificationCenter.default
         let interrupted = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -279,6 +293,7 @@ final class WidgetSpeechCapture: ObservableObject {
 
     private func closeInput() {
         microphone.mute()
+        submittedBuffers = nil
         timer?.invalidate()
         timer = nil
         observers.forEach(NotificationCenter.default.removeObserver)
@@ -418,17 +433,24 @@ private final class MicrophoneReceiver {
         unstampedBuffersToSkip = 3 // Drain the three queue buffers if a route omits host timestamps.
     }
 
-    func connect(_ input: SpeechInput?) {
+    func connect(_ input: SpeechInput) {
         lock.lock()
         defer { lock.unlock() }
         self.input = input
-        if let input {
-            for buffer in pending { input.append(buffer) }
-        } else {
-            openedAt = nil
-        }
+        for buffer in pending { input.append(buffer) }
         pending.removeAll()
         pendingFrames = 0
+    }
+
+    func stopAnswer() -> [AVAudioPCMBuffer] {
+        lock.lock()
+        defer { lock.unlock() }
+        openedAt = nil
+        input = nil
+        let buffered = pending
+        pending.removeAll()
+        pendingFrames = 0
+        return buffered
     }
 
     func receive(_ buffer: AudioQueueBufferRef, format: AVAudioFormat, time: AudioTimeStamp) {
@@ -513,24 +535,26 @@ private final class StudyMicrophone {
 
     func connect(_ input: SpeechInput) { receiver.connect(input) }
 
-    func mute() {
+    @discardableResult
+    func mute() -> [AVAudioPCMBuffer] {
         // Disconnect first and wait for any in-flight delivery before returning from Send.
-        receiver.connect(nil)
-        guard queue != nil else { return }
+        let buffered = receiver.stopAnswer()
+        guard queue != nil else { return buffered }
         if keepWarm, #available(iOS 17, *) {
             do {
                 if !AVAudioApplication.shared.isInputMuted {
                     try AVAudioApplication.shared.setInputMuted(true)
                     mutedByUs = true
                 }
-                return
+                return buffered
             } catch { /* Stop the hardware if iOS cannot mute it. */ }
         }
         close()
+        return buffered
     }
 
     func close() {
-        receiver.connect(nil)
+        _ = receiver.stopAnswer()
         if let queue { AudioQueueDispose(queue, true) }
         queue = nil
         format = nil
