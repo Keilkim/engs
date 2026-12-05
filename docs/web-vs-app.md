@@ -26,7 +26,7 @@
 - 화면, 문구, 라우팅(`src/pages/**`). 앱도 같은 Vercel 배포본을 불러온다.
 - 계정과 데이터. 같은 Supabase 프로젝트를 쓴다. 웹에서 한 복습이 앱에도 그대로 보이고, 그 반대도 같다.
 - 복습 일정(SM-2), 기록, 통계. 위젯에서 한 답도 앱이 열릴 때 복습 화면과 같은 함수(`updateReviewResult`, `recordReviewStats`)로 기록한다.
-- 위젯 카드의 단어와 뜻은 복습 화면과 같은 규칙(`practiceParts`)으로 만들고, 첫 묶음과 두 가지 뜻 보기는 복습 화면의 `chooseBatch`와 `choiceOptions`를 쓴다. 위젯 진행도는 홈의 `오늘` 게이지와 같은 계산(`progressGauges`)이다.
+- 위젯 카드의 단어와 뜻은 복습 화면과 같은 규칙(`practiceParts`)으로 만들고, 첫 묶음과 두 가지 뜻 보기는 복습 화면의 `chooseBatch`와 `choiceOptions`를 쓴다. 홈 화면 위젯은 예정된 복습의 첫 단어부터 보여 준다. 잠금 화면 원형 위젯의 진행도는 홈의 `오늘` 게이지와 같은 계산(`progressGauges`)이다.
 - AI 분석, PDF/URL/이미지 소스, 하이라이트·메모, 검색.
 
 ## 다른 것

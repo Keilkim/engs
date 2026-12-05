@@ -40,7 +40,6 @@ struct ReviewCardView: View {
                     Text("앱과 연결하기").font(.headline)
                     Text("탭해서 첫 단어를 불러오세요").font(.caption)
                 case .signedOut:
-                    Text("오늘 복습").font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     Text("로그인").font(.headline)
                     Text("앱에서 쓰는 계정으로 연결하세요").font(.caption)
@@ -106,25 +105,15 @@ struct ReviewCardView: View {
         let recall = turn.phase == .recall
         let recallSize: CGFloat = compact ? 21 : (showsBackground && small ? 28 : 34)
         return VStack(alignment: .leading, spacing: compact ? 2 : 4) {
-            HStack {
+            Group {
                 switch turn.phase {
                 case .study: Text("이 뜻이었어요")
                 case .compare: Text("떠올린 뜻과 비교해요")
-                default: Text(turn.scheduled ? "오늘 복습" : turn.sample ? "샘플 연습" : "단어 연습")
-                }
-                Spacer(minLength: 2)
-                if turn.scheduled && snapshot.target > 0 {
-                    Text("\(snapshot.done)/\(snapshot.target)").monospacedDigit()
+                case .recall where !turn.scheduled: Text(turn.sample ? "샘플 연습" : "단어 연습")
+                default: EmptyView()
                 }
             }
             .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            if recall {
-                if turn.scheduled && snapshot.target > 0 {
-                    ProgressView(value: Double(min(snapshot.done, snapshot.target)), total: Double(snapshot.target))
-                        .tint(renderingMode == .fullColor ? WidgetPalette.orange : .primary)
-                }
-                Spacer(minLength: 0)
-            }
             Text(verbatim: turn.prompt.word)
                 .font(.system(size: recall ? recallSize : compact ? 15 : 19, weight: .bold))
                 .fixedSize(horizontal: false, vertical: true)
