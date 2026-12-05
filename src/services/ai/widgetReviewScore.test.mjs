@@ -48,13 +48,15 @@ test('a completed answer yields one rounded score, independent of its presentati
     ['정확도 2점, 총점: 8.5점', 9], ['Score: 84%', 8], ['Grade: 17/20', 9],
     ['5점 만점에 4.5점', 9], ['{"score":6, "final_score":8.6}', 9],
     ['I would rate this an 8.6.', 9], ['답변은 8.6입니다.', 9], ['First guess: 6. Final: 7.5.', 8],
+    ['You earned 8.6 for explaining the main idea.', 9], ['제 판단으로는 8.6으로 보는 게 적절해요.', 9],
   ]) assert.equal(widgetReviewScore(reply(text)), score, text);
 });
 
 test('a failed generation, an incidental number or an ambiguous score does not become a grade', () => {
   for (const text of [
     '-0.2', '10.4', 'false', 'null', '{"score":""}', '{"confidence":0.9}', '{"error":"try again in 2 seconds"}',
-    '응답을 받을 수 없습니다', '답변에 예시가 2개 있습니다.', 'Question 2', 'Confidence: 90%', '8~9점', '7점 또는 9점',
+    '응답을 받을 수 없습니다', '답변에 예시가 2개 있습니다.', 'Try again in 5 seconds.', 'Question 2',
+    'Confidence: 90%', '90% confidence', '8~9점', '7점 또는 9점',
     'Score: 3/0', '7/10 or 9/10', 'Score: 6, score: 9', '점수: 11/10',
   ]) assert.equal(widgetReviewScore(reply(text)), null, text);
   for (const reason of ['SAFETY', 'MAX_TOKENS']) assert.equal(widgetReviewScore(reply('8.6', reason)), null);

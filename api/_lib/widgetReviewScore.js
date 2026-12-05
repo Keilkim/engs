@@ -59,6 +59,7 @@ const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?`;
 const SCORE_TOKEN = new RegExp(String.raw`(${NUMBER})(?:\s*(점|points?\b|%))?(?:\s*(?:/|(?:out\s+)?of\b)\s*(${NUMBER})(?:\s*(?:점|points?\b))?)?`, 'gi');
 const RANGE = new RegExp(String.raw`${SCORE_TOKEN.source}\s*(?:[~–—-]|to\b|or\b|또는|혹은)\s*${SCORE_TOKEN.source}`, 'gi');
 const POINT_SCALE = /(\d+(?:\.\d+)?)\s*점\s*(?:만점(?:에서|에|으로|\s*(?:기준|중))?|중)/;
+const COUNT_UNIT = /^\s*(?:개|가지|번|회|초|분|단어|(?:examples?|words?|items?|steps?|attempts?|seconds?|minutes?|errors?|mistakes?|tokens?|confidence)\b)/i;
 
 function readScore(value) {
   if (typeof value === 'number') return roundedScore(value);
@@ -82,13 +83,13 @@ function readScore(value) {
     const suffix = text.slice(match.index + match[0].length);
     const standalone = /(?:^|[\n:;.!?=])\s*$/.test(prefix) && /^\s*(?:$|[\n.,;!?)–—-]|입니다)/.test(suffix);
     const awarded = /\b(?:give|award|rate|deserves?|gets?)\b[^\d.!?\n]{0,32}$/i.test(prefix);
-    const reference = /(?:\b(?:question|step|version|error|code|confidence|probability)|문항|오류\s*코드|신뢰도|확률)\s*(?:is\b|는|은)?\s*[:#=]?\s*$/i.test(prefix);
-    const conclusion = tokens.length === 1 && /^\s*(?:[.!?。]*$|입니다|예요|이에요|이라|라고|정도)/.test(suffix);
+    const reference = /(?:\b(?:question|step|version|error|code|confidence|probability)|문항|오류\s*코드|신뢰도|확률)\s*(?:is\b|는|은)?\s*[:#=]?\s*$/i.test(prefix)
+      || COUNT_UNIT.test(suffix);
     const scale = denominator ? Number(denominator) : unit === '%' ? 100 : pointScale;
     const score = roundedScore(Number(numeral), scale);
     return {
       score, final: FINAL_KEY.test(label?.[1] ?? ''), labeled: Boolean(label || awarded),
-      marked: !reference && Boolean(unit || denominator), implicit: !reference && (standalone || conclusion),
+      marked: !reference && Boolean(unit || denominator), implicit: !reference && (standalone || tokens.length === 1),
     };
   });
   // An explicit final grade takes precedence over component scores and incidental numbers.
