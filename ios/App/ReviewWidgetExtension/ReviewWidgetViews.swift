@@ -88,6 +88,11 @@ struct ReviewCardView: View {
                 .font(compact ? .headline : (showsBackground && small ? Font.title : .largeTitle).bold())
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+        case .choice where small:
+            VStack(alignment: .leading, spacing: 2) {
+                Text("무점수").font(.caption2).foregroundStyle(.secondary)
+                ReviewReadingView(turn: turn)
+            }
         case .choice:
             VStack(alignment: .leading, spacing: compact ? 3 : 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -198,7 +203,7 @@ struct ReviewCardView: View {
         if #available(iOS 18.0, *) {
             if (state == .retryAvailable || state == .retryGrade), let attempt = snapshot.voice.attemptID {
                 Toggle(isOn: false, intent: WidgetRetryGradeIntent(turn, attemptID: attempt)) {
-                    voiceLabel(state.buttonLabel, emphasized: true)
+                    voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: true, iconOnMedium: false)
                 }
                 .toggleStyle(PendingButtonStyle(pending: gradingLabel))
                 .accessibilityHint("방금 보낸 답을 다시 채점해요")
@@ -208,7 +213,7 @@ struct ReviewCardView: View {
                     if state.isSubmitting {
                         gradingLabel
                     } else {
-                        voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: state == .unmuting)
+                        voiceLabel(state.buttonLabel, symbol: voiceIcon(state), emphasized: state == .unmuting)
                     }
                 }
                 .buttonStyle(.plain)
@@ -237,7 +242,7 @@ struct ReviewCardView: View {
                         }
                     }
                 }
-                .toggleStyle(PendingButtonStyle(pending: voiceLabel(pending.buttonLabel, symbol: pending.symbol, emphasized: pending == .unmuting)))
+                .toggleStyle(PendingButtonStyle(pending: voiceLabel(pending.buttonLabel, symbol: voiceIcon(pending), emphasized: pending == .unmuting)))
             } else {
                 openVoiceApp(turn, title: "앱에서 설정")
             }
@@ -257,16 +262,22 @@ struct ReviewCardView: View {
         voiceLabel("채점 중", symbol: "paperplane.fill", emphasized: true, flying: true)
     }
 
-    private func voiceLabel(_ title: String, symbol: String? = nil, emphasized: Bool = false, flying: Bool = false) -> some View {
-        HStack(spacing: small ? 2 : 4) {
+    private func voiceIcon(_ state: VoiceCaptureStatus.State) -> String {
+        small && state == .preparing ? "hourglass" : state.symbol
+    }
+
+    private func voiceLabel(_ title: String, symbol: String, emphasized: Bool = false, flying: Bool = false, iconOnMedium: Bool = true) -> some View {
+        HStack(spacing: 4) {
             if flying {
-                VoiceSendPlane().frame(width: small ? 12 : 19, height: small ? 14 : 22)
+                VoiceSendPlane().frame(width: 19, height: 22)
                     .accessibilityHidden(true)
-            } else if let symbol {
-                Image(systemName: symbol).font(small ? .caption2 : .footnote)
+            } else if small || iconOnMedium {
+                Image(systemName: symbol).font(small ? .body.weight(.semibold) : .footnote)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: title).lineLimit(symbol == nil ? 1 : 2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+            if !small {
+                Text(verbatim: title).lineLimit(iconOnMedium ? 2 : 1).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+            }
         }
         .padding(.horizontal, 1)
         .font((small ? Font.caption : .subheadline).weight(.semibold))
@@ -281,12 +292,12 @@ struct ReviewCardView: View {
 
     private func recallAction(_ turn: WidgetTurn, _ action: ReviewAction, title: String, wrapped: String) -> some View {
         let label = Group {
-            if small && action == .showCard {
-                Image(systemName: "rectangle.stack")
+            if small {
+                Image(systemName: action == .showCard ? "rectangle.stack" : "questionmark")
                     .font(.body.weight(.semibold))
             } else {
                 ViewThatFits(in: .horizontal) {
-                    Text(verbatim: small ? wrapped : title).fixedSize()
+                    Text(verbatim: title).fixedSize()
                     Text(verbatim: wrapped).lineLimit(2).minimumScaleFactor(0.65)
                 }
             }
@@ -315,7 +326,13 @@ struct ReviewCardView: View {
     }
 
     private func actionLabel(_ label: String, strong: Bool) -> some View {
-        Text(label)
+        Group {
+            if small {
+                Label(label, systemImage: "arrow.right").labelStyle(.iconOnly)
+            } else {
+                Text(label)
+            }
+        }
             .font((small ? Font.footnote : .subheadline).weight(.semibold))
             .lineLimit(1).minimumScaleFactor(0.75)
             .padding(.horizontal, 3)

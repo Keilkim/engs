@@ -29,14 +29,32 @@ struct ReviewCardWidget: Widget {
 
 private struct ReviewCardBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if reduceTransparency {
             WidgetPalette.background
-        } else if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
         } else {
-            ContainerRelativeShape().fill(.thinMaterial)
+            ZStack {
+                if #available(iOS 26.0, *) {
+                    Color.clear.glassEffect(.regular, in: ContainerRelativeShape())
+                } else {
+                    ContainerRelativeShape().fill(.thinMaterial)
+                }
+
+                // Full-color widgets composite over a system surface. Give that surface
+                // depth even when WidgetKit only supplies wallpaper glass in Clear mode.
+                let dark = colorScheme == .dark
+                let cool = Color(red: 0.44, green: 0.50, blue: 0.57)
+                LinearGradient(colors: [.white.opacity(dark ? 0.15 : 0.30),
+                                        cool.opacity(dark ? 0.23 : 0.12),
+                                        cool.opacity(dark ? 0.15 : 0.28)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                ContainerRelativeShape().strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.65), .clear, .white.opacity(0.27)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1)
+            }
         }
     }
 }

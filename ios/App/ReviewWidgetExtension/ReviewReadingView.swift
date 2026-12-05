@@ -5,6 +5,7 @@ import WidgetKit
 /// Used only when the complete card cannot fit. A page turn never grades the card.
 struct ReviewReadingView: View {
     let turn: WidgetTurn
+    @Environment(\.widgetFamily) private var family
     @ScaledMetric(relativeTo: .footnote) private var preferredPointSize: CGFloat = 13
     @ScaledMetric(relativeTo: .caption) private var choiceBarHeight: CGFloat = 26
 
@@ -25,7 +26,9 @@ struct ReviewReadingView: View {
     var body: some View {
         GeometryReader { geometry in
             let choice = turn.phase == .choice
-            let choiceFooter = min(choiceBarHeight, floor(geometry.size.height / 4))
+            let small = family == .systemSmall
+            let choiceFooter = small ? min(max(36, choiceBarHeight), floor(geometry.size.height / 3))
+                                     : min(choiceBarHeight, floor(geometry.size.height / 4))
             let preferredHeight = ceil(max(UIFont.systemFont(ofSize: preferredPointSize).lineHeight, preferredPointSize * 1.35))
             // Even at the largest text size, reserve a row for the word and for each answer.
             let lineHeight = choice ? max(1, min(preferredHeight, floor((geometry.size.height - choiceFooter) / 3))) : preferredHeight
@@ -41,7 +44,17 @@ struct ReviewReadingView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if turn.phase == .recall { Spacer(minLength: 0) }
                 ForEach(page.blocks) { block in
-                    if let option = block.option {
+                    if let option = block.option, small {
+                        HStack(alignment: .top, spacing: 0) {
+                            Image(systemName: choiceSymbol(option))
+                                .font(.system(size: pointSize))
+                                .frame(width: markerWidth, height: lineHeight)
+                            textLines(block, height: lineHeight, pointSize: pointSize)
+                        }
+                        .frame(minHeight: CGFloat(block.slots) * lineHeight, alignment: .top)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(option + 1)번, \(turn.options[option])")
+                    } else if let option = block.option {
                         Button(intent: ReviewActionIntent(turn, option == 0 ? .first : .second)) {
                             HStack(alignment: .top, spacing: 0) {
                                 Text("\(option + 1).").bold()
@@ -68,7 +81,13 @@ struct ReviewReadingView: View {
                             if choice {
                                 let next = (page.index + 1) % page.count
                                 Button(intent: ReviewActionIntent(turn, .readPage, page: next)) {
-                                    Text(next == 0 ? "처음 보기" : "더 읽기")
+                                    Group {
+                                        if small {
+                                            Label(next == 0 ? "처음 보기" : "더 읽기", systemImage: next == 0 ? "arrow.uturn.backward" : "chevron.right").labelStyle(.iconOnly)
+                                        } else {
+                                            Text(next == 0 ? "처음 보기" : "더 읽기")
+                                        }
+                                    }
                                         .font(.caption).lineLimit(1).minimumScaleFactor(0.6)
                                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,7 +99,12 @@ struct ReviewReadingView: View {
                                 navigation(page)
                             }
                         }
-                        if choice {
+                        if choice && small {
+                            ForEach(turn.options.indices, id: \.self) { index in
+                                choiceButton(index == 0 ? .first : .second, symbol: choiceSymbol(index), title: "\(index + 1)번, \(turn.options[index])")
+                            }
+                            choiceButton(.forgot, symbol: "questionmark", title: "잘 모르겠어요")
+                        } else if choice {
                             Text("무점수")
                                 .font(.caption2).foregroundStyle(.secondary)
                                 .dynamicTypeSize(...DynamicTypeSize.large).fixedSize()
@@ -100,6 +124,19 @@ struct ReviewReadingView: View {
                 }
             }
         }
+    }
+
+    private func choiceSymbol(_ index: Int) -> String { index == 0 ? "1.circle" : "2.circle" }
+
+    private func choiceButton(_ action: ReviewAction, symbol: String, title: String) -> some View {
+        Button(intent: ReviewActionIntent(turn, action)) {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func textLines(_ block: Block, height: CGFloat, pointSize: CGFloat) -> some View {
