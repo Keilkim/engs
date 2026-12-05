@@ -6,27 +6,21 @@ import WidgetKit
 struct WidgetVoiceActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WidgetVoiceAttributes.self) { context in
-            HStack(spacing: 12) {
-                if !submitted(context) {
-                    activityIcon(context.state)
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(WidgetPalette.orange)
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: (context.state.word ?? context.attributes.word)).font(.headline).lineLimit(2)
-                    if !submitted(context) {
-                        Text(verbatim: status(context)).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                if hasSendControl(context) {
+            // iPhones without a Dynamic Island also use this view for the system banner.
+            HStack(spacing: 8) {
+                islandIcon(context)
+                    .foregroundStyle(WidgetPalette.orange)
+                    .accessibilityHidden(true)
+                Text(verbatim: context.isStale ? "시간 만료" : compactLabel(context.state))
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    .accessibilityLabel(Text(verbatim: "\(context.state.word ?? context.attributes.word), \(status(context))"))
+                if !context.isStale && context.state.phase?.canSend == true {
                     Spacer(minLength: 0)
                     sendControl(context)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            .padding(.horizontal, 14).padding(.vertical, 4)
             .activityBackgroundTint(WidgetPalette.background)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -51,10 +45,6 @@ struct WidgetVoiceActivity: Widget {
 
     private func submitted(_ context: ActivityViewContext<WidgetVoiceAttributes>) -> Bool {
         !context.isStale && context.state.phase?.isSubmitting == true
-    }
-
-    private func hasSendControl(_ context: ActivityViewContext<WidgetVoiceAttributes>) -> Bool {
-        !context.isStale && (context.state.phase?.canSend == true || submitted(context))
     }
 
     private func status(_ context: ActivityViewContext<WidgetVoiceAttributes>) -> String {
@@ -100,27 +90,13 @@ struct WidgetVoiceActivity: Widget {
 
     private func sendControl(_ context: ActivityViewContext<WidgetVoiceAttributes>) -> some View {
         let attributes = context.attributes
-        let flying = submitted(context)
-        // Preserve the previous send button's size and location while its label flies.
-        return ZStack {
-            Label("음성 보내기", systemImage: "paperplane.fill")
-                .font(.subheadline.weight(.semibold)).padding(.horizontal, 12)
-                .frame(minHeight: 44).hidden().accessibilityHidden(true)
-            if flying {
-                VoiceSendPlane()
-                    .font(.title3.weight(.semibold)).frame(width: 28, height: 28).foregroundStyle(WidgetPalette.orange)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: status(context)))
-            } else {
-                Button(intent: WidgetRecordIntent(reviewID: context.state.reviewID ?? attributes.reviewID, token: context.state.token ?? attributes.token,
+        return Button(intent: WidgetRecordIntent(reviewID: context.state.reviewID ?? attributes.reviewID, token: context.state.token ?? attributes.token,
                                                  stopOnly: true, attemptID: context.state.attemptID ?? attributes.attemptID)) {
-                    Label("음성 보내기", systemImage: "paperplane.fill")
-                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, 12).frame(minHeight: 44)
-                        .background(WidgetPalette.orange.opacity(0.24), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
+            Label("음성 보내기", systemImage: "paperplane.fill")
+                .labelStyle(.iconOnly).font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(WidgetPalette.orange.opacity(0.24), in: Circle())
         }
+        .buttonStyle(.plain)
     }
 }

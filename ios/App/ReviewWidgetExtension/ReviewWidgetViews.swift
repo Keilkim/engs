@@ -229,7 +229,7 @@ struct ReviewCardView: View {
                     }
                 }
                 .toggleStyle(PendingButtonStyle(pending: gradingLabel))
-            } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
+            } else if state != .needsSetup && snapshot.voiceEnabled {
                 let pending = state.microphoneStartState
                 Group {
                     if let window = snapshot.voice.studyWindowID, state == .muted, VoiceCaptureStatus.unreachableMicrophoneTarget != window.uuidString {

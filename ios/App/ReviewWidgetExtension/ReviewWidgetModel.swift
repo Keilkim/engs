@@ -11,6 +11,7 @@ struct ReviewSnapshot {
     var done = 0
     var target = 0
     var remaining = 0
+    var voiceEnabled = false
     var voice = VoiceCaptureStatus.Presentation()
 
     var link: URL {
@@ -42,7 +43,7 @@ struct ReviewSnapshot {
         }
         return ReviewSnapshot(state: .card(turn), done: (today ? deck.progress.done : 0) + widgetDone,
                               target: deck.progress.target, remaining: max(0, (deck.dueCount ?? ids.count) - answers.count),
-                              voice: voice)
+                              voiceEnabled: VoiceCaptureStatus.voiceEnabled(for: deck), voice: voice)
     }
 }
 

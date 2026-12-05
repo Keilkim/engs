@@ -6,6 +6,7 @@ import notify
 #endif
 
 enum VoiceCaptureStatus {
+    static let silentChoiceNotification = "app.orangedust.engs.widget.silentChoice"
     static let draftLifetime: TimeInterval = 45
     static let submissionLifetime: TimeInterval = 20
     static let retryDelay: TimeInterval = 10
@@ -135,8 +136,8 @@ enum VoiceCaptureStatus {
     // A prior opt-in can be tried in place, even on installations that cleared
     // readyOwner when an old grading credential expired. The app checks actual
     // consent, system permissions, card and account before attaching the mic.
-    static var voiceEnabledForCurrentDeck: Bool {
-        guard let deck = ReviewDeckStore.load().deck, deck.signedIn, let owner = deck.ownerId,
+    static func voiceEnabled(for deck: ReviewDeck) -> Bool {
+        guard deck.signedIn, let owner = deck.ownerId,
               enabledOwner == owner else { return false }
         return readyOwner.map { $0 == owner } ?? true
     }
@@ -338,29 +339,6 @@ struct WidgetStudyMicrophoneIntent: AppIntent {
             // Let a new recording intent wake a suspended app on the next tap.
             if let target = studyWindowID ?? attemptID { VoiceCaptureStatus.unreachableMicrophoneTarget = target }
         }
-        return .result()
-    }
-}
-
-@available(iOS 18.0, *)
-struct WidgetSilentAnswerIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "말하기 없이 복습하기"
-    static let isDiscoverable = false
-    @Parameter(title: "복습 ID") var reviewID: String
-    @Parameter(title: "카드 차례") var token: String
-    @Parameter(title: "답변") var action: String
-    init() {}
-    init(_ turn: WidgetTurn, _ action: ReviewAction) {
-        self.reviewID = turn.reviewId
-        self.token = turn.token
-        self.action = action.rawValue
-    }
-    @MainActor func perform() async throws -> some IntentResult {
-        #if ORANGE_DUST_APP
-        if let action = ReviewAction(rawValue: action) {
-            try await WidgetVoiceBackground.shared.chooseSilently(action, reviewID: reviewID, token: token)
-        }
-        #endif
         return .result()
     }
 }

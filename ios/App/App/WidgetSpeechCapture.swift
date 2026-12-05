@@ -1,6 +1,6 @@
 import Accelerate
 import AudioToolbox
-import AVFAudio
+import AVFoundation
 import Combine
 import OSLog
 import Speech
@@ -173,13 +173,16 @@ final class WidgetSpeechCapture: ObservableObject {
         }
         let format: AVAudioFormat
         do {
-            do { format = try microphone.prepare(background: allowBackground, reuseOnly: reuseOnly) }
-            catch let reason as NSError where allowBackground && !reuseOnly && reason.domain == NSOSStatusErrorDomain
-                        && [AVAudioSession.ErrorCode.unspecified, .cannotStartRecording].contains(where: { $0.rawValue == reason.code }) {
-                try await Task.sleep(nanoseconds: 250_000_000)
+            do {
+                format = try microphone.prepare(background: allowBackground, reuseOnly: reuseOnly)
+            } catch let reason as NSError where allowBackground && !reuseOnly && reason.domain == NSOSStatusErrorDomain &&
+                [AVAudioSession.ErrorCode.cannotStartPlaying, .cannotInterruptOthers, .cannotStartRecording, .unspecified].contains(where: { $0.rawValue == reason.code }) {
+                // The recording intent may allow microphone capture while refusing playback or
+                // an interrupting shared session. Ask AVFoundation for a recording-only session.
                 guard attempt == id, !Task.isCancelled else { return }
-                format = try microphone.prepare(background: true)
+                format = try await microphone.prepareCaptureSession()
             }
+            guard attempt == id, !Task.isCancelled else { return }
             try microphone.beginAnswer()
         } catch {
             guard attempt == id else { return }
@@ -447,21 +450,42 @@ private final class MicrophoneReceiver {
     func receive(_ buffer: AudioQueueBufferRef, format: AVAudioFormat, time: AudioTimeStamp) {
         lock.lock()
         defer { lock.unlock() }
-        guard let openedAt else { return }
-        if time.mFlags.contains(.hostTimeValid) {
-            guard time.mHostTime >= openedAt else { return }
-            unstampedBuffersToSkip = 0
-        } else if unstampedBuffersToSkip > 0 {
-            unstampedBuffersToSkip -= 1
-            return
-        }
+        let stamp = time.mFlags.contains(.hostTimeValid) ? time.mHostTime : nil
+        guard accepts(stamp) else { return }
         let stride = format.streamDescription.pointee.mBytesPerFrame
         let frames = buffer.pointee.mAudioDataByteSize / stride
-        guard input != nil || pendingFrames + Int(frames) <= Int(format.sampleRate * 12) else { return }
         guard frames > 0, let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
               let samples = pcm.floatChannelData else { return }
         pcm.frameLength = frames
         memcpy(samples[0], buffer.pointee.mAudioData, Int(frames * stride))
+        append(pcm)
+    }
+
+    func receive(_ pcm: AVAudioPCMBuffer, hostTime: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard accepts(hostTime) else { return }
+        append(pcm)
+    }
+
+    // Called under the lock for both audio sources.
+    private func accepts(_ hostTime: UInt64?) -> Bool {
+        guard let openedAt else { return false }
+        if let hostTime {
+            guard hostTime >= openedAt else { return false }
+            unstampedBuffersToSkip = 0
+        } else if unstampedBuffersToSkip > 0 {
+            unstampedBuffersToSkip -= 1
+            return false
+        }
+        return true
+    }
+
+    private func append(_ pcm: AVAudioPCMBuffer) {
+        let format = pcm.format
+        let frames = pcm.frameLength
+        guard frames > 0, let samples = pcm.floatChannelData,
+              input != nil || pendingFrames + Int(frames) <= Int(format.sampleRate * 12) else { return }
         // The queue produces mono float PCM. Detect voice even while its transcriber is loading.
         var rms: Float = 0
         vDSP_rmsqv(samples[0], 1, &rms, vDSP_Length(frames))
@@ -478,9 +502,92 @@ private final class MicrophoneReceiver {
     }
 }
 
+/// Audio-only alternative for a background recording grant that rejects the shared playback session.
+/// Session changes run on control, conversion runs on samples, and delivery is fenced at stop.
+private final class WidgetMicrophoneInput: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private static let control = DispatchQueue(label: "app.orangedust.capture-session")
+    private let samples = DispatchQueue(label: "app.orangedust.capture-samples")
+    private let session = AVCaptureSession()
+    private let firstBuffer = DispatchSemaphore(value: 0)
+    private let receiver: MicrophoneReceiver
+    private let delivery = NSLock()
+    private var stopped = false
+    private var converter: AVAudioConverter?
+    private var receivedInput = false
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    var isRunning: Bool { session.isRunning }
+
+    init(receiver: MicrophoneReceiver) { self.receiver = receiver }
+
+    func start() async throws -> AVAudioFormat {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.control.async { [self] in
+                do {
+                    guard let device = AVCaptureDevice.default(for: .audio) else { throw CocoaError(.featureUnsupported) }
+                    let input = try AVCaptureDeviceInput(device: device)
+                    let output = AVCaptureAudioDataOutput()
+                    session.usesApplicationAudioSession = false
+                    guard session.canAddInput(input) else { throw CocoaError(.featureUnsupported) }
+                    session.addInput(input)
+                    guard session.canAddOutput(output) else { throw CocoaError(.featureUnsupported) }
+                    session.addOutput(output)
+                    output.setSampleBufferDelegate(self, queue: samples)
+                    guard !delivery.withLock({ stopped }) else { throw CancellationError() }
+                    session.startRunning()
+                    guard session.isRunning, firstBuffer.wait(timeout: .now() + 2) == .success,
+                          !delivery.withLock({ stopped }) else {
+                        throw CocoaError(.featureUnsupported)
+                    }
+                    continuation.resume(returning: format)
+                } catch {
+                    session.stopRunning()
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    func stop() {
+        // A callback already in flight must finish before another source can open the receiver.
+        delivery.withLock { stopped = true }
+        firstBuffer.signal()
+        Self.control.async { [self] in session.stopRunning() }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard #available(iOS 15.4, *), let clock = session.synchronizationClock,
+              let description = sample.formatDescription,
+              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+              let source = AVAudioFormat(streamDescription: stream), sample.numSamples > 0 else { return }
+        let stamp = CMSyncConvertTime(sample.presentationTimeStamp, from: clock, to: CMClockGetHostTimeClock())
+        guard stamp.isNumeric else { return }
+        let count = AVAudioFrameCount(sample.numSamples)
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: count) else { return }
+        pcm.frameLength = count
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(count), into: pcm.mutableAudioBufferList) == noErr else { return }
+        if converter?.inputFormat != source { converter = AVAudioConverter(from: source, to: format) }
+        let capacity = AVAudioFrameCount(ceil(Double(count) * format.sampleRate / source.sampleRate)) + 32
+        guard let converter, let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: mono, error: &error) { _, state in
+            if supplied { state.pointee = .noDataNow; return nil }
+            supplied = true
+            state.pointee = .haveData
+            return pcm
+        }
+        guard status != .error, mono.frameLength > 0 else { return }
+        if !receivedInput { receivedInput = true; firstBuffer.signal() }
+        delivery.withLock {
+            if !stopped { receiver.receive(mono, hostTime: CMClockConvertHostTimeToSystemUnits(stamp)) }
+        }
+    }
+}
+
 private final class StudyMicrophone {
     private typealias Settings = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
     private let receiver = MicrophoneReceiver()
+    private var captureSession: WidgetMicrophoneInput?
     private var queue: AudioQueueRef?
     private var format: AVAudioFormat?
     private var settings: Settings?
@@ -492,6 +599,7 @@ private final class StudyMicrophone {
     var activity: (level: CGFloat, endpoint: WidgetSpeechEndpoint) { receiver.activity }
 
     var runningFormat: AVAudioFormat? {
+        if let captureSession, captureSession.isRunning { return format }
         guard let queue else { return nil }
         var running: UInt32 = 0
         var size = UInt32(MemoryLayout.size(ofValue: running))
@@ -503,13 +611,11 @@ private final class StudyMicrophone {
     func prepare(background: Bool, reuseOnly: Bool = false) throws -> AVAudioFormat {
         if let format = runningFormat { return format }
         guard !reuseOnly else { throw CocoaError(.featureUnsupported) }
-        if queue != nil { close() }
+        if queue != nil || captureSession != nil { close() }
         let session = AVAudioSession.sharedInstance()
         previous = (session.category, session.mode, session.categoryOptions)
         keepWarm = background
         do {
-            // The widget is allowed to start recording, but cannot interrupt other audio.
-            // The input-only queue never asks for a playback graph in the mixable session.
             let config: Settings = background ? (.playAndRecord, .default, [.mixWithOthers]) : (.record, .measurement, [])
             try session.setCategory(config.0, mode: config.1, options: config.2)
             settings = config
@@ -527,6 +633,16 @@ private final class StudyMicrophone {
         }
     }
 
+    @MainActor func prepareCaptureSession() async throws -> AVAudioFormat {
+        let source = WidgetMicrophoneInput(receiver: receiver)
+        captureSession = source
+        keepWarm = true
+        let negotiated = try await source.start()
+        guard captureSession === source, !Task.isCancelled else { throw CancellationError() }
+        format = negotiated
+        return negotiated
+    }
+
     func beginAnswer() throws {
         if #available(iOS 17, *), mutedByUs {
             try AVAudioApplication.shared.setInputMuted(false)
@@ -541,7 +657,7 @@ private final class StudyMicrophone {
     func mute() -> [AVAudioPCMBuffer] {
         // Disconnect first and wait for any in-flight delivery before returning from Send.
         let buffered = receiver.stopAnswer()
-        guard queue != nil else { return buffered }
+        guard queue != nil || captureSession != nil else { return buffered }
         if keepWarm, #available(iOS 17, *) {
             do {
                 if !AVAudioApplication.shared.isInputMuted {
@@ -556,6 +672,8 @@ private final class StudyMicrophone {
     }
 
     func close() {
+        captureSession?.stop()
+        captureSession = nil
         _ = receiver.stopAnswer()
         if let queue { AudioQueueDispose(queue, true) }
         queue = nil

@@ -31,6 +31,7 @@ final class WidgetVoiceBackground {
     private var answer: RetryAnswer?
     private var retryExpiry: Task<Void, Never>?
     private var microphoneNotifications: Int32 = -1
+    private var silentChoiceNotifications: Int32 = -1
 
     private struct RetryAnswer {
         let owner: String
@@ -48,6 +49,9 @@ final class WidgetVoiceBackground {
                                       attemptID: tap.attemptID, resumingWindow: tap.studyWindowID, waitForGrade: false)
                 }
             }
+        }
+        notify_register_dispatch(VoiceCaptureStatus.silentChoiceNotification, &silentChoiceNotifications, .main) { [weak self] _ in
+            Task { @MainActor in await self?.discardObsoleteAnswer() }
         }
         revocation = NotificationCenter.default.publisher(for: .widgetVoiceConsentRevoked)
             .sink { [weak self] note in
@@ -70,6 +74,8 @@ final class WidgetVoiceBackground {
     }
 
     func toggle(id: String, token: String, stopOnly: Bool, attemptID: String?, resumingWindow: UUID? = nil, waitForGrade: Bool = true) async {
+        // A new tap can arrive ahead of the notification for the previous silent choice.
+        if current != nil { await discardObsoleteAnswer() }
         if resumingWindow != nil && current != nil { return }
         // A tap can wake the app before an overdue watchdog gets CPU time.
         if let current, let submissionDeadline, Date() >= submissionDeadline {
@@ -209,8 +215,12 @@ final class WidgetVoiceBackground {
                     }
                 }
             }
+            guard currentTurnMatches(turn, owner: owner) else {
+                await discardObsoleteAnswer()
+                return
+            }
             capture.start(allowBackground: true, reuseOnly: resumingWindow != nil) { [weak self] spoken in
-                guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
+                guard let self, self.activeAttempt == attempt, self.grading == nil, self.currentTurnMatches(turn, owner: owner) else { return }
                 self.holdExecutionTime(turn)
                 self.capture.prepareNextAnswer()
                 self.beginGrading(spoken, turn: turn, owner: owner, attempt: attempt)
@@ -238,31 +248,23 @@ final class WidgetVoiceBackground {
         }
     }
 
-    func chooseSilently(_ action: ReviewAction, reviewID: String, token: String) async throws {
-        guard action == .forgot || action == .showCard else { return }
+    private func discardObsoleteAnswer() async {
+        guard let turn = current ?? answer?.turn, let owner = ownerID ?? answer?.owner else { return }
         let data = ReviewDeckStore.load()
-        guard let turn = data.turn, turn.phase == .recall, turn.reviewId == reviewID, turn.token == token else { return }
-        let warm = studyOwner != nil && studyOwner == data.deck?.ownerId && capture.hasPreparedMicrophone
-            && (current != nil || (VoiceCaptureStatus.studyWindow?.deadline ?? .distantPast) > Date())
-
-        // Mute and invalidate pending recognition/grades before the card can change.
-        capture.cancel(keepPrepared: warm)
-        activeAttempt = nil
-        grading?.cancel()
-        do {
-            try ReviewDeckStore.update { latest in
-                guard latest.deck?.ownerId == data.deck?.ownerId else { return }
-                latest.apply(action, reviewId: reviewID, token: token)
-            }
-        } catch {
-            publish(.failed, turn, "선택을 저장하지 못했어요. 다시 눌러 주세요.")
-            await finish()
-            throw error
+        let sameOwner = data.deck?.signedIn == true && data.deck?.ownerId == owner
+        let visible = data.turn
+        if sameOwner, visible?.phase == .recall, visible?.reviewId == turn.reviewId, visible?.token == turn.token { return }
+        guard current != nil else {
+            retryExpiry?.cancel()
+            retryExpiry = nil
+            answer = nil
+            return
         }
+        // The widget already committed a new token. Drop buffered audio, pending recognition
+        // and any in-flight score for the old turn before another microphone tap can use them.
         VoiceCaptureStatus.set(.idle, turn: turn)
-        WidgetCenter.shared.reloadAllTimelines()
-        if warm { capture.prepareNextAnswer() }
-        await finish(keepStudy: warm)
+        await finish(keepStudy: sameOwner && studyOwner == owner)
+        WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
     }
 
     private func beginGrading(_ spoken: String, turn: WidgetTurn, owner: String, attempt: String) {
@@ -519,6 +521,7 @@ final class WidgetVoiceBackground {
         let hold = executionTime
         executionTime = .invalid
         if warm, let studyOwner {
+            capture.prepareNextAnswer()
             idleAfterGrade(owner: studyOwner)
         } else {
             studyOwner = nil
