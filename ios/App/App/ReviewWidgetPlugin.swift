@@ -4,6 +4,34 @@ import Capacitor
 import WidgetKit
 import UserNotifications
 
+extension Notification.Name {
+    static let widgetVoiceConsentRevoked = Notification.Name("widgetVoiceConsentRevoked")
+    static let widgetVoiceConsentChanged = Notification.Name("widgetVoiceConsentChanged")
+}
+
+@MainActor
+enum WidgetVoiceConsent {
+    private static func key(_ owner: String) -> String { "widgetVoice.textGrading.v1." + owner }
+
+    static func isGranted(for owner: String) -> Bool {
+        UserDefaults.standard.bool(forKey: key(owner))
+    }
+
+    static func grant(for owner: String) {
+        UserDefaults.standard.set(true, forKey: key(owner))
+        NotificationCenter.default.post(name: .widgetVoiceConsentChanged, object: owner)
+    }
+
+    static func revoke(for owner: String) {
+        UserDefaults.standard.removeObject(forKey: key(owner))
+        if VoiceCaptureStatus.readyOwner == owner { VoiceCaptureStatus.readyOwner = nil }
+        WidgetVoiceGrader.shared.revokeConsent(for: owner)
+        NotificationCenter.default.post(name: .widgetVoiceConsentRevoked, object: owner)
+        NotificationCenter.default.post(name: .widgetVoiceConsentChanged, object: owner)
+        WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+    }
+}
+
 /// Native side of `src/native` ReviewWidget calls. Shared web code must reach it only through
 /// src/native/index.js, which checks Capacitor.isPluginAvailable("ReviewWidget") first, so an older
 /// installed app without this plugin simply keeps the web behaviour.
@@ -15,9 +43,70 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAccount", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setDeck", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingAnswers", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getVoiceSessionRequest", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "finishVoiceSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getVoiceConsent", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "revokeVoiceConsent", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clearPendingAnswers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setBadge", returnType: CAPPluginReturnPromise)
     ]
+
+    public override func load() {
+        super.load()
+        NotificationCenter.default.addObserver(self, selector: #selector(voiceConsentChanged(_:)),
+                                              name: .widgetVoiceConsentChanged, object: nil)
+        Task { @MainActor [weak self] in
+            WidgetVoiceGrader.shared.requestDidChange = { [weak self] in
+                self?.notifyListeners("widgetVoiceSessionChanged", data: [:])
+            }
+        }
+    }
+
+    @objc private func voiceConsentChanged(_ notification: Notification) {
+        notifyListeners("widgetVoiceConsentChanged", data: [:])
+    }
+
+    @objc func getVoiceSessionRequest(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard isAppPage else { call.resolve(); return }
+            call.resolve(WidgetVoiceGrader.shared.sessionRequest(for: call.getString("userId")))
+        }
+    }
+
+    @objc func finishVoiceSession(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard isAppPage else { call.resolve(); return }
+            WidgetVoiceGrader.shared.finishSession(id: call.getString("id"), userID: call.getString("userId"),
+                                           token: call.getString("token"), expiresAt: call.getString("expiresAt"), error: call.getString("error"))
+            call.resolve()
+        }
+    }
+
+    @MainActor private var isAppPage: Bool {
+        guard let url = webView?.url, let appURL = bridge?.config.serverURL else { return false }
+        return url.scheme == appURL.scheme && url.host == appURL.host && url.port == appURL.port
+    }
+
+    @MainActor private func consentOwner(_ call: CAPPluginCall) -> String? {
+        guard isAppPage, let id = call.getString("userId"), !id.isEmpty,
+              let deck = ReviewDeckStore.load().deck, deck.signedIn, deck.ownerId == id else { return nil }
+        return id
+    }
+
+    @objc func getVoiceConsent(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            let granted = consentOwner(call).map { WidgetVoiceConsent.isGranted(for: $0) } ?? false
+            call.resolve(["granted": granted])
+        }
+    }
+
+    @objc func revokeVoiceConsent(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            guard let id = consentOwner(call) else { call.resolve(["revoked": false]); return }
+            WidgetVoiceConsent.revoke(for: id)
+            call.resolve(["revoked": true])
+        }
+    }
 
     /// Remove a previous account's cards even when the next download is offline.
     @objc func setAccount(_ call: CAPPluginCall) {
@@ -35,6 +124,10 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
             WidgetCenter.shared.reloadAllTimelines()
+            Task { @MainActor in
+                WidgetVoiceGrader.shared.validatePending()
+                NotificationCenter.default.post(name: .widgetVoiceConsentChanged, object: owner)
+            }
             call.resolve()
         } catch {
             call.reject("Could not switch widget account", nil, error)
@@ -61,6 +154,7 @@ public class ReviewWidgetPlugin: CAPPlugin, CAPBridgedPlugin {
             let deck = try JSONDecoder().decode(ReviewDeck.self, from: data)
             try ReviewDeckStore.update { $0.replaceDeck(deck) }
             WidgetCenter.shared.reloadAllTimelines()
+            Task { @MainActor in WidgetVoiceGrader.shared.validatePending() }
             call.resolve(["count": deck.cards.count])
         } catch {
             call.reject("Could not save deck", nil, error)

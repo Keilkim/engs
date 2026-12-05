@@ -10,50 +10,97 @@ struct WidgetPracticeChecks {
             let turn = data.turn!
             data.apply(action, reviewId: turn.reviewId, token: turn.token)
         }
+        @discardableResult func speak(_ score: Int) -> Bool {
+            let turn = data.turn!
+            return data.applyVoiceScore(score, reviewId: turn.reviewId, token: turn.token)
+        }
 
-        data.replaceDeck(decks[0]) // A sentence with two expressions and one extra practice word.
+        // Multipart cards schedule once, retain the evaluated integers, and wait for Next on the result.
+        data.replaceDeck(decks[0])
         let first = data.turn!
         precondition(first.phase == .recall && first.scheduled && first.prompt.word == "used to")
-        tap(.forgot)
-        precondition(data.turn!.phase == .study && data.turn!.prompt.definition == "예전에 하곤 했다")
+        data.replaceDeck(decks[0])
+        precondition(data.turn!.token == first.token) // Safe to refresh the deck on microphone foregrounding.
+        precondition(!speak(-1) && !speak(11) && data.turn!.token == first.token)
+        precondition(speak(7) && data.turn!.score == 7 && data.turn!.phase == .study)
+        precondition(!speak(8) && !data.applyVoiceScore(10, reviewId: first.reviewId, token: first.token))
+        precondition(data.answers.isEmpty)
         let answerPage = data.turn!
         data.apply(.readPage, reviewId: answerPage.reviewId, token: answerPage.token, page: 1)
-        precondition(data.turn!.phase == .study && data.turn!.readingPage == 1 && data.answers.isEmpty)
         data.apply(.next, reviewId: answerPage.reviewId, token: answerPage.token)
-        precondition(data.turn!.readingPage == 1 && data.turn!.phase == .study)
-        data.apply(.remember, reviewId: first.reviewId, token: first.token)
-        precondition(data.turn!.phase == .study && data.answers.isEmpty)
+        precondition(data.turn!.readingPage == 1 && data.turn!.score == 7)
         tap(.next)
         precondition(data.turn!.phase == .recall && data.turn!.prompt.word == "every day" && data.turn!.readingPage == 0)
-        tap(.remember)
-        precondition(data.turn!.phase == .choice && data.turn!.options.contains("매일"))
-        let choices = data.turn!
-        data.apply(.readPage, reviewId: choices.reviewId, token: choices.token, page: 2)
-        data.replaceDeck(decks[0])
-        precondition(data.turn!.readingPage == 2 && data.turn!.options == choices.options && data.answers.isEmpty)
-        tap(data.turn!.correctFirst ? .first : .second)
+        precondition(speak(8))
         precondition(data.pending(for: "learner").map(\.correct) == [false])
-        precondition(data.turn!.prompt.word == "postpone" && !data.turn!.scheduled)
-        tap(.remember)
-        tap(data.turn!.correctFirst ? .second : .first)
-        precondition(data.turn!.phase == .study && data.turn!.prompt.definition == "미루다")
-        tap(.next)
-        precondition(data.turn!.prompt.word == "used to" && !data.turn!.scheduled)
-        precondition(data.answers.count == 1)
-
-        data.replaceDeck(decks[1]) // One saved word, no other meaning for a comparison.
-        for _ in 0..<5 {
-            let before = data.turn!
-            precondition(!before.scheduled && before.phase == .recall)
-            tap(.remember)
-            precondition(data.turn!.phase == .compare)
-            tap(.matched)
-            data.apply(.forgot, reviewId: before.reviewId, token: before.token)
-            precondition(data.turn!.reviewId == before.reviewId && data.turn!.phase == .recall)
-        }
-        precondition(data.answers.count == 1)
+        precondition(data.answers.first?.voiceScores == [7, 8])
+        // Synchronize the updated deck while the result is still showing.
+        data.replaceDeck(decks[1])
         data = try JSONDecoder().decode(WidgetReviewData.self, from: JSONEncoder().encode(data))
-        precondition(data.turn!.phase == .recall)
+        precondition(data.turn!.score == 8 && data.turn!.prompt.word == "every day")
+        tap(.next)
+        precondition(data.turn!.prompt.word == "postpone" && !data.turn!.scheduled)
+        precondition(speak(10) && data.answers.count == 1)
+        tap(.next)
+        precondition(data.turn!.score == nil)
+
+        // Looking up either answer, including a wrong one, never updates due dates or statistics.
+        var choices = decks[0]
+        choices.cards += choices.practiceCards
+        choices.practiceCards = []
+        data = WidgetReviewData()
+        data.replaceDeck(choices)
+        tap(.showCard)
+        precondition(data.turn!.phase == .choice && data.turn!.ungraded && !speak(10))
+        let choice = data.turn!
+        data.apply(.readPage, reviewId: choice.reviewId, token: choice.token, page: 2)
+        data.replaceDeck(choices)
+        precondition(data.turn!.readingPage == 2 && data.turn!.options == choice.options)
+        var newDistractor = choices
+        newDistractor.cards[0].parts![0].distractor = "다른 보기"
+        data.replaceDeck(newDistractor)
+        precondition(data.turn!.ungraded && data.turn!.readingPage == 0 && data.turn!.options.contains("다른 보기"))
+        data.apply(.first, reviewId: choice.reviewId, token: choice.token)
+        precondition(data.turn!.phase == .choice && !speak(10))
+        tap(data.turn!.correctFirst ? .second : .first)
+        precondition(data.turn!.phase == .study && data.turn!.ungraded && data.turn!.score == nil)
+        tap(.next)
+        precondition(data.turn!.prompt.word == "every day")
+        tap(.showCard)
+        tap(data.turn!.correctFirst ? .first : .second)
+        precondition(data.answers.isEmpty && data.turn!.prompt.word == "postpone" && data.turn!.scheduled)
+        tap(.showCard)
+        tap(.forgot)
+        precondition(data.turn!.ungraded && data.turn!.score == nil && data.answers.isEmpty)
+        tap(.next)
+        precondition(data.turn!.prompt.word == "used to" && data.turn!.scheduled)
+
+        // No successful scheduling of a partly revealed sentence, even when the other part was spoken correctly.
+        precondition(speak(10))
+        tap(.next)
+        tap(.showCard)
+        tap(data.turn!.correctFirst ? .first : .second)
+        precondition(data.answers.isEmpty)
+        // An independent, unassisted answer at the threshold advances the due card immediately.
+        precondition(data.turn!.prompt.word == "postpone" && speak(8))
+        precondition(data.answers.first?.correct == true && data.answers.first?.voiceScores == [8])
+        tap(.next)
+        tap(.forgot)
+        precondition(data.turn!.score == nil && !data.turn!.ungraded && data.turn!.phase == .study)
+        tap(.next)
+        tap(.showCard)
+        tap(data.turn!.correctFirst ? .first : .second)
+        precondition(data.answers.map(\.correct) == [true, false])
+
+        // Invalid content, account changes, and single-card repeats cannot accept an older delayed grade.
+        data = WidgetReviewData()
+        data.replaceDeck(choices)
+        let recording = data.turn!
+        var changed = choices
+        changed.cards[0].parts![0].definition += " (edited)"
+        data.replaceDeck(changed)
+        precondition(!data.applyVoiceScore(10, reviewId: recording.reviewId, token: recording.token))
+        precondition(speak(0))
         data.replaceDeck(decks[2])
         precondition(data.turn == nil && data.pending(for: "other").isEmpty)
         data.replaceDeck(decks[3])
@@ -65,12 +112,27 @@ struct WidgetPracticeChecks {
             tap(.next)
         }
         precondition(sampled == ["postpone", "figure out", "reservation", "postpone"])
-        precondition(data.answers.count == 1)
+        precondition(data.answers.isEmpty)
 
-        data.replaceDeck(decks[4]) // Previous app format without owner, parts or extra practice.
-        precondition(data.turn!.scheduled && !data.turn!.sample)
-        tap(.remember)
-        tap(.matched)
+        // Old deck format, a single saved word without distractors, and a saved pre-upgrade choice.
+        data.replaceDeck(decks[4])
+        let lone = data.turn!
+        tap(.showCard)
+        precondition(data.turn!.phase == .compare && data.turn!.ungraded)
+        tap(.next)
+        precondition(data.turn!.scheduled && data.answers.isEmpty && data.turn!.token != lone.token)
+        precondition(!data.applyVoiceScore(9, reviewId: lone.reviewId, token: lone.token))
+        tap(.forgot)
+        precondition(data.answers.map(\.correct) == [false] && data.answers[0].voiceScores == nil)
+        tap(.next)
         precondition(!data.turn!.scheduled)
+        data = WidgetReviewData()
+        data.replaceDeck(choices)
+        data.practice = try JSONDecoder().decode(WidgetPractice.self, from: Data("""
+            {"activeId":"5","partIndex":1,"allCorrect":true,"phase":"choice","correctFirst":true,"token":"old"}
+            """.utf8))
+        precondition(data.turn!.ungraded && !speak(10))
+        tap(.first)
+        precondition(data.answers.isEmpty && data.turn!.prompt.word == "postpone")
     }
 }

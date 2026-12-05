@@ -51,6 +51,33 @@ export async function prepareReviewWidget(userId) {
   return saved?.userId === userId ? saved : null;
 }
 
+export function watchWidgetVoiceConsent(userId, changed) {
+  if (!userId || !isPluginAvailable('ReviewWidget', 'getVoiceConsent')
+      || !isPluginAvailable('ReviewWidget', 'revokeVoiceConsent')) return () => {};
+  let active = true;
+  let version = 0;
+  async function read() {
+    if (!active) return;
+    const current = ++version;
+    const result = await callPlugin('ReviewWidget', 'getVoiceConsent', { userId });
+    if (active && current === version) changed(result?.granted === true);
+  }
+  // A native consent sheet can change the setting while the web page is still open.
+  const subscription = loadPlugin('ReviewWidget')
+    .then(({ plugin }) => plugin.addListener('widgetVoiceConsentChanged', read)).catch(() => null);
+  subscription.then(read);
+  return () => {
+    active = false;
+    subscription.then(handle => handle?.remove()).catch(() => {});
+  };
+}
+
+export async function revokeWidgetVoiceConsent(userId) {
+  if (!userId) return false;
+  const result = await callPlugin('ReviewWidget', 'revokeVoiceConsent', { userId });
+  return result?.revoked === true;
+}
+
 /**
  * The signed-in account changed (or the app started): record answers given on the
  * widget, then redraw the badge, reminder and widget for this account (cleared when

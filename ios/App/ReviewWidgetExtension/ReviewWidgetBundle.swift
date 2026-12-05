@@ -6,6 +6,7 @@ struct ReviewWidgetBundle: WidgetBundle {
     var body: some Widget {
         ReviewCardWidget()
         ReviewLockWidget()
+        if #available(iOS 18.0, *) { WidgetVoiceActivity() }
     }
 }
 

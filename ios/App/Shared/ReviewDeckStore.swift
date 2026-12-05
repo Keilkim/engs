@@ -109,6 +109,8 @@ struct PendingAnswer: Codable, Hashable {
     /// ISO 8601 time the answer was given on the widget.
     var at: String
     var ownerId: String?
+    // One slot per phrase. Recall misses and card-only practice have no AI score.
+    var voiceScores: [Int?]?
 }
 
 private struct PendingAnswers: Codable {

@@ -49,6 +49,7 @@ export function handleCors(req, res, methods) {
 const USER_CACHE_MS = 60 * 1000;
 const USER_CACHE_MAX = 500;
 const userCache = new Map(); // access token -> { id, exp }
+export const WIDGET_SESSION_PREFIX = 'odw1.';
 
 /**
  * Resolves the Supabase user behind the request's Bearer token, or sends 401 and
@@ -61,6 +62,11 @@ export async function requireUser(req, res) {
     return null;
   }
   const token = match[1];
+  // Widget grants may only be opened inside the fixed, non-streaming score task.
+  if (token.startsWith(WIDGET_SESSION_PREFIX)) {
+    res.status(401).json({ error: '로그인이 필요해요' });
+    return null;
+  }
 
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
     console.error('[auth] SUPABASE_URL / SUPABASE_ANON_KEY not configured');

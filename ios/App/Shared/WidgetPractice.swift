@@ -1,7 +1,7 @@
 import Foundation
 
 enum ReviewPhase: String, Codable { case recall, choice, compare, study }
-enum ReviewAction: String { case forgot, remember, first, second, missed, matched, next, readPage }
+enum ReviewAction: String, Codable { case forgot, remember, showCard, first, second, missed, matched, next, readPage }
 
 struct WidgetTurn {
     let reviewId: String
@@ -12,6 +12,8 @@ struct WidgetTurn {
     let scheduled: Bool
     let sample: Bool
     var readingPage = 0
+    var score: Int?
+    var ungraded = false
 
     var options: [String] {
         guard let other = prompt.distractor else { return [] }
@@ -27,14 +29,29 @@ struct WidgetPractice: Codable {
     var phase = ReviewPhase.recall
     var correctFirst = true
     var readingPage: Int?
+    var viewedPart: Bool?
+    var voiceScores: [Int?]?
+    // Cards consulted without grading are still due. Give the other due cards a turn first.
+    var deferredIds: Set<String>?
     // A stable initial value also works for decks from the previous app version.
     var token = "initial"
+}
+
+struct WidgetFeedback: Codable {
+    let reviewId: String
+    let prompt: ReviewPrompt
+    let scheduled: Bool
+    let sample: Bool
+    let score: Int?
+    let ungraded: Bool
 }
 
 struct WidgetReviewData: Codable {
     var deck: ReviewDeck?
     var answers: [PendingAnswer] = []
     var practice = WidgetPractice()
+    // Keep the answer on screen after committing it, including across a sync which removes it from the due list.
+    var feedback: WidgetFeedback?
 
     func pending(for ownerId: String?) -> [PendingAnswer] {
         answers.filter { $0.ownerId == nil || $0.ownerId == ownerId }
@@ -43,35 +60,74 @@ struct WidgetReviewData: Codable {
     private func currentCard() -> (card: ReviewCard, scheduled: Bool)? {
         guard let deck, deck.signedIn else { return nil }
         let answered = Set(pending(for: deck.ownerId).map(\.reviewId))
-        if let card = deck.cards.first(where: { !answered.contains($0.reviewId) }) { return (card, true) }
+        let due = deck.cards.filter { !answered.contains($0.reviewId) }
+        if let active = due.first(where: { $0.reviewId == practice.activeId }) { return (active, true) }
+        if let card = due.first(where: { practice.deferredIds?.contains($0.reviewId) != true }) { return (card, true) }
         let pool = deck.cards + deck.practiceCards
         guard !pool.isEmpty else { return nil }
         let last = pool.firstIndex { $0.reviewId == practice.lastCompletedId }
-        return (pool[((last ?? -1) + 1) % pool.count], false)
+        let card = pool.first { $0.reviewId == practice.activeId } ?? pool[((last ?? -1) + 1) % pool.count]
+        return (card, due.contains { $0.reviewId == card.reviewId })
     }
 
-    var turn: WidgetTurn? {
+    private var practiceTurn: WidgetTurn? {
         guard let (card, scheduled) = currentCard() else { return nil }
         let parts = card.prompts
         let resumed = practice.activeId == card.reviewId && parts.indices.contains(practice.partIndex)
+        let phase = resumed ? practice.phase : .recall
         return WidgetTurn(reviewId: card.reviewId, token: practice.token,
-                          prompt: parts[resumed ? practice.partIndex : 0], phase: resumed ? practice.phase : .recall,
+                          prompt: parts[resumed ? practice.partIndex : 0], phase: phase,
                           correctFirst: practice.correctFirst, scheduled: scheduled, sample: deck?.sample == true,
-                          readingPage: practice.readingPage ?? 0)
+                          readingPage: practice.readingPage ?? 0, ungraded: phase == .choice || phase == .compare)
+    }
+
+    var turn: WidgetTurn? {
+        if let feedback, deck?.signedIn == true {
+            return WidgetTurn(reviewId: feedback.reviewId, token: practice.token,
+                              prompt: feedback.prompt, phase: .study, correctFirst: false,
+                              scheduled: feedback.scheduled, sample: feedback.sample,
+                              readingPage: practice.readingPage ?? 0, score: feedback.score, ungraded: feedback.ungraded)
+        }
+        return practiceTurn
     }
 
     mutating func replaceDeck(_ next: ReviewDeck) {
-        let previous = turn
+        let previous = practiceTurn
         let sameAccount = deck?.ownerId == next.ownerId && deck?.signedIn == true && next.signedIn
-        if !sameAccount { practice = WidgetPractice() }
-        deck = next
-        let current = turn
-        if previous?.reviewId != current?.reviewId || previous?.scheduled != current?.scheduled ||
-            previous?.prompt.word != current?.prompt.word || previous?.prompt.definition != current?.prompt.definition ||
-            (practice.phase == .choice && previous?.prompt.distractor != current?.prompt.distractor) {
-            practice = WidgetPractice(lastCompletedId: practice.lastCompletedId)
+        if sameAccount {
+            practice.activeId = previous?.reviewId
+            practice.deferredIds?.formIntersection(next.cards.map(\.reviewId))
+        } else {
+            practice = WidgetPractice()
+            feedback = nil
         }
-        practice.token = UUID().uuidString
+        deck = next
+        let current = practiceTurn
+        if !sameAccount || previous?.reviewId != current?.reviewId || previous?.scheduled != current?.scheduled ||
+            previous?.prompt.word != current?.prompt.word || previous?.prompt.definition != current?.prompt.definition {
+            let token = feedback == nil ? UUID().uuidString : practice.token
+            let page = feedback == nil ? nil : practice.readingPage
+            practice = WidgetPractice(lastCompletedId: practice.lastCompletedId, readingPage: page,
+                                      deferredIds: practice.deferredIds, token: token)
+        } else if practice.phase == .choice && previous?.prompt.distractor != current?.prompt.distractor {
+            // The web deck builder may choose a different distractor on refresh. The learner has
+            // already seen the answer; invalidate old buttons without reopening graded recall.
+            if current?.options.isEmpty == true { practice.phase = .compare }
+            practice.readingPage = nil
+            practice.token = UUID().uuidString
+        }
+        // Foregrounding the microphone screen can trigger a fresh deck. Keep its token valid if
+        // the user, prompt and answer still match. A changed prompt or a real action rotates it.
+    }
+
+    static let passingVoiceScore = 8
+
+    @discardableResult
+    mutating func applyVoiceScore(_ score: Int, reviewId: String, token: String, now: Date = Date()) -> Bool {
+        guard (0...10).contains(score), let turn, turn.phase == .recall,
+              turn.reviewId == reviewId, turn.token == token else { return false }
+        finish(turn, correct: score >= Self.passingVoiceScore, score: score, now: now)
+        return true
     }
 
     mutating func apply(_ action: ReviewAction, reviewId: String, token: String, page: Int? = nil, now: Date = Date()) {
@@ -82,43 +138,75 @@ struct WidgetReviewData: Codable {
             practice.token = UUID().uuidString
             return
         }
-        switch (turn.phase, action) {
-        case (.recall, .remember):
-            practice.activeId = reviewId
-            practice.correctFirst = Bool.random()
-            practice.phase = turn.options.isEmpty ? .compare : .choice
-        case (.recall, .forgot), (.choice, .forgot):
-            practice.activeId = reviewId
-            practice.phase = .study
-        case (.choice, .first), (.choice, .second):
-            if (action == .first) == turn.correctFirst { advance(correct: true, now: now) }
-            else { practice.phase = .study }
-        case (.compare, .matched):
-            advance(correct: true, now: now)
-        case (.compare, .missed), (.study, .next):
-            advance(correct: false, now: now)
-        default:
-            return
+        if feedback != nil {
+            guard action == .next else { return }
+            feedback = nil
+        } else {
+            switch (turn.phase, action) {
+            case (.recall, .showCard), (.recall, .remember):
+                practice.activeId = reviewId
+                practice.correctFirst = Bool.random()
+                practice.phase = turn.options.isEmpty ? .compare : .choice
+            case (.recall, .forgot):
+                finish(turn, correct: false, now: now)
+                return
+            case (.choice, .first), (.choice, .second):
+                if (action == .first) != turn.correctFirst {
+                    finish(turn, correct: nil, now: now)
+                    return
+                }
+                advance(correct: nil, score: nil, now: now)
+            case (.choice, .forgot):
+                finish(turn, correct: nil, now: now)
+                return
+            case (.compare, .next), (.compare, .matched), (.compare, .missed):
+                advance(correct: nil, score: nil, now: now)
+            case (.study, .next):
+                // A missed answer already revealed by an earlier app version.
+                advance(correct: false, score: nil, now: now)
+            default:
+                return
+            }
         }
         practice.readingPage = nil
-        // A delayed double tap must also be harmless on a single-card repeating deck.
         practice.token = UUID().uuidString
     }
 
-    private mutating func advance(correct: Bool, now: Date) {
+    private mutating func finish(_ turn: WidgetTurn, correct: Bool?, score: Int? = nil, now: Date) {
+        advance(correct: correct, score: score, now: now)
+        feedback = WidgetFeedback(reviewId: turn.reviewId, prompt: turn.prompt, scheduled: turn.scheduled,
+                                  sample: turn.sample, score: score, ungraded: correct == nil)
+        practice.readingPage = nil
+        practice.token = UUID().uuidString
+    }
+
+    private mutating func advance(correct: Bool?, score: Int?, now: Date) {
         guard let (card, scheduled) = currentCard() else { return }
-        let correct = practice.allCorrect && correct
+        let allCorrect = practice.allCorrect && correct != false
+        let viewedPart = practice.viewedPart == true || correct == nil
+        var scores = practice.voiceScores ?? Array(repeating: nil, count: practice.partIndex)
+        scores.append(score)
         if practice.partIndex + 1 < card.prompts.count {
             practice.activeId = card.reviewId
             practice.partIndex += 1
-            practice.allCorrect = correct
+            practice.allCorrect = allCorrect
+            practice.viewedPart = viewedPart
+            practice.voiceScores = scores
             practice.phase = .recall
             return
         }
+        var deferred = practice.deferredIds ?? []
         if scheduled {
-            answers.append(PendingAnswer(reviewId: card.reviewId, correct: correct,
-                                         at: ReviewDeckStore.isoString(now), ownerId: deck?.ownerId))
+            // A real miss merits another review. A partly revealed card cannot earn a successful review.
+            if !allCorrect || !viewedPart {
+                answers.append(PendingAnswer(reviewId: card.reviewId, correct: allCorrect,
+                                             at: ReviewDeckStore.isoString(now), ownerId: deck?.ownerId,
+                                             voiceScores: scores.contains { $0 != nil } ? scores : nil))
+                deferred.remove(card.reviewId)
+            } else {
+                deferred.insert(card.reviewId)
+            }
         }
-        practice = WidgetPractice(lastCompletedId: card.reviewId)
+        practice = WidgetPractice(lastCompletedId: card.reviewId, deferredIds: deferred)
     }
 }

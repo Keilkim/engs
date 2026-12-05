@@ -21,7 +21,11 @@ struct ReviewActionIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         if let action = ReviewAction(rawValue: action) {
-            try ReviewDeckStore.update { $0.apply(action, reviewId: reviewId, token: token, page: page) }
+            try ReviewDeckStore.update { data in
+                if let turn = data.turn, turn.phase == .recall,
+                   [.preparing, .listening, .grading].contains(VoiceCaptureStatus.current(for: turn)) { return }
+                data.apply(action, reviewId: reviewId, token: token, page: page)
+            }
             WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()

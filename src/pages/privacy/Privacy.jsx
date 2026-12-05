@@ -16,7 +16,7 @@ export default function Privacy() {
       </header>
 
       <main className="legal-content">
-        <p className="legal-updated">최종 수정일: 2026년 7월 4일</p>
+        <p className="legal-updated">최종 수정일: 2026년 12월 5일</p>
 
         <h2>1. 수집하는 정보</h2>
         <p>
@@ -34,6 +34,12 @@ export default function Privacy() {
         <p>
           로그인, 데이터베이스, 파일 저장에는 Supabase를 쓰고, 분석하려고 고른 글의 번역과 설명은
           AI 서비스로 만들어요. 이 기능에 꼭 필요한 데이터만 전달해요.
+        </p>
+        <p>
+          iPhone 위젯에서 말한 답은 기기에서 한국어 텍스트로 바꿔요. Apple Intelligence가 준비돼 있으면
+          기기에서 채점해요. 기기 채점을 사용할 수 없을 때는 동의를 받은 뒤 문제와 기준 뜻, 인식된
+          답변 텍스트를 Google Gemini에 보내요. 녹음 음성은 기기 안에서만 처리해요. 마이에서 위젯
+          음성 채점 동의를 철회할 수 있어요.
         </p>
 
         <h2>4. 보관과 삭제</h2>

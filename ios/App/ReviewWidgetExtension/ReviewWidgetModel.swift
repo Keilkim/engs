@@ -55,6 +55,10 @@ struct ReviewProvider: TimelineProvider {
         let now = Date()
         let entry = ReviewEntry(date: now, snapshot: ReviewSnapshot.load(now: now))
         let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))
-        completion(Timeline(entries: [entry], policy: .after(nextDay ?? now.addingTimeInterval(3600))))
+        var refresh = nextDay ?? now.addingTimeInterval(3600)
+        if case let .card(turn) = entry.snapshot.state, let timeout = VoiceCaptureStatus.refreshDate(for: turn) {
+            refresh = min(refresh, timeout)
+        }
+        completion(Timeline(entries: [entry], policy: .after(refresh)))
     }
 }

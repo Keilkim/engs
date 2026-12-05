@@ -8,11 +8,21 @@
 
 /* Begin PBXBuildFile section */
 		AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1002 /* WidgetPractice.swift */; };
+		FAA76E17D9494865BAC1B598 /* WidgetVoiceIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */; };
+		D7FB485D5A6047058A74CF3E /* VoiceCaptureStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C068CB947B4E749A95D8E8 /* VoiceCaptureStatus.swift */; };
 		AF337491C6304FC089BE1003 /* WidgetPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1002 /* WidgetPractice.swift */; };
+		4F0A2D2C8BD346C89402AFE0 /* WidgetVoiceIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */; };
+		547FD368860D4AF89794E7D2 /* VoiceCaptureStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C068CB947B4E749A95D8E8 /* VoiceCaptureStatus.swift */; };
 		AF337491C6304FC089BE1004 /* NativeAuthPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1005 /* NativeAuthPlugin.swift */; };
+		BCDE9076A41E4055801D0FE1 /* WidgetVoiceReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65D144E957414744BD8C2EAF /* WidgetVoiceReview.swift */; };
+		D983009A59DD42D4A30D0D95 /* LocalWidgetVoiceGrade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC38F73C6874DA49D288196 /* LocalWidgetVoiceGrade.swift */; };
+		A39E44E2FA894041A2BF03EE /* WidgetVoiceBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E0BD91D7224057ADD1D01E /* WidgetVoiceBackground.swift */; };
+		E36F521634414C73BA5307D5 /* WidgetVoiceGrader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59FE2C5B42B94B5984FC71B1 /* WidgetVoiceGrader.swift */; };
+		4001B7CAC61844628DE71FDA /* WidgetSpeechCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAF9698CED754C6FA7A6F188 /* WidgetSpeechCapture.swift */; };
 		0271A5A48A3563362C98FBDB /* ReviewDeckStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */; };
 		1151131702C14F6572E89131 /* ReviewWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5F852A85A349AFE708FBEDF /* ReviewWidgetBundle.swift */; };
 		1E6E20415C53602AA51E6026 /* ReviewWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9B0EC7457472868F3DC692 /* ReviewWidgetViews.swift */; };
+		A76592909E444573AC101820 /* WidgetVoiceActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10C19BECEFA84F38A1E1DEF9 /* WidgetVoiceActivity.swift */; };
 		CF65A990CB5044E8A4021201 /* ReviewReadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF65A990CB5044E8A4021202 /* ReviewReadingView.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
@@ -57,7 +67,14 @@
 
 /* Begin PBXFileReference section */
 		AF337491C6304FC089BE1002 /* WidgetPractice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPractice.swift; sourceTree = "<group>"; };
+		20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceIntent.swift; sourceTree = "<group>"; };
+		09C068CB947B4E749A95D8E8 /* VoiceCaptureStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCaptureStatus.swift; sourceTree = "<group>"; };
 		AF337491C6304FC089BE1005 /* NativeAuthPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthPlugin.swift; sourceTree = "<group>"; };
+		65D144E957414744BD8C2EAF /* WidgetVoiceReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceReview.swift; sourceTree = "<group>"; };
+		3AC38F73C6874DA49D288196 /* LocalWidgetVoiceGrade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalWidgetVoiceGrade.swift; sourceTree = "<group>"; };
+		24E0BD91D7224057ADD1D01E /* WidgetVoiceBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceBackground.swift; sourceTree = "<group>"; };
+		59FE2C5B42B94B5984FC71B1 /* WidgetVoiceGrader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceGrader.swift; sourceTree = "<group>"; };
+		FAF9698CED754C6FA7A6F188 /* WidgetSpeechCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSpeechCapture.swift; sourceTree = "<group>"; };
 		2A5BD11AF61F362D1E82D0F0 /* ReviewWidgetExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ReviewWidgetExtension.entitlements; sourceTree = "<group>"; };
 		2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewDeckStore.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -74,6 +91,7 @@
 		618CE0817CC2F1DA90CD2B63 /* ReviewIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewIntents.swift; sourceTree = "<group>"; };
 		7908265115AE770DED0ED016 /* MainViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		8E9B0EC7457472868F3DC692 /* ReviewWidgetViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewWidgetViews.swift; sourceTree = "<group>"; };
+		10C19BECEFA84F38A1E1DEF9 /* WidgetVoiceActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetVoiceActivity.swift; sourceTree = "<group>"; };
 		CF65A990CB5044E8A4021202 /* ReviewReadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewReadingView.swift; sourceTree = "<group>"; };
 		9184192309AFF5C5DE9AE230 /* App.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
@@ -136,6 +154,11 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 				37E808EED473D59243677C3F /* ReviewWidgetPlugin.swift */,
 				AF337491C6304FC089BE1005 /* NativeAuthPlugin.swift */,
+				65D144E957414744BD8C2EAF /* WidgetVoiceReview.swift */,
+				3AC38F73C6874DA49D288196 /* LocalWidgetVoiceGrade.swift */,
+				24E0BD91D7224057ADD1D01E /* WidgetVoiceBackground.swift */,
+				59FE2C5B42B94B5984FC71B1 /* WidgetVoiceGrader.swift */,
+				FAF9698CED754C6FA7A6F188 /* WidgetSpeechCapture.swift */,
 				7908265115AE770DED0ED016 /* MainViewController.swift */,
 				9184192309AFF5C5DE9AE230 /* App.entitlements */,
 			);
@@ -148,6 +171,7 @@
 				A5F852A85A349AFE708FBEDF /* ReviewWidgetBundle.swift */,
 				E4E1E91CB0195FA01A8FEECC /* ReviewWidgetModel.swift */,
 				8E9B0EC7457472868F3DC692 /* ReviewWidgetViews.swift */,
+				10C19BECEFA84F38A1E1DEF9 /* WidgetVoiceActivity.swift */,
 				CF65A990CB5044E8A4021202 /* ReviewReadingView.swift */,
 				618CE0817CC2F1DA90CD2B63 /* ReviewIntents.swift */,
 				41E9A9ED5C44C1EC0EE1FC3A /* Info.plist */,
@@ -162,6 +186,8 @@
 			children = (
 				2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */,
 				AF337491C6304FC089BE1002 /* WidgetPractice.swift */,
+				20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */,
+				09C068CB947B4E749A95D8E8 /* VoiceCaptureStatus.swift */,
 			);
 			name = Shared;
 			path = Shared;
@@ -282,7 +308,14 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4F475F1789323457313C7EEB /* ReviewWidgetPlugin.swift in Sources */,
 				AF337491C6304FC089BE1004 /* NativeAuthPlugin.swift in Sources */,
+				BCDE9076A41E4055801D0FE1 /* WidgetVoiceReview.swift in Sources */,
+				D983009A59DD42D4A30D0D95 /* LocalWidgetVoiceGrade.swift in Sources */,
+				A39E44E2FA894041A2BF03EE /* WidgetVoiceBackground.swift in Sources */,
+				E36F521634414C73BA5307D5 /* WidgetVoiceGrader.swift in Sources */,
+				4001B7CAC61844628DE71FDA /* WidgetSpeechCapture.swift in Sources */,
 				AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */,
+				FAA76E17D9494865BAC1B598 /* WidgetVoiceIntent.swift in Sources */,
+				D7FB485D5A6047058A74CF3E /* VoiceCaptureStatus.swift in Sources */,
 				CC30399538CC3C11438BEC29 /* MainViewController.swift in Sources */,
 				66FB885832F516483406E236 /* ReviewDeckStore.swift in Sources */,
 			);
@@ -295,9 +328,12 @@
 				1151131702C14F6572E89131 /* ReviewWidgetBundle.swift in Sources */,
 				C0E1A8EA36FCA8DC580E3219 /* ReviewWidgetModel.swift in Sources */,
 				1E6E20415C53602AA51E6026 /* ReviewWidgetViews.swift in Sources */,
+				A76592909E444573AC101820 /* WidgetVoiceActivity.swift in Sources */,
 				CF65A990CB5044E8A4021201 /* ReviewReadingView.swift in Sources */,
 				9EA152C5F299DECCAEAA083C /* ReviewIntents.swift in Sources */,
 				AF337491C6304FC089BE1003 /* WidgetPractice.swift in Sources */,
+				4F0A2D2C8BD346C89402AFE0 /* WidgetVoiceIntent.swift in Sources */,
+				547FD368860D4AF89794E7D2 /* VoiceCaptureStatus.swift in Sources */,
 				0271A5A48A3563362C98FBDB /* ReviewDeckStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -460,7 +496,7 @@
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = app.orangedust.engs;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG ORANGE_DUST_APP";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -482,7 +518,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.orangedust.engs;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) ORANGE_DUST_APP";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

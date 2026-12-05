@@ -114,6 +114,8 @@ test('on the web, src/native/index.js loads nothing native', async () => {
     isNativeApp: () => assert.equal(web.isNativeApp(), false),
     signInNativeOAuth: async () => assert.equal(await web.signInNativeOAuth({}, 'google'), false),
     prepareReviewWidget: async () => assert.equal(await web.prepareReviewWidget('u1'), null),
+    watchWidgetVoiceConsent: () => web.watchWidgetVoiceConsent('u1', () => assert.fail('no voice setting on the web'))(),
+    revokeWidgetVoiceConsent: async () => assert.equal(await web.revokeWidgetVoiceConsent('u1'), false),
     nativeSpeechAvailable: () => assert.equal(web.nativeSpeechAvailable(), false),
     isNativeSpeaking: () => assert.equal(web.isNativeSpeaking(), false),
     speakNative: () => assert.equal(web.speakNative('hi', { onStart: () => assert.fail('no native speech on the web') }), false),

@@ -23,6 +23,7 @@ import {
 } from '../../services/theme';
 import { userFacingMessage } from '../../i18n/userMessage';
 import ReminderSection from './ReminderSection';
+import WidgetVoiceConsentSection from './WidgetVoiceConsentSection';
 
 // Everything that used to be its own 설정 screen, as the grouped sections 마이 shows
 // under the profile. Each card is a list of square rows; the card's clip rounds the
@@ -442,6 +443,7 @@ export default function SettingsSections() {
 
       {/* Daily review reminder — drawn only inside the iOS app (see docs/web-vs-app.md) */}
       <ReminderSection />
+      <WidgetVoiceConsentSection key={user?.id} userId={user?.id} />
 
       {/* Discovery — Home "next to decode" shelf */}
       <section className="settings-section">

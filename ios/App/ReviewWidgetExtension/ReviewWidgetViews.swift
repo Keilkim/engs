@@ -25,6 +25,7 @@ struct ReviewCardView: View {
                 face(turn, compact: false)
                 face(turn, compact: true)
                 VStack(spacing: 4) {
+                    if turn.phase == .study || turn.phase == .compare { feedbackLabel(turn) }
                     ReviewReadingView(turn: turn)
                     if turn.phase != .choice { controls(turn) }
                 }
@@ -56,8 +57,8 @@ struct ReviewCardView: View {
     }
 
     private func cardInsets(for turn: WidgetTurn) -> EdgeInsets {
-        guard turn.phase != .recall else { return margins }
-        let side: CGFloat = small ? 13 : 16
+        // A small card needs the full width of its three bottom touch targets.
+        let side: CGFloat = small ? (turn.phase == .recall ? 7 : 13) : 16
         return EdgeInsets(top: min(margins.top, 10), leading: min(margins.leading, side),
                           bottom: min(margins.bottom, 10), trailing: min(margins.trailing, side))
     }
@@ -65,11 +66,24 @@ struct ReviewCardView: View {
     @ViewBuilder
     private func face(_ turn: WidgetTurn, compact: Bool) -> some View {
         switch turn.phase {
+        case .recall:
+            VStack(spacing: 4) {
+                Text(verbatim: turn.prompt.word)
+                    .font(compact ? .headline : (showsBackground && small ? Font.title : .largeTitle).bold())
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                controls(turn)
+            }
         case .choice:
             VStack(alignment: .leading, spacing: compact ? 3 : 5) {
-                Text(verbatim: turn.prompt.word)
-                    .font(compact ? .subheadline.bold() : .headline)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(verbatim: turn.prompt.word)
+                        .font(compact ? .subheadline.bold() : .headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text("무점수").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                }
                 ForEach(Array(turn.options.enumerated()), id: \.offset) { index, option in
                     Button(intent: ReviewActionIntent(turn, index == 0 ? .first : .second)) {
                         Text(verbatim: option)
@@ -95,36 +109,24 @@ struct ReviewCardView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("다음 카드")
-            .accessibilityValue("\(turn.prompt.word), \(turn.prompt.definition)")
-        case .recall, .compare:
+            .accessibilityValue("\(feedback(turn)), \(turn.prompt.word), \(turn.prompt.definition)")
+        case .compare:
             wordFace(turn, compact: compact)
         }
     }
 
     private func wordFace(_ turn: WidgetTurn, compact: Bool) -> some View {
-        let recall = turn.phase == .recall
-        let recallSize: CGFloat = compact ? 21 : (showsBackground && small ? 28 : 34)
-        return VStack(alignment: .leading, spacing: compact ? 2 : 4) {
-            Group {
-                switch turn.phase {
-                case .study: Text("이 뜻이었어요")
-                case .compare: Text("떠올린 뜻과 비교해요")
-                case .recall where !turn.scheduled: Text(turn.sample ? "샘플 연습" : "단어 연습")
-                default: EmptyView()
-                }
-            }
-            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+            feedbackLabel(turn)
             Text(verbatim: turn.prompt.word)
-                .font(.system(size: recall ? recallSize : compact ? 15 : 19, weight: .bold))
+                .font(.system(size: compact ? 15 : 19, weight: .bold))
                 .fixedSize(horizontal: false, vertical: true)
-            if !recall {
-                if let base = turn.prompt.lemma, !base.isEmpty {
-                    Text("→ \(base)").font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(verbatim: turn.prompt.definition).font(compact ? .caption : .footnote)
+            if let base = turn.prompt.lemma, !base.isEmpty {
+                Text("→ \(base)").font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Text(verbatim: turn.prompt.definition).font(compact ? .caption : .footnote)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if turn.phase == .study { actionLabel("다음 카드", strong: true) }
             else { controls(turn) }
@@ -132,19 +134,113 @@ struct ReviewCardView: View {
         .multilineTextAlignment(.leading)
     }
 
+    private func feedback(_ turn: WidgetTurn) -> String {
+        if let score = turn.score {
+            return "\(score)/10점 · " + (score >= WidgetReviewData.passingVoiceScore ? "통과" : "다시 복습")
+        }
+        return turn.ungraded || turn.phase == .compare ? "카드보기 · 무점수" : "다시 복습"
+    }
+
+    private func feedbackLabel(_ turn: WidgetTurn) -> some View {
+        Text(verbatim: feedback(turn))
+            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
     private func controls(_ turn: WidgetTurn) -> some View {
-        HStack(spacing: 4) {
-            switch turn.phase {
-            case .recall:
-                action(turn, .forgot, "기억 안 나요")
-                action(turn, .remember, "기억나요", strong: true)
-            case .compare:
-                action(turn, .missed, "다시 볼래요")
-                action(turn, .matched, "맞혔어요", strong: true)
-            case .study: action(turn, .next, "다음 카드", strong: true)
-            case .choice: EmptyView()
+        switch turn.phase {
+        case .recall: recallControls(turn)
+        case .compare, .study: action(turn, .next, "다음 카드", strong: true)
+        case .choice: EmptyView()
+        }
+    }
+
+    private func recallControls(_ turn: WidgetTurn) -> some View {
+        let state = VoiceCaptureStatus.current(for: turn)
+        let busy = state == .preparing || state == .listening || state == .grading
+        return VStack(spacing: 3) {
+            if state == .failed, let message = VoiceCaptureStatus.message(for: turn) {
+                Text(verbatim: message).font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                    .accessibilityLabel(Text(verbatim: message))
+            }
+            HStack(spacing: 4) {
+                recallAction(turn, .forgot, title: "모르겠음", wrapped: "모르\n겠음")
+                    .disabled(busy).opacity(busy ? 0.45 : 1)
+                microphoneButton(turn, state: state)
+                recallAction(turn, .showCard, title: "카드보기", wrapped: "카드\n보기")
+                    .accessibilityHint("점수 없이 뜻을 확인해요")
+                    .disabled(busy).opacity(busy ? 0.45 : 1)
             }
         }
+    }
+
+    private func microphoneButton(_ turn: WidgetTurn, state: VoiceCaptureStatus.State) -> some View {
+        let label = VStack(spacing: 1) {
+            switch state {
+            case .idle, .failed:
+                Image(systemName: "mic.fill").font(.title3.weight(.semibold))
+            case .preparing:
+                Image(systemName: "mic.fill")
+                    .symbolEffect(.pulse, isActive: true)
+                Text("준비 중").foregroundStyle(.primary)
+            case .listening:
+                Image(systemName: "waveform").font(.title3.weight(.semibold))
+                Text("끝내기")
+            case .grading:
+                ProgressView().controlSize(.mini).accessibilityHidden(true)
+                Text("채점 중").foregroundStyle(.primary)
+            }
+        }
+        .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(renderingMode == .fullColor
+                         ? WidgetPalette.orange.opacity(state == .listening ? 1 : 0.72) : Color.primary)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(state == .listening ? 0.24 : 0.12)
+                    : Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .contentShape(Rectangle())
+
+        let name: String
+        switch state {
+        case .idle: name = "마이크로 답하기"
+        case .preparing: name = "마이크 준비 중"
+        case .listening: name = "녹음 중, 답변 끝내기"
+        case .grading: name = "답변 채점 중"
+        case .failed: name = "마이크 다시 시도"
+        }
+        let active = state == .preparing || state == .listening || state == .grading
+        return Group {
+            if #available(iOS 18.0, *), active || VoiceCaptureStatus.canRecordFromWidget {
+                Button(intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: state == .listening)) {
+                    label
+                }
+            } else {
+                Button(intent: WidgetVoiceIntent(turn)) { label }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(state == .preparing || state == .grading)
+        .accessibilityLabel(Text(verbatim: name))
+    }
+
+    private func recallAction(_ turn: WidgetTurn, _ action: ReviewAction, title: String, wrapped: String) -> some View {
+        Button(intent: ReviewActionIntent(turn, action)) {
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: small ? wrapped : title).fixedSize()
+                Text(verbatim: wrapped).lineLimit(2).minimumScaleFactor(0.65)
+            }
+            .font(.footnote.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: title))
     }
 
     private func action(_ turn: WidgetTurn, _ value: ReviewAction, _ label: String, strong: Bool = false) -> some View {

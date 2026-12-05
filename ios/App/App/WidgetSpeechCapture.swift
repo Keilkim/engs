@@ -1,0 +1,344 @@
+import Accelerate
+import AVFAudio
+import Combine
+import Speech
+import UIKit
+
+/// Captures one spoken meaning. Only the recognized text leaves this component.
+@MainActor
+final class WidgetSpeechCapture: ObservableObject {
+    enum Phase { case idle, preparing, listening, finishing }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var levels = Array(repeating: CGFloat.zero, count: 15)
+    @Published private(set) var transcript = ""
+    @Published private(set) var errorMessage: String?
+    @Published private(set) var needsSettings = false
+
+    private var attempt: UUID?
+    private var onFinal: ((String) -> Void)?
+    private var recording: SpeechRecording?
+    private var timer: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var startedAt: TimeInterval = 0
+    private var lastSpeechAt: TimeInterval?
+
+    static var hasPermissions: Bool {
+        let mic: Bool
+        if #available(iOS 17.0, *) {
+            mic = AVAudioApplication.shared.recordPermission == .granted
+        } else {
+            mic = AVAudioSession.sharedInstance().recordPermission == .granted
+        }
+        return mic && SFSpeechRecognizer.authorizationStatus() == .authorized
+    }
+
+    static func requestPermissions() async -> Bool {
+        guard await microphonePermission() else { return false }
+        return await speechPermission() == .authorized
+    }
+
+    static var koreanRecognizer: SFSpeechRecognizer? {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")),
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return nil }
+        return recognizer
+    }
+
+    static let recognitionUnavailable = "이 기기에서 한국어 음성 인식을 사용할 수 없어요. 카드보기로 연습할 수 있어요."
+
+    func start(allowBackground: Bool = false, onFinal: @escaping (String) -> Void) {
+        guard phase == .idle else { return }
+        let id = UUID()
+        attempt = id
+        self.onFinal = onFinal
+        transcript = ""
+        errorMessage = nil
+        needsSettings = false
+        phase = .preparing
+        if allowBackground {
+            guard Self.hasPermissions else {
+                fail("앱에서 마이크와 음성 인식을 먼저 허용해 주세요.", settings: true)
+                return
+            }
+            beginListening(id, allowBackground: true)
+            return
+        }
+
+        Task { [weak self] in
+            let microphoneAllowed = await Self.microphonePermission()
+            guard let self, self.attempt == id else { return }
+            guard microphoneAllowed else {
+                self.fail("설정에서 Orange Dust의 마이크를 허용해 주세요.", settings: true)
+                return
+            }
+
+            let status = await Self.speechPermission()
+            guard self.attempt == id else { return }
+            guard status == .authorized else {
+                if status == .denied {
+                    self.fail("설정에서 Orange Dust의 음성 인식을 허용해 주세요.", settings: true)
+                } else {
+                    self.fail("이 기기에서는 음성 인식을 사용할 수 없어요.")
+                }
+                return
+            }
+            self.beginListening(id, allowBackground: false)
+        }
+    }
+
+    func stop() {
+        guard phase == .listening else { return }
+        phase = .finishing
+        zeroLevels()
+        timer?.invalidate()
+        recording?.finishInput()
+        // A recognizer can stall after endAudio. Never grade a partial result on timeout.
+        guard let id = attempt else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.attempt == id else { return }
+                self.fail(self.transcript.isEmpty ? "말소리를 듣지 못했어요. 다시 말해 주세요." : "음성 인식을 마치지 못했어요. 다시 말해 주세요.")
+            }
+        }
+    }
+
+    func cancel() {
+        reset()
+        transcript = ""
+        errorMessage = nil
+        needsSettings = false
+    }
+
+    private func beginListening(_ id: UUID, allowBackground: Bool) {
+        guard let recognizer = Self.koreanRecognizer else {
+            fail(Self.recognitionUnavailable)
+            return
+        }
+        let audio = SpeechRecording(recognizer: recognizer)
+        recording = audio
+        do {
+            try audio.start { [weak self] text, final, failed in
+                Task { @MainActor in
+                    guard let self, self.attempt == id else { return }
+                    if !text.isEmpty, self.transcript != text {
+                        self.transcript = text
+                        self.lastSpeechAt = ProcessInfo.processInfo.systemUptime
+                    }
+                    if final && !text.isEmpty && !failed {
+                        let finished = self.onFinal
+                        self.reset()
+                        finished?(text)
+                    } else if failed || final {
+                        self.fail("말소리를 정확히 듣지 못했어요. 다시 말해 주세요.")
+                    }
+                }
+            }
+        } catch {
+            fail("마이크를 시작할 수 없어요. 연결 상태를 확인하고 다시 시도해 주세요.")
+            return
+        }
+
+        startedAt = ProcessInfo.processInfo.systemUptime
+        lastSpeechAt = nil
+        phase = .listening
+        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.attempt == id, self.phase == .listening else { return }
+                self.updateLevels()
+            }
+        }
+        let center = NotificationCenter.default
+        let interrupted = center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  value == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in
+                guard let self, self.attempt == id else { return }
+                self.fail("녹음이 중단됐어요. 다시 말해 주세요.")
+            }
+        }
+        observers = [interrupted]
+        if !allowBackground {
+            observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.attempt == id else { return }
+                    self.cancel()
+                }
+            })
+        }
+    }
+
+    private func updateLevels() {
+        let level = recording?.input.latestLevel ?? 0
+        levels = Array(levels.dropFirst()) + [level]
+        let now = ProcessInfo.processInfo.systemUptime
+        if level > 0.20 { lastSpeechAt = now }
+        if now - startedAt >= 25 || (!transcript.isEmpty && now - (lastSpeechAt ?? now) >= 1.5) {
+            stop()
+        } else if lastSpeechAt == nil && now - startedAt >= 8 {
+            fail("말소리를 듣지 못했어요. 다시 말해 주세요.")
+        }
+    }
+
+    private func zeroLevels() {
+        levels = Array(repeating: 0, count: levels.count)
+    }
+
+    private func reset() {
+        attempt = nil
+        onFinal = nil
+        timer?.invalidate()
+        timer = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        recording?.close()
+        recording = nil
+        zeroLevels()
+        phase = .idle
+    }
+
+    private func fail(_ message: String, settings: Bool = false) {
+        reset()
+        errorMessage = message
+        needsSettings = settings
+    }
+
+    private static func microphonePermission() async -> Bool {
+        if #available(iOS 17.0, *) {
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted: return true
+            case .denied: return false
+            default: return await AVAudioApplication.requestRecordPermission()
+            }
+        } else {
+            let session = AVAudioSession.sharedInstance()
+            switch session.recordPermission {
+            case .granted: return true
+            case .denied: return false
+            default:
+                return await withCheckedContinuation { continuation in
+                    session.requestRecordPermission { continuation.resume(returning: $0) }
+                }
+            }
+        }
+    }
+
+    private static func speechPermission() async -> SFSpeechRecognizerAuthorizationStatus {
+        let status = SFSpeechRecognizer.authorizationStatus()
+        guard status == .notDetermined else { return status }
+        return await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+        }
+    }
+
+    deinit {
+        timer?.invalidate()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        recording?.close()
+    }
+}
+
+/// The audio tap and main thread share the request and meter. Ending input waits for any in-flight append.
+private final class SpeechInput {
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    private let lock = NSLock()
+    private var ended = false
+    private var level: CGFloat = 0
+
+    var latestLevel: CGFloat {
+        lock.lock()
+        defer { lock.unlock() }
+        return level
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !ended else { return }
+        request.append(buffer)
+        guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { level = 0; return }
+        let count = vDSP_Length(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        var rms: Float = 0
+        if buffer.format.isInterleaved {
+            vDSP_rmsqv(samples[0], 1, &rms, count * vDSP_Length(channels))
+        } else {
+            for channel in 0..<channels {
+                var channelRMS: Float = 0
+                vDSP_rmsqv(samples[channel], 1, &channelRMS, count)
+                rms = max(rms, channelRMS)
+            }
+        }
+        let decibels = 20 * log10f(max(rms, 0.00001))
+        level = CGFloat(min(1, max(0, (decibels + 55) / 50)))
+    }
+
+    func end() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !ended else { return }
+        ended = true
+        level = 0
+        request.endAudio()
+    }
+}
+
+/// Audio callbacks can run on a real-time thread and must not inherit the UI's main-actor isolation.
+private final class SpeechRecording {
+    let input = SpeechInput()
+    private let engine = AVAudioEngine()
+    private let recognizer: SFSpeechRecognizer
+    private var task: SFSpeechRecognitionTask?
+    private var hasTap = false
+    private var active = false
+    private var previousAudioSettings: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+
+    init(recognizer: SFSpeechRecognizer) { self.recognizer = recognizer }
+
+    func start(result: @escaping (String, Bool, Bool) -> Void) throws {
+        let session = AVAudioSession.sharedInstance()
+        let previous = (session.category, session.mode, session.categoryOptions)
+        try session.setCategory(.record, mode: .measurement)
+        previousAudioSettings = previous
+        try session.setActive(true)
+        active = true
+        let node = engine.inputNode
+        let format = node.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0 else { throw CocoaError(.featureUnsupported) }
+        let input = self.input
+        input.request.requiresOnDeviceRecognition = true
+        input.request.shouldReportPartialResults = true
+        input.request.taskHint = .dictation
+        node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in input.append(buffer) }
+        hasTap = true
+        engine.prepare()
+        try engine.start()
+        task = recognizer.recognitionTask(with: input.request) { recognition, error in
+            let text = recognition?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            result(text, recognition?.isFinal == true, error != nil)
+        }
+    }
+
+    func finishInput() {
+        if engine.isRunning { engine.stop() }
+        if hasTap {
+            engine.inputNode.removeTap(onBus: 0)
+            hasTap = false
+        }
+        input.end()
+        let session = AVAudioSession.sharedInstance()
+        if active {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            active = false
+        }
+        if let previous = previousAudioSettings, session.category == .record, session.mode == .measurement {
+            try? session.setCategory(previous.0, mode: previous.1, options: previous.2)
+        }
+        previousAudioSettings = nil
+    }
+
+    func close() {
+        finishInput()
+        task?.cancel()
+        task = nil
+    }
+}

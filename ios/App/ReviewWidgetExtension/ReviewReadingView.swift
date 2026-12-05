@@ -39,6 +39,7 @@ struct ReviewReadingView: View {
                                    optionWidth: geometry.size.width - markerWidth - 2, pointSize: pointSize)
 
             VStack(alignment: .leading, spacing: 0) {
+                if turn.phase == .recall { Spacer(minLength: 0) }
                 ForEach(page.blocks) { block in
                     if let option = block.option {
                         Button(intent: ReviewActionIntent(turn, option == 0 ? .first : .second)) {
@@ -80,6 +81,9 @@ struct ReviewReadingView: View {
                             }
                         }
                         if choice {
+                            Text("무점수")
+                                .font(.caption2).foregroundStyle(.secondary)
+                                .dynamicTypeSize(...DynamicTypeSize.large).fixedSize()
                             Button(intent: ReviewActionIntent(turn, .forgot)) {
                                 Text(page.count > 1 ? "모름" : "잘 모르겠어요")
                                     .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
@@ -104,7 +108,7 @@ struct ReviewReadingView: View {
                 Text(verbatim: block.lines[index].trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.system(size: pointSize, weight: block.bold ? .bold : .regular))
                     .lineLimit(1).minimumScaleFactor(0.95)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: turn.phase == .recall ? .center : .leading)
                     .frame(height: height)
             }
         }

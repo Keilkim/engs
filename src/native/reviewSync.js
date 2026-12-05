@@ -6,11 +6,14 @@ import { chooseReviewBatch, defaultReviewOptions, getActivePracticeItems, getRev
 import { missingBaseForm, practicePreferences } from '../services/reviewPractice.js';
 import { getPracticeDays, recordReviewStats } from '../services/stats.js';
 import { peekHomeCache, reviewItemsWriteMark } from '../services/homeCache.js';
-import { getSessionScopeSnapshot } from '../services/sessionScope.js';
+import { assertSessionScope, captureSessionScope, getSessionScopeSnapshot } from '../services/sessionScope.js';
+import { apiFetch } from '../services/apiFetch';
+import { supabase } from '../services/supabase';
 import { getUserSetting, USER_SETTINGS_KEYS } from '../services/settings.js';
 import { localDateString } from '../utils/dateUtils';
 import { todayProgress, widgetBatches } from './deck.js';
-import { callPlugin, isPluginAvailable } from './platform.js';
+import { callPlugin, isPluginAvailable, loadPlugin } from './platform.js';
+import { createVoiceSessionReader } from './voiceSession.js';
 import { readReminder, scheduleReminders } from './reminders.js';
 import { createReviewSurfaces } from './surfaces.js';
 
@@ -91,9 +94,38 @@ const surfaces = createReviewSurfaces({
 });
 
 export const syncReviewSurfaces = surfaces.sync;
+let voiceReader;
+async function fetchVoiceSession(url, init) {
+  const scope = init.sessionScope;
+  const { data: { session } } = await supabase.auth.getSession();
+  assertSessionScope(scope);
+  if (session?.user?.id !== scope.userId) return new Response(null, { status: 401 });
+  // The scoped capability cannot outlive the access JWT that backs its per-user quota.
+  // Renew that session in the web app before asking for another nearly-expired capability.
+  if (session.expires_at * 1000 - Date.now() < 120_000) {
+    const { data, error } = await supabase.auth.refreshSession();
+    assertSessionScope(scope);
+    if (error || data.session?.user?.id !== scope.userId) return new Response(null, { status: 401 });
+  }
+  return apiFetch(url, init);
+}
+
+function refreshVoiceSession() {
+  if (!isPluginAvailable('ReviewWidget', 'getVoiceSessionRequest') ||
+      !isPluginAvailable('ReviewWidget', 'finishVoiceSession')) return;
+  voiceReader ??= loadPlugin('ReviewWidget').then(async ({ plugin }) => {
+    const read = createVoiceSessionReader({ plugin, captureScope: captureSessionScope, assertScope: assertSessionScope, fetchSession: fetchVoiceSession });
+    await plugin.addListener('widgetVoiceSessionChanged', read);
+    return read;
+  }).catch(() => { voiceReader = null; });
+  // Replay after subscribing even if the microphone opened the app before the web bridge was ready.
+  void voiceReader.then(read => read?.());
+}
+
 export async function refreshReviewSurfaces(userId) {
   if (getSessionScopeSnapshot().userId !== userId) return null;
   if (library?.userId !== userId) library = null;
   await callPlugin('ReviewWidget', 'setAccount', { userId });
+  refreshVoiceSession();
   return surfaces.refresh(userId);
 }
