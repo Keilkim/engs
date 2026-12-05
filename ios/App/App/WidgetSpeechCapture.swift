@@ -56,7 +56,7 @@ final class WidgetSpeechCapture: ObservableObject {
 
     static let recognitionUnavailable = "이 기기에서 한국어 음성 인식을 사용할 수 없어요. 카드보기로 연습할 수 있어요."
 
-    func start(allowBackground: Bool = false, onFinal: @escaping (String) -> Void) {
+    func start(allowBackground: Bool = false, reuseOnly: Bool = false, onFinal: @escaping (String) -> Void) {
         guard phase == .idle else { return }
         let id = UUID()
         attempt = id
@@ -71,7 +71,7 @@ final class WidgetSpeechCapture: ObservableObject {
                 fail("앱에서 마이크와 음성 인식을 먼저 허용해 주세요.", settings: true)
                 return
             }
-            preparation = Task { await beginListening(id, allowBackground: true) }
+            preparation = Task { await beginListening(id, allowBackground: true, reuseOnly: reuseOnly) }
             return
         }
 
@@ -159,7 +159,7 @@ final class WidgetSpeechCapture: ObservableObject {
         return stream
     }
 
-    private func beginListening(_ id: UUID, allowBackground: Bool) async {
+    private func beginListening(_ id: UUID, allowBackground: Bool, reuseOnly: Bool = false) async {
         timer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.attempt == id, self.recording == nil,
@@ -169,8 +169,8 @@ final class WidgetSpeechCapture: ObservableObject {
         }
         let format: AVAudioFormat
         do {
-            do { format = try microphone.prepare(background: allowBackground) }
-            catch let reason as NSError where allowBackground && reason.domain == NSOSStatusErrorDomain
+            do { format = try microphone.prepare(background: allowBackground, reuseOnly: reuseOnly) }
+            catch let reason as NSError where allowBackground && !reuseOnly && reason.domain == NSOSStatusErrorDomain
                         && [AVAudioSession.ErrorCode.unspecified, .cannotStartRecording].contains(where: { $0.rawValue == reason.code }) {
                 try await Task.sleep(nanoseconds: 250_000_000)
                 guard attempt == id, !Task.isCancelled else { return }
@@ -186,6 +186,13 @@ final class WidgetSpeechCapture: ObservableObject {
         lastTranscriptAt = nil
         observeInterruptions(id, allowBackground: allowBackground)
         phase = .listening
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.attempt == id, self.phase == .listening else { return }
+                self.updateLevels()
+            }
+        }
         prepareNextAnswer()
         let pending = nextTranscriber
         let live = await pending?.value
@@ -234,14 +241,6 @@ final class WidgetSpeechCapture: ObservableObject {
             failStarting(error)
             return
         }
-
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.attempt == id, self.phase == .listening else { return }
-                self.updateLevels()
-            }
-        }
     }
 
     private func observeInterruptions(_ id: UUID, allowBackground: Bool) {
@@ -277,10 +276,14 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 
     private func updateLevels() {
-        guard let sample = recording?.input.activity else { return }
+        let sample = microphone.activity
         levels = Array(levels.dropFirst()) + [sample.level]
         if sample.endpoint.hasVoice && !speechDetected { speechDetected = true }
         let now = ProcessInfo.processInfo.systemUptime
+        if recording == nil && now - startedAt >= 12 {
+            fail("음성 인식 준비가 지연됐어요. 다시 말해 주세요.")
+            return
+        }
         if sample.endpoint.shouldFinish(now: now, startedAt: startedAt, lastTranscript: lastTranscriptAt) {
             phase = .finishing
             finishInput()
@@ -363,7 +366,7 @@ final class WidgetSpeechCapture: ObservableObject {
     }
 }
 
-/// The microphone callback and main thread share the request and meter.
+/// The microphone callback and main thread share the recognition request.
 private final class SpeechInput {
     let request = SFSpeechAudioBufferRecognitionRequest()
     var stream: SpeechStream?
@@ -371,37 +374,11 @@ private final class SpeechInput {
     init(stream: SpeechStream?) { self.stream = stream }
     private let lock = NSLock()
     private var ended = false
-    private var level: CGFloat = 0
-    private var endpoint = WidgetSpeechEndpoint()
-
-    var activity: (level: CGFloat, endpoint: WidgetSpeechEndpoint) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (level, endpoint)
-    }
-
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         defer { lock.unlock() }
         guard !ended else { return }
         if let stream { stream.append(buffer) } else { request.append(buffer) }
-        guard buffer.frameLength > 0, let samples = buffer.floatChannelData else { level = 0; return }
-        let count = vDSP_Length(buffer.frameLength)
-        let channels = Int(buffer.format.channelCount)
-        var rms: Float = 0
-        if buffer.format.isInterleaved {
-            vDSP_rmsqv(samples[0], 1, &rms, count * vDSP_Length(channels))
-        } else {
-            for channel in 0..<channels {
-                var channelRMS: Float = 0
-                vDSP_rmsqv(samples[channel], 1, &channelRMS, count)
-                rms = max(rms, channelRMS)
-            }
-        }
-        let decibels = 20 * log10f(max(rms, 0.00001))
-        endpoint.observe(decibels: decibels, duration: Double(buffer.frameLength) / buffer.format.sampleRate,
-                         now: ProcessInfo.processInfo.systemUptime)
-        level = CGFloat(min(1, max(0, (decibels + 55) / 50)))
     }
 
     func end() {
@@ -409,7 +386,6 @@ private final class SpeechInput {
         defer { lock.unlock() }
         guard !ended else { return }
         ended = true
-        level = 0
         if let stream { stream.finishInput() } else { request.endAudio() }
     }
 }
@@ -423,12 +399,23 @@ private final class MicrophoneReceiver {
     private var pending: [AVAudioPCMBuffer] = []
     private var pendingFrames = 0
 
+    private var level: CGFloat = 0
+    private var endpoint = WidgetSpeechEndpoint()
+
+    var activity: (level: CGFloat, endpoint: WidgetSpeechEndpoint) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (level, endpoint)
+    }
+
     func beginAnswer() {
         lock.lock()
         defer { lock.unlock() }
         input = nil
         pending.removeAll()
         pendingFrames = 0
+        level = 0
+        endpoint = WidgetSpeechEndpoint()
         openedAt = mach_absolute_time()
         unstampedBuffersToSkip = 3 // Drain the three queue buffers if a route omits host timestamps.
     }
@@ -471,6 +458,13 @@ private final class MicrophoneReceiver {
               let samples = pcm.floatChannelData else { return }
         pcm.frameLength = frames
         memcpy(samples[0], buffer.pointee.mAudioData, Int(frames * stride))
+        // The queue produces mono float PCM. Detect voice even while its transcriber is loading.
+        var rms: Float = 0
+        vDSP_rmsqv(samples[0], 1, &rms, vDSP_Length(frames))
+        let decibels = 20 * log10f(max(rms, 0.00001))
+        endpoint.observe(decibels: decibels, duration: Double(frames) / format.sampleRate,
+                         now: ProcessInfo.processInfo.systemUptime)
+        level = CGFloat(min(1, max(0, (decibels + 55) / 50)))
         if let input { input.append(pcm) }
         else {
             // Preserve the start of this answer while its local transcriber becomes ready.
@@ -491,6 +485,8 @@ private final class StudyMicrophone {
     private var mutedByUs = false
     private var keepWarm = false
 
+    var activity: (level: CGFloat, endpoint: WidgetSpeechEndpoint) { receiver.activity }
+
     var runningFormat: AVAudioFormat? {
         guard let queue else { return nil }
         var running: UInt32 = 0
@@ -500,8 +496,9 @@ private final class StudyMicrophone {
         return format
     }
 
-    func prepare(background: Bool) throws -> AVAudioFormat {
+    func prepare(background: Bool, reuseOnly: Bool = false) throws -> AVAudioFormat {
         if let format = runningFormat { return format }
+        guard !reuseOnly else { throw CocoaError(.featureUnsupported) }
         if queue != nil { close() }
         let session = AVAudioSession.sharedInstance()
         previous = (session.category, session.mode, session.categoryOptions)

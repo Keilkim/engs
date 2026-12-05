@@ -10,22 +10,6 @@ enum WidgetPalette {
     })
 }
 
-private struct VoiceSendingLabel: View {
-    let status: String
-    @Environment(\.widgetRenderingMode) private var renderingMode
-
-    var body: some View {
-        VoiceSendPlane()
-            .frame(width: 34, height: 34)
-            .foregroundStyle(Color.primary)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(0.36) : Color.primary.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-            .accessibilityLabel(Text(verbatim: status))
-    }
-}
-
 private struct PendingButtonStyle<Pending: View>: ToggleStyle {
     let pending: Pending
 
@@ -220,7 +204,7 @@ struct ReviewCardView: View {
                 // A disabled control can leave its tap to the widget's default app link.
                 Button(intent: RefreshVoiceStatusIntent()) {
                     if state.isSubmitting {
-                        VoiceSendingLabel(status: state.statusLabel)
+                        voiceLabel("채점 중", symbol: "paperplane.fill", emphasized: true, flying: true)
                     } else {
                         voiceLabel(state.buttonLabel, symbol: state.symbol, emphasized: state == .unmuting)
                     }
@@ -229,15 +213,27 @@ struct ReviewCardView: View {
                 .accessibilityHint("현재 상태를 다시 확인해요")
             } else if state.canSend {
                 // WidgetKit can show the toggle's submitted appearance before the intent reloads the timeline.
-                Toggle(isOn: false, intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token,
-                    stopOnly: true, attemptID: snapshot.voice.attemptID)) {
-                    voiceLabel(state.buttonLabel, symbol: "paperplane.fill", emphasized: true)
+                let label = voiceLabel(state.buttonLabel, symbol: "paperplane.fill", emphasized: true)
+                Group {
+                    if let attempt = snapshot.voice.attemptID, VoiceCaptureStatus.unreachableMicrophoneTarget != attempt {
+                        Toggle(isOn: false, intent: WidgetStudyMicrophoneIntent(submitting: turn.reviewId, token: turn.token, attempt: attempt)) { label }
+                    } else {
+                        Toggle(isOn: false, intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: true, attemptID: snapshot.voice.attemptID)) { label }
+                    }
                 }
-                .toggleStyle(PendingButtonStyle(pending: VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel)))
+                .toggleStyle(PendingButtonStyle(pending: voiceLabel("채점 중", symbol: "paperplane.fill", emphasized: true, flying: true)))
             } else if state != .needsSetup && VoiceCaptureStatus.voiceEnabledForCurrentDeck {
                 let pending = state.microphoneStartState
-                Toggle(isOn: false, intent: WidgetRecordIntent(turn)) {
-                    voiceLabel(state.buttonLabel, symbol: state == .muted ? "mic.fill" : state.symbol)
+                Group {
+                    if let window = snapshot.voice.studyWindowID, state == .muted, VoiceCaptureStatus.unreachableMicrophoneTarget != window.uuidString {
+                        Toggle(isOn: false, intent: WidgetStudyMicrophoneIntent(resuming: turn, window: window)) {
+                            voiceLabel(state.buttonLabel, symbol: "mic.fill")
+                        }
+                    } else {
+                        Toggle(isOn: false, intent: WidgetRecordIntent(turn)) {
+                            voiceLabel(state.buttonLabel, symbol: state.symbol)
+                        }
+                    }
                 }
                 .toggleStyle(PendingButtonStyle(pending: voiceLabel(pending.buttonLabel, symbol: pending.symbol, emphasized: pending == .unmuting)))
             } else {
@@ -255,12 +251,19 @@ struct ReviewCardView: View {
         .buttonStyle(.plain)
     }
 
-    private func voiceLabel(_ title: String, symbol: String, emphasized: Bool = false) -> some View {
-        ViewThatFits(in: .horizontal) {
-            Label(title, systemImage: symbol).labelStyle(.titleAndIcon).fixedSize()
-            Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+    private func voiceLabel(_ title: String, symbol: String, emphasized: Bool = false, flying: Bool = false) -> some View {
+        HStack(spacing: small ? 2 : 4) {
+            if flying {
+                VoiceSendPlane().frame(width: small ? 12 : 19, height: small ? 14 : 22)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: symbol).font(small ? .caption2 : .footnote)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
         }
-        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 1)
+        .font((small ? Font.caption : .subheadline).weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(Color.primary)
         .frame(maxWidth: .infinity, minHeight: 44)

@@ -33,12 +33,16 @@ struct WidgetPracticeChecks {
         precondition(window.extending(for: "a", at: window.deadline) == nil)
         precondition(next?.extending(for: "a", at: now.addingTimeInterval(20)) == nil)
 
-        snapshot.voice = .init(state: .muted, expiresAt: window.deadline)
+        snapshot.voice = .init(state: .muted, expiresAt: window.deadline, studyWindowID: window.id)
         let standby = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
         precondition(standby.map(\.date) == [now, window.deadline])
+        precondition(standby.map(\.snapshot.voice.studyWindowID) == [window.id, nil])
         precondition(standby.map(\.snapshot.voice.state.microphoneStartState) == [.unmuting, .preparing])
         precondition(standby.map(\.snapshot.voice.state.microphoneStartState.buttonLabel) == ["말하기", "준비 중"])
         precondition(VoiceCaptureStatus.State.unmuting.isActive && !VoiceCaptureStatus.State.unmuting.canSend)
+        precondition(VoiceCaptureStatus.State.listening.buttonLabel == "듣는 중" && !VoiceCaptureStatus.State.listening.canSend)
+        precondition(VoiceCaptureStatus.State.speaking.buttonLabel == "보내기" && VoiceCaptureStatus.State.speaking.canSend)
+        precondition(!VoiceCaptureStatus.State.recognizing.canSend && VoiceCaptureStatus.State.grading.buttonLabel == "채점 중")
 
         // An acknowledged completion replaces both pending entries; it must not later show an old retry.
         snapshot.voice = .init()

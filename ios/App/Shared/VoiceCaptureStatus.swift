@@ -2,6 +2,7 @@ import Foundation
 #if os(iOS)
 import ActivityKit
 import AppIntents
+import notify
 #endif
 
 enum VoiceCaptureStatus {
@@ -12,10 +13,10 @@ enum VoiceCaptureStatus {
     static let submissionTimeoutMessage = "시간 안에 채점 결과를 받지 못했어요. 다시 말해 주세요."
 
     enum State: String, Codable, Hashable {
-        case idle, muted, connecting, preparing, unmuting, listening, speaking, finishing, readyToSend, sending, grading, retryAvailable, retryGrade, failed, needsSetup
+        case idle, muted, connecting, preparing, unmuting, listening, speaking, finishing, recognizing, readyToSend, sending, grading, retryAvailable, retryGrade, failed, needsSetup
 
         var isActive: Bool { self != .idle && self != .muted && self != .retryGrade && self != .failed && self != .needsSetup }
-        var canSend: Bool { self == .listening || self == .speaking || self == .finishing || self == .readyToSend }
+        var canSend: Bool { self == .speaking || self == .finishing || self == .readyToSend }
         var isSubmitting: Bool { self == .sending || self == .grading || self == .retryAvailable }
         var microphoneStartState: Self { self == .muted ? .unmuting : .preparing }
 
@@ -26,12 +27,13 @@ enum VoiceCaptureStatus {
             case .connecting: return "채점 연결 중"
             case .preparing: return "마이크 준비 중"
             case .unmuting: return "음소거 해제 중"
-            case .listening: return "말해 주세요"
+            case .listening: return "듣는 중"
             case .speaking: return "말소리 감지됨"
             case .finishing: return "녹음 마침 · 글로 변환 중"
+            case .recognizing: return "말소리 확인 중"
             case .readyToSend: return "녹음 완료"
             case .sending: return "보내는 중"
-            case .grading: return "답변 보냄 · 채점 중"
+            case .grading: return "채점 중"
             case .retryAvailable, .retryGrade: return "다시 채점하기"
             case .failed: return "다시 말하기"
             case .needsSetup: return "앱에서 설정"
@@ -42,7 +44,7 @@ enum VoiceCaptureStatus {
             switch self {
             case .muted, .unmuting: return "말하기"
             case .preparing: return "준비 중"
-            case .listening, .speaking, .finishing, .readyToSend: return "음성 보내기"
+            case .speaking, .finishing, .readyToSend: return "보내기"
             default: return statusLabel
             }
         }
@@ -52,9 +54,9 @@ enum VoiceCaptureStatus {
             case .idle, .preparing, .unmuting: return "mic.fill"
             case .muted: return "mic.slash.fill"
             case .connecting: return "ellipsis"
-            case .listening: return "record.circle"
+            case .listening: return "waveform"
             case .speaking: return "waveform"
-            case .finishing: return "text.bubble"
+            case .finishing, .recognizing: return "text.bubble"
             case .readyToSend, .sending: return "paperplane.fill"
             case .grading: return "ellipsis"
             case .failed, .retryAvailable, .retryGrade: return "arrow.clockwise"
@@ -117,6 +119,10 @@ enum VoiceCaptureStatus {
         defaults?.removeObject(forKey: touchKey)
     }
     private static let key = "widgetVoice.gemini.capture"
+    static var unreachableMicrophoneTarget: String? {
+        get { defaults?.string(forKey: "widgetVoice.unreachableTarget") }
+        set { defaults?.set(newValue, forKey: "widgetVoice.unreachableTarget") }
+    }
     static var enabledOwner: String? {
         get { defaults?.string(forKey: "widgetVoice.gemini.owner") }
         set { defaults?.set(newValue, forKey: "widgetVoice.gemini.owner") }
@@ -140,6 +146,7 @@ enum VoiceCaptureStatus {
         var attemptID: String?
         var expiresAt: Date?
         var retryAt: Date?
+        var studyWindowID: UUID?
 
         func at(_ date: Date) -> Self {
             if let expiresAt, date >= expiresAt, state == .grading || state == .retryAvailable {
@@ -222,6 +229,99 @@ struct WidgetRecordIntent: AudioRecordingIntent, LiveActivityIntent {
         #if ORANGE_DUST_APP
         await WidgetVoiceBackground.shared.toggle(id: reviewID, token: token, stopOnly: stopOnly, attemptID: attemptID)
         #endif
+        return .result()
+    }
+}
+
+/// Only the widget and its already-running recording session exchange these short-lived taps.
+@available(iOS 18.0, *)
+struct WidgetMicrophoneTap: Codable {
+    static let notification = "app.orangedust.engs.widget.microphoneTap"
+    let reviewID: String
+    let token: String
+    let studyWindowID: UUID?
+    let attemptID: String?
+    let deadline: Date
+
+    private static var directory: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ReviewDeckStore.appGroup)?
+            .appendingPathComponent("widget-microphone-taps", isDirectory: true)
+    }
+
+    func deliver() async throws -> Bool {
+        guard let directory = Self.directory else { return false }
+        let files = FileManager.default
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("pending")
+        let claimed = url.deletingPathExtension().appendingPathExtension("active")
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        notify_post(Self.notification)
+        // The host acknowledges after the microphone has changed state. A dead host cannot
+        // consume a tap that the widget has withdrawn when this deadline passes.
+        while Date() < deadline && !Task.isCancelled {
+            if !files.fileExists(atPath: url.path), !files.fileExists(atPath: claimed.path) { return true }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        do { try files.removeItem(at: url); return false }
+        catch { return !files.fileExists(atPath: url.path) }
+    }
+
+    @MainActor static func receive(_ handle: (Self) async -> Void) async {
+        let files = FileManager.default
+        guard let directory, let urls = try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        for url in urls {
+            if url.pathExtension == "active" {
+                if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date.timeIntervalSinceNow < -30 {
+                    try? files.removeItem(at: url)
+                }
+                continue
+            }
+            guard url.pathExtension == "pending" else { continue }
+            let claimed = url.deletingPathExtension().appendingPathExtension("active")
+            do {
+                try files.moveItem(at: url, to: claimed)
+                defer { try? files.removeItem(at: claimed) }
+                let tap = try JSONDecoder().decode(Self.self, from: Data(contentsOf: claimed))
+                if tap.deadline > Date() { await handle(tap) }
+            } catch { continue }
+        }
+    }
+}
+
+/// The widget performs this locally and signals the session that owns the live microphone.
+@available(iOS 18.0, *)
+struct WidgetStudyMicrophoneIntent: AppIntent {
+    static let title: LocalizedStringResource = "복습 마이크 조작"
+    static let isDiscoverable = false
+    @available(iOS 27.0, *)
+    static var allowedExecutionTargets: IntentExecutionTargets { .widgetKitExtension }
+    @Parameter(title: "복습 ID") var reviewID: String
+    @Parameter(title: "카드 차례") var token: String
+    @Parameter(title: "대기 세션") var studyWindowID: String?
+    @Parameter(title: "보낼 답변") var attemptID: String?
+
+    init() {}
+    init(resuming turn: WidgetTurn, window: UUID) {
+        reviewID = turn.reviewId
+        token = turn.token
+        studyWindowID = window.uuidString
+    }
+    init(submitting id: String, token: String, attempt: String?) {
+        reviewID = id
+        self.token = token
+        attemptID = attempt
+    }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        guard let turn = ReviewDeckStore.load().turn, turn.phase == .recall, turn.reviewId == reviewID, turn.token == token else { return .result() }
+        let window = studyWindowID.flatMap(UUID.init(uuidString:))
+        guard window != nil || attemptID != nil else { return .result() }
+        let tap = WidgetMicrophoneTap(reviewID: reviewID, token: token, studyWindowID: window,
+                                      attemptID: attemptID, deadline: Date().addingTimeInterval(0.8))
+        if (try? await tap.deliver()) != true {
+            // Let a new recording intent wake a suspended app on the next tap.
+            if let target = studyWindowID ?? attemptID { VoiceCaptureStatus.unreachableMicrophoneTarget = target }
+        }
         return .result()
     }
 }

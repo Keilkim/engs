@@ -107,7 +107,7 @@ struct WidgetVoiceReview: View {
         case .idle: return capture.errorMessage == nil && message == nil ? .idle : .failed
         case .preparing: return .preparing
         case .listening: return capture.speechDetected ? .speaking : .listening
-        case .finishing: return .finishing
+        case .finishing: return capture.speechDetected ? .finishing : .recognizing
         case .readyToSend: return .readyToSend
         case .sending: return .sending
         }

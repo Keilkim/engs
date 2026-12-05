@@ -3,6 +3,7 @@ import AVFAudio
 import Combine
 import UIKit
 import WidgetKit
+import notify
 
 /// Owns the one user-initiated recording. The widget renders snapshots; it never opens the audio input itself.
 @available(iOS 18.0, *)
@@ -25,9 +26,11 @@ final class WidgetVoiceBackground {
     private var revocation: AnyCancellable?
     private var studyOwner: String?
     private var idleTimer: Task<Void, Never>?
+    private var standbyExecutionTime = UIBackgroundTaskIdentifier.invalid
     private var systemEvents = Set<AnyCancellable>()
     private var answer: RetryAnswer?
     private var retryExpiry: Task<Void, Never>?
+    private var microphoneNotifications: Int32 = -1
 
     private struct RetryAnswer {
         let owner: String
@@ -37,6 +40,15 @@ final class WidgetVoiceBackground {
     }
 
     private init() {
+        notify_register_dispatch(WidgetMicrophoneTap.notification, &microphoneNotifications, .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                await WidgetMicrophoneTap.receive { tap in
+                    await self.toggle(id: tap.reviewID, token: tap.token, stopOnly: tap.attemptID != nil,
+                                      attemptID: tap.attemptID, resumingWindow: tap.studyWindowID, waitForGrade: false)
+                }
+            }
+        }
         revocation = NotificationCenter.default.publisher(for: .widgetVoiceConsentRevoked)
             .sink { [weak self] note in
                 guard let owner = note.object as? String else { return }
@@ -57,7 +69,8 @@ final class WidgetVoiceBackground {
         }
     }
 
-    func toggle(id: String, token: String, stopOnly: Bool, attemptID: String?) async {
+    func toggle(id: String, token: String, stopOnly: Bool, attemptID: String?, resumingWindow: UUID? = nil, waitForGrade: Bool = true) async {
+        if resumingWindow != nil && current != nil { return }
         // A tap can wake the app before an overdue watchdog gets CPU time.
         if let current, let submissionDeadline, Date() >= submissionDeadline {
             await timeOutSubmission(current)
@@ -69,8 +82,8 @@ final class WidgetVoiceBackground {
                     if capture.expireDraftIfNeeded() {
                         publish(.failed, current, capture.errorMessage)
                         await finish()
-                    } else if [.listening, .finishing, .readyToSend].contains(capture.phase) {
-                        await submit(current, attempt: attemptID)
+                    } else if capture.phase == .readyToSend || (capture.speechDetected && [.listening, .finishing].contains(capture.phase)) {
+                        await submit(current, attempt: attemptID, waitForGrade: waitForGrade)
                     }
                     return
                 }
@@ -85,7 +98,15 @@ final class WidgetVoiceBackground {
         let data = ReviewDeckStore.load()
         guard current == nil, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
               data.deck?.signedIn == true, let owner = data.deck?.ownerId else { return }
-        if let studyOwner, studyOwner != owner || (VoiceCaptureStatus.studyWindow?.deadline ?? .distantPast) <= Date() {
+        if let resumingWindow {
+            guard let window = VoiceCaptureStatus.studyWindow, window.id == resumingWindow else { return }
+            guard window.owner == owner, studyOwner == owner, window.deadline > Date(),
+                  capture.hasPreparedMicrophone, activity?.activityState == .active else {
+                publish(.failed, turn, "마이크 대기가 끝났어요. 다시 눌러 주세요.")
+                await finish()
+                return
+            }
+        } else if let studyOwner, studyOwner != owner || (VoiceCaptureStatus.studyWindow?.deadline ?? .distantPast) <= Date() {
             await finish()
         }
         if stopOnly {
@@ -174,7 +195,7 @@ final class WidgetVoiceBackground {
                         self.show(self.capture.speechDetected ? .speaking : .listening, turn)
                     case .finishing:
                         self.holdExecutionTime(turn)
-                        self.show(.finishing, turn)
+                        self.show(self.capture.speechDetected ? .finishing : .recognizing, turn)
                     case .readyToSend:
                         self.show(.readyToSend, turn)
                     case .sending:
@@ -188,7 +209,7 @@ final class WidgetVoiceBackground {
                     }
                 }
             }
-            capture.start(allowBackground: true) { [weak self] spoken in
+            capture.start(allowBackground: true, reuseOnly: resumingWindow != nil) { [weak self] spoken in
                 guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
                 self.holdExecutionTime(turn)
                 self.capture.prepareNextAnswer()
@@ -308,13 +329,13 @@ final class WidgetVoiceBackground {
         await timeout.value
     }
 
-    private func submit(_ turn: WidgetTurn, attempt: String) async {
+    private func submit(_ turn: WidgetTurn, attempt: String, waitForGrade: Bool) async {
         let timeout = armSubmissionTimeout(turn, attempt: attempt)
         capture.send()
         holdExecutionTime(turn)
         // A ready draft can synchronously enter grading on Send.
         if grading == nil { show(.sending, turn) }
-        await timeout.value
+        if waitForGrade { await timeout.value }
     }
 
     private func armSubmissionTimeout(_ turn: WidgetTurn, attempt: String) -> Task<Void, Never> {
@@ -416,10 +437,20 @@ final class WidgetVoiceBackground {
         idleTimer?.cancel()
         idleTimer = nil
         VoiceCaptureStatus.clearStudyWindow()
+        let hold = standbyExecutionTime
+        standbyExecutionTime = .invalid
+        if hold != .invalid { UIApplication.shared.endBackgroundTask(hold) }
     }
 
     private func idleAfterGrade(owner: String) {
         let window = VoiceCaptureStatus.beginStudyWindow(owner: owner)
+        standbyExecutionTime = UIApplication.shared.beginBackgroundTask(withName: "Resume muted widget microphone") { [weak self] in
+            Task { @MainActor in
+                guard let self, self.current == nil, self.studyOwner == owner,
+                      VoiceCaptureStatus.studyWindow?.id == window.id else { return }
+                await self.finish()
+            }
+        }
         idleTimer = Task { @MainActor in
             var deadline = window.deadline
             while !Task.isCancelled {

@@ -38,7 +38,7 @@ struct ReviewSnapshot {
         var voice = VoiceCaptureStatus.presentation(for: turn, at: now)
         if turn.phase == .recall, voice.state == .idle, let window = VoiceCaptureStatus.studyWindow,
            window.owner == deck.ownerId, window.deadline > now {
-            voice = .init(state: .muted, expiresAt: window.deadline)
+            voice = .init(state: .muted, expiresAt: window.deadline, studyWindowID: window.id)
         }
         return ReviewSnapshot(state: .card(turn), done: (today ? deck.progress.done : 0) + widgetDone,
                               target: deck.progress.target, remaining: max(0, (deck.dueCount ?? ids.count) - answers.count),
