@@ -3,7 +3,34 @@ import Foundation
 // Receives decks produced by the real JS builder (src/native/native.test.mjs).
 @main
 struct WidgetPracticeChecks {
+    private static func checkVoiceTimeline() {
+        let now = Date()
+        let deadline = now.addingTimeInterval(VoiceCaptureStatus.submissionLifetime)
+        var snapshot = ReviewSnapshot.sample
+        snapshot.voice = .init(state: .sending, attemptID: "old", expiresAt: deadline)
+        let pending = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
+        precondition(pending.map(\.date) == [now, deadline])
+        precondition(pending.map(\.snapshot.voice.state) == [.sending, .failed])
+        precondition(pending[0].snapshot.voice.attemptID == "old")
+        precondition(pending[1].snapshot.voice.attemptID == nil)
+        precondition(pending[1].snapshot.voice.message == VoiceCaptureStatus.submissionTimeoutMessage)
+        precondition(snapshot.voice.at(deadline.addingTimeInterval(-0.1)).state == .sending)
+        precondition(snapshot.voice.at(deadline).state == .failed)
+
+        // An acknowledged completion replaces both pending entries; it must not later show an old retry.
+        snapshot.voice = .init()
+        let completed = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
+        precondition(completed.map(\.snapshot.voice.state) == [.idle])
+        // A later recording has its own deadline and never reuses the previous attempt ID.
+        let newer = deadline.addingTimeInterval(30)
+        snapshot.voice = .init(state: .readyToSend, attemptID: "new", expiresAt: newer)
+        let retry = ReviewProvider.timeline(for: ReviewEntry(date: now, snapshot: snapshot)).entries
+        precondition(retry.map(\.date) == [now, newer])
+        precondition(retry[0].snapshot.voice.attemptID == "new" && retry[1].snapshot.voice.state == .idle)
+    }
+
     static func main() throws {
+        checkVoiceTimeline()
         let decks = try JSONDecoder().decode([ReviewDeck].self, from: FileHandle.standardInput.readDataToEndOfFile())
         var data = WidgetReviewData()
         func tap(_ action: ReviewAction) {

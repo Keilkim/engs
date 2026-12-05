@@ -98,3 +98,33 @@ test('only an authenticated score-task request can use the widget grant, chargin
   assert.equal(generationCalls, 1);
   assert.equal(usageCalls, baseline + 2);
 });
+
+test('a stalled widget grade has one deadline across auth, quota and generation', async t => {
+  for (const stalledAt of ['auth', 'quota', 'generation']) {
+    await t.test(stalledAt, async sub => {
+      const deadline = new AbortController();
+      sub.mock.method(AbortSignal, 'timeout', ms => {
+        assert.equal(ms, 12_000);
+        return deadline.signal;
+      });
+      const calls = [];
+      sub.mock.method(globalThis, 'fetch', async (url, init) => {
+        const stage = url.endsWith('/auth/v1/user') ? 'auth'
+          : url.endsWith('/rpc/consume_api_quota') ? 'quota' : 'generation';
+        calls.push(stage);
+        if (stage === stalledAt) {
+          deadline.abort(new DOMException('fixture timeout', 'TimeoutError'));
+          init.signal.throwIfAborted();
+        }
+        return Response.json(stage === 'auth' ? { id: stalledAt } : true);
+      });
+      const token = mockAccessToken(stalledAt, Math.floor(Date.now() / 1000) + 3600);
+      const grant = issueWidgetReviewSession({ id: stalledAt, token }, widgetReviewSecret());
+      const res = response();
+      await handler({ method: 'POST', headers: { authorization: 'Bearer ' + grant.token }, body: card }, res);
+      assert.equal(res.statusCode, 504);
+      assert.equal(res.body.score, undefined);
+      assert.equal(calls.at(-1), stalledAt);
+    });
+  }
+});

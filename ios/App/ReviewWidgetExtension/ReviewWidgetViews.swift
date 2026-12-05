@@ -33,7 +33,7 @@ private struct VoiceSendToggleStyle: ToggleStyle {
         if configuration.isOn {
             VoiceSendingLabel(status: VoiceCaptureStatus.State.sending.statusLabel)
         } else {
-            VStack(spacing: 3) {
+            VStack(spacing: 10) {
                 Label(state.statusLabel, systemImage: state == .readyToSend ? "checkmark" : state.symbol)
                     .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.75)
@@ -194,9 +194,9 @@ struct ReviewCardView: View {
     }
 
     private func recallControls(_ turn: WidgetTurn) -> some View {
-        let state = VoiceCaptureStatus.current(for: turn)
+        let state = snapshot.voice.state
         return VStack(spacing: 3) {
-            if (state == .failed || state == .needsSetup), let message = VoiceCaptureStatus.message(for: turn) {
+            if (state == .failed || state == .needsSetup), let message = snapshot.voice.message {
                 Text(verbatim: message).font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
             }
@@ -230,7 +230,7 @@ struct ReviewCardView: View {
             } else if state.canSend {
                 // WidgetKit can show the toggle's submitted appearance before the intent reloads the timeline.
                 Toggle(isOn: false, intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token,
-                    stopOnly: true, attemptID: VoiceCaptureStatus.attemptID(for: turn))) {
+                    stopOnly: true, attemptID: snapshot.voice.attemptID)) {
                     voiceLabel(state.buttonLabel, symbol: "paperplane.fill", emphasized: true)
                 }
                 .toggleStyle(VoiceSendToggleStyle(state: state))

@@ -71,12 +71,12 @@ export function openWidgetReviewSession(token, secret, now = Date.now()) {
   }
 }
 
-export async function requireWidgetScoreUser(req, res, secret) {
+export async function requireWidgetScoreUser(req, res, secret, signal) {
   const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')?.[1];
-  if (!token?.startsWith(WIDGET_SESSION_PREFIX)) return requireUser(req, res);
+  if (!token?.startsWith(WIDGET_SESSION_PREFIX)) return requireUser(req, res, signal);
   const grant = openWidgetReviewSession(token, secret);
   if (grant) {
-    const user = await requireUser({ headers: { authorization: `Bearer ${grant.token}` } }, res);
+    const user = await requireUser({ headers: { authorization: `Bearer ${grant.token}` } }, res, signal);
     if (!user || user.id === grant.id) return user;
   }
   res.status(401).json({ error: '앱을 열어 음성 채점 로그인을 갱신해 주세요.' });

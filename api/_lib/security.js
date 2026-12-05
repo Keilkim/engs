@@ -55,7 +55,7 @@ export const WIDGET_SESSION_PREFIX = 'odw1.';
  * Resolves the Supabase user behind the request's Bearer token, or sends 401 and
  * returns null. Anonymous Supabase sessions are rejected.
  */
-export async function requireUser(req, res) {
+export async function requireUser(req, res, signal) {
   const match = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
   if (!match) {
     res.status(401).json({ error: '로그인이 필요해요' });
@@ -80,6 +80,7 @@ export async function requireUser(req, res) {
 
   try {
     const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      signal,
       headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
     });
     const user = r.ok ? await r.json() : null;
@@ -91,6 +92,7 @@ export async function requireUser(req, res) {
     userCache.set(token, { id: user.id, exp: now + USER_CACHE_MS });
     return { id: user.id, token };
   } catch (err) {
+    if (signal?.aborted) throw err;
     console.error('[auth] verification failed:', err.message);
     res.status(503).json({ error: 'Auth service unavailable' });
     return null;
@@ -102,10 +104,11 @@ export async function requireUser(req, res) {
  * returns false when that would exceed `limit`. Fails closed (503) if the check
  * itself can't run, since these routes spend paid API credit.
  */
-export async function consumeQuota(res, user, kind, amount, limit) {
+export async function consumeQuota(res, user, kind, amount, limit, signal) {
   try {
     const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/consume_api_quota`, {
       method: 'POST',
+      signal,
       headers: {
         apikey: SUPABASE_ANON_KEY,
         Authorization: `Bearer ${user.token}`,
@@ -118,6 +121,7 @@ export async function consumeQuota(res, user, kind, amount, limit) {
     res.status(429).json({ error: '오늘 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.', code: 'quota_exceeded' });
     return false;
   } catch (err) {
+    if (signal?.aborted) throw err;
     console.error('[quota]', err.message);
     res.status(503).json({ error: 'Usage check unavailable' });
     return false;

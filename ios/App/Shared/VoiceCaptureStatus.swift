@@ -1,9 +1,14 @@
 import Foundation
+#if os(iOS)
 import ActivityKit
 import AppIntents
+#endif
 
 enum VoiceCaptureStatus {
     static let draftLifetime: TimeInterval = 45
+    static let submissionLifetime: TimeInterval = 20
+    static let submissionTimeoutMessage = "시간 안에 채점 결과를 받지 못했어요. 다시 말해 주세요."
+
     enum State: String, Codable, Hashable {
         case idle, connecting, preparing, listening, speaking, finishing, readyToSend, sending, grading, failed, needsSetup
 
@@ -76,29 +81,43 @@ enum VoiceCaptureStatus {
         return readyOwner.map { $0 == owner } ?? true
     }
 
-    private static func snapshot(for turn: WidgetTurn) -> Snapshot? {
+    struct Presentation {
+        var state: State = .idle
+        var message: String?
+        var attemptID: String?
+        var expiresAt: Date?
+
+        func at(_ date: Date) -> Self {
+            guard let expiresAt, date >= expiresAt else { return self }
+            return state.isSubmitting ? Self(state: .failed, message: submissionTimeoutMessage) : Self()
+        }
+    }
+
+    static func presentation(for turn: WidgetTurn, at date: Date = Date()) -> Presentation {
         guard let data = defaults?.data(forKey: key),
               let item = try? JSONDecoder().decode(Snapshot.self, from: data),
-              item.id == turn.reviewId, item.token == turn.token else { return nil }
-        // A terminated process cannot leave a card showing an active microphone indefinitely.
-        let lifetime: TimeInterval = item.state == .readyToSend ? draftLifetime : 90
-        return item.state == .failed || item.date.addingTimeInterval(lifetime) > Date() ? item : nil
-    }
-    static func current(for turn: WidgetTurn) -> State { snapshot(for: turn)?.state ?? .idle }
-    static func attemptID(for turn: WidgetTurn) -> String? { snapshot(for: turn)?.attemptID }
-    static func message(for turn: WidgetTurn) -> String? { snapshot(for: turn)?.message }
-    static func refreshDate(for turn: WidgetTurn) -> Date? {
-        if let item = snapshot(for: turn), item.state.isActive || item.state == .needsSetup {
-            return item.date.addingTimeInterval(item.state == .readyToSend ? draftLifetime + 1 : 91)
+              item.id == turn.reviewId, item.token == turn.token else { return Presentation() }
+
+        let expiresAt: Date?
+        switch item.state {
+        case .idle, .failed: expiresAt = nil
+        case .readyToSend: expiresAt = item.date.addingTimeInterval(draftLifetime)
+        case .sending, .grading: expiresAt = item.date.addingTimeInterval(submissionLifetime)
+        default: expiresAt = item.date.addingTimeInterval(90)
         }
-        return nil
+        return Presentation(state: item.state, message: item.message, attemptID: item.attemptID, expiresAt: expiresAt).at(date)
     }
-    static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil) {
-        let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: Date())
+
+    static func current(for turn: WidgetTurn) -> State { presentation(for: turn).state }
+    static func attemptID(for turn: WidgetTurn) -> String? { presentation(for: turn).attemptID }
+
+    static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil, at date: Date = Date()) {
+        let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: date)
         defaults?.set(try? JSONEncoder().encode(item), forKey: key)
     }
 }
 
+#if os(iOS)
 @available(iOS 16.1, *)
 struct WidgetVoiceAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
@@ -138,3 +157,4 @@ struct WidgetRecordIntent: AudioRecordingIntent, LiveActivityIntent {
         return .result()
     }
 }
+#endif

@@ -244,6 +244,9 @@ final class WidgetVoiceGrader {
         let result: (Data, URLResponse)
         do {
             result = try await http.data(for: request)
+        } catch let error as URLError where error.code == .timedOut {
+            try Task.checkCancellation()
+            throw Failure(VoiceCaptureStatus.submissionTimeoutMessage)
         } catch {
             try Task.checkCancellation()
             throw Failure("채점 서버에 연결할 수 없어요. 인터넷 연결을 확인해 주세요.")
@@ -255,6 +258,7 @@ final class WidgetVoiceGrader {
             if VoiceCredential.read()?.token == credential.token { removeCredential(); requestDidChange?() }
             throw ConnectionFailure.expired
         }
+        if response.statusCode == 504 { throw Failure(VoiceCaptureStatus.submissionTimeoutMessage) }
         if response.statusCode == 429 && response.value(forHTTPHeaderField: "X-Gemini-Upstream") != "1" {
             throw Failure("오늘의 AI 이용 한도에 도달했어요.")
         }

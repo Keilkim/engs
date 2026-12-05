@@ -18,6 +18,8 @@ final class WidgetVoiceBackground {
     private var activityWatcher: Task<Void, Never>?
     private var liveUpdate: Task<Void, Never>?
     private var grading: Task<Void, Never>?
+    private var submissionDeadline: Date?
+    private var submissionTimeout: Task<Void, Never>?
     private var executionTime = UIBackgroundTaskIdentifier.invalid
     private var revocation: AnyCancellable?
 
@@ -34,17 +36,19 @@ final class WidgetVoiceBackground {
     }
 
     func toggle(id: String, token: String, stopOnly: Bool, attemptID: String?) async {
+        // A tap can wake the app before an overdue watchdog gets CPU time.
+        if let current, let submissionDeadline, Date() >= submissionDeadline {
+            await timeOutSubmission(current)
+        }
         if let current {
             if current.reviewId == id, current.token == token {
                 if stopOnly {
-                    guard let attemptID, activeAttempt == attemptID, grading == nil else { return }
+                    guard let attemptID, activeAttempt == attemptID, submissionDeadline == nil else { return }
                     if capture.expireDraftIfNeeded() {
                         publish(.failed, current, capture.errorMessage)
                         await finish()
                     } else if [.listening, .finishing, .readyToSend].contains(capture.phase) {
-                        show(.sending, current)
-                        holdExecutionTime(current)
-                        capture.send()
+                        await submit(current, attempt: attemptID)
                     }
                     return
                 }
@@ -159,6 +163,11 @@ final class WidgetVoiceBackground {
                         try Task.checkCancellation()
                         let score = try await WidgetVoiceGrader.shared.grade(turn: turn, ownerID: owner, transcript: spoken)
                         try Task.checkCancellation()
+                        guard self.activeAttempt == attempt, let deadline = self.submissionDeadline else { return }
+                        guard Date() < deadline else {
+                            await self.timeOutSubmission(turn)
+                            return
+                        }
                         var saved = false
                         try ReviewDeckStore.update { data in
                             if data.deck?.ownerId == owner {
@@ -194,6 +203,29 @@ final class WidgetVoiceBackground {
         }
     }
 
+    private func submit(_ turn: WidgetTurn, attempt: String) async {
+        let start = Date()
+        submissionDeadline = start.addingTimeInterval(VoiceCaptureStatus.submissionLifetime)
+        holdExecutionTime(turn)
+        show(.sending, turn, at: start)
+        let timeout = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(VoiceCaptureStatus.submissionLifetime)) }
+            catch { return }
+            guard activeAttempt == attempt else { return }
+            await timeOutSubmission(turn)
+        }
+        submissionTimeout = timeout
+        capture.send()
+        // Returning the send intent before recognition and grading finish can suspend
+        // the containing app. Every terminal path cancels this wait in finish().
+        await timeout.value
+    }
+
+    private func timeOutSubmission(_ turn: WidgetTurn) async {
+        publish(.failed, turn, VoiceCaptureStatus.submissionTimeoutMessage)
+        await finish()
+    }
+
     private func currentTurnMatches(_ turn: WidgetTurn, owner: String) -> Bool {
         let data = ReviewDeckStore.load()
         return data.deck?.signedIn == true && data.deck?.ownerId == owner && data.turn?.phase == .recall
@@ -214,20 +246,20 @@ final class WidgetVoiceBackground {
         return nil
     }
 
-    private func publish(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, _ message: String? = nil) {
+    private func publish(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, _ message: String? = nil, at date: Date = Date()) {
         displayedState = state
-        VoiceCaptureStatus.set(state, turn: turn, message: message, attemptID: activeAttempt)
+        VoiceCaptureStatus.set(state, turn: turn, message: message, attemptID: activeAttempt, at: date)
         WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
     }
 
     private func activityContent(_ state: VoiceCaptureStatus.State) -> ActivityContent<WidgetVoiceAttributes.ContentState> {
-        ActivityContent(state: .init(status: state.statusLabel, phase: state),
-                        staleDate: Date().addingTimeInterval(state == .readyToSend ? VoiceCaptureStatus.draftLifetime : 90))
+        let stale = state.isSubmitting ? submissionDeadline : Date().addingTimeInterval(state == .readyToSend ? VoiceCaptureStatus.draftLifetime : 90)
+        return ActivityContent(state: .init(status: state.statusLabel, phase: state), staleDate: stale)
     }
 
-    private func show(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn) {
+    private func show(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, at date: Date = Date()) {
         guard state != displayedState else { return }
-        publish(state, turn)
+        publish(state, turn, at: date)
         guard let live = activity else { return }
         if state == .readyToSend { holdExecutionTime(turn) }
         let prior = liveUpdate
@@ -271,6 +303,9 @@ final class WidgetVoiceBackground {
     }
 
     private func finish() async {
+        submissionTimeout?.cancel()
+        submissionTimeout = nil
+        submissionDeadline = nil
         current = nil
         activeAttempt = nil
         displayedState = nil

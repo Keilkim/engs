@@ -325,6 +325,7 @@ test('Swift plays JS decks through recall, choices, multi-part grading and singl
   try {
     const bin = join(dir, 'check');
     execFileSync('xcrun', ['swiftc', 'ios/App/Shared/ReviewDeckStore.swift', 'ios/App/Shared/WidgetPractice.swift',
+      'ios/App/Shared/VoiceCaptureStatus.swift', 'ios/App/ReviewWidgetExtension/ReviewWidgetModel.swift',
       'ios/Tests/WidgetPracticeChecks.swift', '-o', bin], { cwd: root });
     execFileSync(bin, { input: JSON.stringify(decks) });
   } finally {

@@ -11,6 +11,7 @@ struct ReviewSnapshot {
     var done = 0
     var target = 0
     var remaining = 0
+    var voice = VoiceCaptureStatus.Presentation()
 
     var link: URL {
         switch state {
@@ -35,7 +36,8 @@ struct ReviewSnapshot {
         let today = ReviewDeckStore.parseISO(deck.updatedAt).map(sameDay) == true
         let widgetDone = answers.filter { ReviewDeckStore.parseISO($0.at).map(sameDay) == true }.count
         return ReviewSnapshot(state: .card(turn), done: (today ? deck.progress.done : 0) + widgetDone,
-                              target: deck.progress.target, remaining: max(0, (deck.dueCount ?? ids.count) - answers.count))
+                              target: deck.progress.target, remaining: max(0, (deck.dueCount ?? ids.count) - answers.count),
+                              voice: VoiceCaptureStatus.presentation(for: turn, at: now))
     }
 }
 
@@ -53,12 +55,22 @@ struct ReviewProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ReviewEntry>) -> Void) {
         let now = Date()
-        let entry = ReviewEntry(date: now, snapshot: ReviewSnapshot.load(now: now))
+        completion(Self.timeline(for: ReviewEntry(date: now, snapshot: ReviewSnapshot.load(now: now))))
+    }
+
+    static func timeline(for entry: ReviewEntry) -> Timeline<ReviewEntry> {
+        let now = entry.date
         let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))
         var refresh = nextDay ?? now.addingTimeInterval(3600)
-        if case let .card(turn) = entry.snapshot.state, let timeout = VoiceCaptureStatus.refreshDate(for: turn) {
-            refresh = min(refresh, timeout)
+        var entries = [entry]
+        if let expiration = entry.snapshot.voice.expiresAt {
+            // Archive the recovery controls now so a suspended app or deferred provider
+            // reload cannot leave the current recording or sending state on screen.
+            var expired = entry.snapshot
+            expired.voice = expired.voice.at(expiration)
+            entries.append(ReviewEntry(date: expiration, snapshot: expired))
+            refresh = min(refresh, expiration)
         }
-        completion(Timeline(entries: [entry], policy: .after(refresh)))
+        return Timeline(entries: entries, policy: .after(refresh))
     }
 }
