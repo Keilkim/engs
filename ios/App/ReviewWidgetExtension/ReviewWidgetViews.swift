@@ -188,7 +188,18 @@ struct ReviewCardView: View {
             if state.isActive && !state.canSend {
                 // A disabled control can leave its tap to the widget's default app link.
                 Button(intent: RefreshVoiceStatusIntent()) {
-                    voiceLabel(state.buttonLabel, symbol: state.symbol)
+                    if state.isSubmitting {
+                        VoiceSendPlane()
+                            .frame(width: 34, height: 34)
+                            .foregroundStyle(Color.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(0.36) : Color.primary.opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
+                            .accessibilityLabel(Text(verbatim: state.statusLabel))
+                    } else {
+                        voiceLabel(state.buttonLabel, symbol: state.symbol)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("현재 상태를 다시 확인해요")

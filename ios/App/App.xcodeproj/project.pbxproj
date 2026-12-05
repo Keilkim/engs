@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		24E160DF39984D7AA6DC1A63 /* VoiceSendFrames.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 24E160DF39984D7AA6DC1A61 /* VoiceSendFrames.ttf */; };
+		24E160DF39984D7AA6DC1A62 /* VoiceSendFrames.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 24E160DF39984D7AA6DC1A61 /* VoiceSendFrames.ttf */; };
+		24E160DF39984D7AA6DC1A65 /* VoiceSendPlane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E160DF39984D7AA6DC1A60 /* VoiceSendPlane.swift */; };
+		24E160DF39984D7AA6DC1A64 /* VoiceSendPlane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24E160DF39984D7AA6DC1A60 /* VoiceSendPlane.swift */; };
 		AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF337491C6304FC089BE1002 /* WidgetPractice.swift */; };
 		FAA76E17D9494865BAC1B598 /* WidgetVoiceIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */; };
 		D7FB485D5A6047058A74CF3E /* VoiceCaptureStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C068CB947B4E749A95D8E8 /* VoiceCaptureStatus.swift */; };
@@ -66,6 +70,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		24E160DF39984D7AA6DC1A60 /* VoiceSendPlane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSendPlane.swift; sourceTree = "<group>"; };
+		24E160DF39984D7AA6DC1A61 /* VoiceSendFrames.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = VoiceSendFrames.ttf; sourceTree = "<group>"; };
 		AF337491C6304FC089BE1002 /* WidgetPractice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPractice.swift; sourceTree = "<group>"; };
 		20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVoiceIntent.swift; sourceTree = "<group>"; };
 		09C068CB947B4E749A95D8E8 /* VoiceCaptureStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCaptureStatus.swift; sourceTree = "<group>"; };
@@ -184,6 +190,8 @@
 		C76242893F3BD4A82ED88169 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				24E160DF39984D7AA6DC1A60 /* VoiceSendPlane.swift */,
+				24E160DF39984D7AA6DC1A61 /* VoiceSendFrames.ttf */,
 				2D6E0E10232767F65E0B8B37 /* ReviewDeckStore.swift */,
 				AF337491C6304FC089BE1002 /* WidgetPractice.swift */,
 				20A2230744E34ED4AD905F0A /* WidgetVoiceIntent.swift */,
@@ -281,6 +289,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				24E160DF39984D7AA6DC1A62 /* VoiceSendFrames.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -288,6 +297,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				24E160DF39984D7AA6DC1A63 /* VoiceSendFrames.ttf in Resources */,
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
@@ -316,6 +326,7 @@
 				AF337491C6304FC089BE1001 /* WidgetPractice.swift in Sources */,
 				FAA76E17D9494865BAC1B598 /* WidgetVoiceIntent.swift in Sources */,
 				D7FB485D5A6047058A74CF3E /* VoiceCaptureStatus.swift in Sources */,
+				24E160DF39984D7AA6DC1A65 /* VoiceSendPlane.swift in Sources */,
 				CC30399538CC3C11438BEC29 /* MainViewController.swift in Sources */,
 				66FB885832F516483406E236 /* ReviewDeckStore.swift in Sources */,
 			);
@@ -334,6 +345,7 @@
 				AF337491C6304FC089BE1003 /* WidgetPractice.swift in Sources */,
 				4F0A2D2C8BD346C89402AFE0 /* WidgetVoiceIntent.swift in Sources */,
 				547FD368860D4AF89794E7D2 /* VoiceCaptureStatus.swift in Sources */,
+				24E160DF39984D7AA6DC1A64 /* VoiceSendPlane.swift in Sources */,
 				0271A5A48A3563362C98FBDB /* ReviewDeckStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

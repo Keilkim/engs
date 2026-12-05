@@ -154,17 +154,26 @@ struct WidgetVoiceReview: View {
                 .frame(height: 26).accessibilityHidden(true)
                 .animation(reduceMotion ? nil : .linear(duration: 0.075), value: capture.levels)
             }
-            Button {
-                if state.canSend { capture.send() }
-                else if canRetryGrade { grade(spoken) }
-                else { configure() }
-            } label: {
-                Label(canRetryGrade ? "다시 보내기" : state.buttonLabel,
-                      systemImage: state.canSend ? "paperplane.fill" : state.symbol)
-                    .font(.headline).frame(minWidth: 146, minHeight: 44)
+            if state.isSubmitting {
+                VoiceSendPlane(inApp: true)
+                    .font(.title3.weight(.semibold)).frame(width: 28, height: 28)
+                    .foregroundStyle(orange)
+                    .frame(minWidth: 146, minHeight: 44)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: state.statusLabel))
+            } else {
+                Button {
+                    if state.canSend { capture.send() }
+                    else if canRetryGrade { grade(spoken) }
+                    else { configure() }
+                } label: {
+                    Label(canRetryGrade ? "다시 보내기" : state.buttonLabel,
+                          systemImage: state.canSend ? "paperplane.fill" : state.symbol)
+                        .font(.headline).frame(minWidth: 146, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent).tint(orange)
+                .disabled(state.isActive && !state.canSend)
             }
-            .buttonStyle(.borderedProminent).tint(orange)
-            .disabled(state.isActive && !state.canSend)
         }
     }
 

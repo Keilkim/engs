@@ -9,6 +9,7 @@ enum VoiceCaptureStatus {
 
         var isActive: Bool { self != .idle && self != .failed && self != .needsSetup }
         var canSend: Bool { self == .listening || self == .speaking || self == .finishing || self == .readyToSend }
+        var isSubmitting: Bool { self == .sending || self == .grading }
 
         var statusLabel: String {
             switch self {

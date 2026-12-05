@@ -152,7 +152,8 @@ final class WidgetVoiceBackground {
             capture.start(allowBackground: true) { [weak self] spoken in
                 guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
                 self.holdExecutionTime(turn)
-                self.show(.grading, turn)
+                // A ready draft delivers synchronously on tap. Keep its sending snapshot visible
+                // while Gemini works so WidgetKit and the Live Activity see the same acknowledgement.
                 self.grading = Task { @MainActor in
                     do {
                         try Task.checkCancellation()
