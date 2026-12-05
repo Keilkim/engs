@@ -1,6 +1,16 @@
 import AppIntents
 import WidgetKit
 
+struct RefreshVoiceStatusIntent: AppIntent {
+    static let title: LocalizedStringResource = "말하기 상태 확인"
+    static let isDiscoverable = false
+
+    func perform() async throws -> some IntentResult {
+        WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+        return .result()
+    }
+}
+
 struct ReviewActionIntent: AppIntent {
     static let title: LocalizedStringResource = "복습 답하기"
     static let isDiscoverable = false

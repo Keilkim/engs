@@ -160,7 +160,7 @@ struct ReviewCardView: View {
     private func recallControls(_ turn: WidgetTurn) -> some View {
         let state = VoiceCaptureStatus.current(for: turn)
         return VStack(spacing: 3) {
-            if state == .failed, let message = VoiceCaptureStatus.message(for: turn) {
+            if (state == .failed || state == .needsSetup), let message = VoiceCaptureStatus.message(for: turn) {
                 Text(verbatim: message).font(.caption2).foregroundStyle(.secondary)
                     .lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
             }
@@ -182,32 +182,50 @@ struct ReviewCardView: View {
         }
     }
 
+    @ViewBuilder
     private func microphoneButton(_ turn: WidgetTurn, state: VoiceCaptureStatus.State) -> some View {
-        let label = ViewThatFits(in: .horizontal) {
-            Label(state.buttonLabel, systemImage: state.canSend ? "paperplane.fill" : state.symbol)
-                .fixedSize()
-            Text(verbatim: state.buttonLabel)
-                .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+        if #available(iOS 18.0, *) {
+            if state.isActive && !state.canSend {
+                // A disabled control can leave its tap to the widget's default app link.
+                Button(intent: RefreshVoiceStatusIntent()) {
+                    voiceLabel(state.buttonLabel, symbol: state.symbol)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("현재 상태를 다시 확인해요")
+            } else if state != .needsSetup && (state.canSend || VoiceCaptureStatus.voiceEnabledForCurrentDeck) {
+                Button(intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: state.canSend,
+                    attemptID: state.canSend ? VoiceCaptureStatus.attemptID(for: turn) : nil)) {
+                    voiceLabel(state.buttonLabel, symbol: state.canSend ? "paperplane.fill" : state.symbol, emphasized: state.canSend)
+                }
+                .buttonStyle(.plain)
+            } else {
+                openVoiceApp(turn, title: "앱에서 설정")
+            }
+        } else {
+            openVoiceApp(turn, title: "앱에서 말하기")
+        }
+    }
+
+    private func openVoiceApp(_ turn: WidgetTurn, title: String) -> some View {
+        Button(intent: WidgetVoiceIntent(turn)) {
+            voiceLabel(title, symbol: "arrow.up.forward.app")
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func voiceLabel(_ title: String, symbol: String, emphasized: Bool = false) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Label(title, systemImage: symbol).fixedSize()
+            Text(verbatim: title).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
         }
         .font(.subheadline.weight(.semibold))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(Color.primary)
         .frame(maxWidth: .infinity, minHeight: 44)
-        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(state.canSend ? 0.36 : 0.18)
+        .background(renderingMode == .fullColor ? WidgetPalette.orange.opacity(emphasized ? 0.36 : 0.18)
                     : Color.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
-
-        return Group {
-            if #available(iOS 18.0, *), state.isActive || VoiceCaptureStatus.canRecordFromWidget {
-                Button(intent: WidgetRecordIntent(reviewID: turn.reviewId, token: turn.token, stopOnly: state.isActive,
-                    attemptID: state.isActive ? VoiceCaptureStatus.attemptID(for: turn) : nil)) { label }
-            } else {
-                Button(intent: WidgetVoiceIntent(turn)) { label }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(state.isActive && !state.canSend)
-        .accessibilityLabel(Text(verbatim: state.buttonLabel))
+        .accessibilityLabel(Text(verbatim: title))
     }
 
     private func recallAction(_ turn: WidgetTurn, _ action: ReviewAction, title: String, wrapped: String) -> some View {

@@ -7,6 +7,7 @@ import ActivityKit
 struct WidgetVoiceReview: View {
     let requestedID: String
     let requestedToken: String
+    var onHomeSetupReady: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var capture = WidgetSpeechCapture()
@@ -39,8 +40,10 @@ struct WidgetVoiceReview: View {
                     .accessibilityLabel("음성 채점 설정")
                 }
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").padding(12) }
-                    .accessibilityLabel("닫기")
+                if !homeReady {
+                    Button { dismiss() } label: { Image(systemName: "xmark").padding(12) }
+                        .accessibilityLabel("닫기")
+                }
             }
             .font(.headline).foregroundStyle(.secondary)
             ScrollView {
@@ -50,11 +53,15 @@ struct WidgetVoiceReview: View {
                             .font(.largeTitle.bold()).multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
                         if homeReady {
-                            Image(systemName: "mic.fill").font(.largeTitle).foregroundStyle(orange)
-                            Text("홈 화면에서 말할 준비가 됐어요").font(.headline)
-                            Text("위젯에서 ‘말하기’를 누르고 뜻을 말한 뒤 ‘음성 보내기’를 누르세요.")
+                            Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(orange)
+                                .accessibilityHidden(true)
+                            Text("홈 화면으로 돌아가 위젯에서 말하기").font(.headline)
+                                .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+                            Text("화면 맨 아래에서 위로 쓸어 올리세요. 홈 버튼이 있는 iPhone은 홈 버튼을 누르세요.")
                                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                            Button("완료") { dismiss() }.buttonStyle(.borderedProminent).tint(orange)
+                            Text("위젯에서 ‘말하기’를 누르고 뜻을 말한 뒤 ‘음성 보내기’를 누르세요.")
+                                .multilineTextAlignment(.center)
+                            Button("앱 화면 보기") { dismiss() }.buttonStyle(.bordered)
                         } else if settingUp != nil {
                             ProgressView("말하기 준비 중…").tint(orange)
                         } else if let score {
@@ -179,7 +186,6 @@ struct WidgetVoiceReview: View {
     private func configure() {
         guard let ownerID, consent, WidgetVoiceConsent.isGranted(for: ownerID), let turn, isCurrent(turn), settingUp == nil else { return }
         message = nil
-        VoiceCaptureStatus.enabledOwner = ownerID
         settingUp = Task { @MainActor in
             defer { settingUp = nil }
             guard await WidgetSpeechCapture.requestPermissions() else {
@@ -195,13 +201,19 @@ struct WidgetVoiceReview: View {
                 message = "홈 화면에서 녹음하려면 iPhone 설정에서 Orange Dust의 실시간 현황을 켜 주세요."
                 return
             }
+            guard WidgetVoiceConsent.isGranted(for: ownerID), isCurrent(turn) else { return }
+            VoiceCaptureStatus.enabledOwner = ownerID
             do {
                 try await WidgetVoiceGrader.shared.prepare(ownerID: ownerID)
                 try Task.checkCancellation()
                 guard WidgetVoiceConsent.isGranted(for: ownerID), VoiceCaptureStatus.enabledOwner == ownerID, isCurrent(turn) else { return }
                 if homeRecordingSupported {
                     VoiceCaptureStatus.readyOwner = ownerID
+                    if VoiceCaptureStatus.current(for: turn) == .needsSetup {
+                        VoiceCaptureStatus.set(.idle, turn: turn)
+                    }
                     homeReady = true
+                    onHomeSetupReady()
                     WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
                 } else { begin() }
             } catch {

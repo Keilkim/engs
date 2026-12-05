@@ -58,7 +58,7 @@ final class WidgetVoiceBackground {
         }
         let data = ReviewDeckStore.load()
         guard current == nil, let turn = data.turn, turn.phase == .recall, turn.reviewId == id, turn.token == token,
-              let owner = data.deck?.ownerId else { return }
+              data.deck?.signedIn == true, let owner = data.deck?.ownerId else { return }
         if stopOnly {
             // A cold launch cannot submit a transcript that iOS removed with the old process.
             if VoiceCaptureStatus.current(for: turn).isActive, VoiceCaptureStatus.attemptID(for: turn) == attemptID {
@@ -69,31 +69,46 @@ final class WidgetVoiceBackground {
             }
             return
         }
-        guard WidgetVoiceConsent.isGranted(for: owner), VoiceCaptureStatus.enabledOwner == owner,
-              WidgetSpeechCapture.hasPermissions, WidgetVoiceGrader.shared.hasCredential(for: owner) else {
-            VoiceCaptureStatus.readyOwner = nil
-            publish(.failed, turn, "마이크를 눌러 말하기 설정을 확인해 주세요.")
-            return
-        }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            VoiceCaptureStatus.readyOwner = nil
-            publish(.failed, turn, "실시간 현황을 허용한 뒤 마이크를 눌러 주세요.")
+        if let message = setupNeeded(for: owner) {
+            if VoiceCaptureStatus.readyOwner == owner { VoiceCaptureStatus.readyOwner = nil }
+            publish(.needsSetup, turn, message)
             return
         }
         current = turn
         let attempt = UUID().uuidString
         activeAttempt = attempt
         ownerID = owner
-        publish(.preparing, turn)
+        let grader = WidgetVoiceGrader.shared
+        let needsCredential = !grader.hasCredential(for: owner)
+        publish(needsCredential ? .connecting : .preparing, turn)
         do {
             // Clean up a system activity left by an interrupted process before starting another one.
             for old in Activity<WidgetVoiceAttributes>.activities { await old.end(nil, dismissalPolicy: .immediate) }
             guard activeAttempt == attempt else { return }
-            guard WidgetVoiceGrader.shared.hasCredential(for: owner) else {
-                publish(.failed, turn, "앱에서 말하기 설정을 다시 확인해 주세요.")
+            if needsCredential || !grader.hasCredential(for: owner) {
+                do {
+                    try await grader.prepare(ownerID: owner, fromWidget: true)
+                } catch {
+                    guard activeAttempt == attempt else { return }
+                    if currentTurnMatches(turn, owner: owner) {
+                        publish(failureState(for: error), turn, error.localizedDescription)
+                    }
+                    await finish()
+                    return
+                }
+            }
+            guard activeAttempt == attempt else { return }
+            guard currentTurnMatches(turn, owner: owner) else {
                 await finish()
                 return
             }
+            if let message = setupNeeded(for: owner) {
+                if VoiceCaptureStatus.readyOwner == owner { VoiceCaptureStatus.readyOwner = nil }
+                publish(.needsSetup, turn, message)
+                await finish()
+                return
+            }
+            if displayedState != .preparing { publish(.preparing, turn) }
             let live = try Activity.request(
                 attributes: WidgetVoiceAttributes(word: turn.prompt.word, reviewID: id, token: token, attemptID: attempt),
                 content: activityContent(.preparing),
@@ -153,7 +168,9 @@ final class WidgetVoiceBackground {
                         else { self.publish(.failed, turn, "카드가 바뀌었어요. 다시 확인해 주세요.") }
                     } catch {
                         guard self.activeAttempt == attempt, !Task.isCancelled else { return }
-                        self.publish(.failed, turn, error.localizedDescription)
+                        if self.currentTurnMatches(turn, owner: owner) {
+                            self.publish(self.failureState(for: error), turn, error.localizedDescription)
+                        }
                     }
                     if self.activeAttempt == attempt { await self.finish() }
                 }
@@ -174,6 +191,26 @@ final class WidgetVoiceBackground {
                 await finish()
             }
         }
+    }
+
+    private func currentTurnMatches(_ turn: WidgetTurn, owner: String) -> Bool {
+        let data = ReviewDeckStore.load()
+        return data.deck?.signedIn == true && data.deck?.ownerId == owner && data.turn?.phase == .recall
+            && data.turn?.reviewId == turn.reviewId && data.turn?.token == turn.token
+    }
+
+    private func failureState(for error: Error) -> VoiceCaptureStatus.State {
+        guard let failure = error as? WidgetVoiceGrader.ConnectionFailure, failure != .network else { return .failed }
+        return .needsSetup
+    }
+
+    private func setupNeeded(for owner: String) -> String? {
+        guard WidgetVoiceConsent.isGranted(for: owner), VoiceCaptureStatus.enabledOwner == owner else {
+            return "앱에서 음성 채점에 동의해 주세요."
+        }
+        guard WidgetSpeechCapture.hasPermissions else { return "앱에서 마이크와 음성 인식을 허용해 주세요." }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "설정에서 실시간 현황을 허용해 주세요." }
+        return nil
     }
 
     private func publish(_ state: VoiceCaptureStatus.State, _ turn: WidgetTurn, _ message: String? = nil) {

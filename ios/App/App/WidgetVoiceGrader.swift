@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import WidgetKit
+import ActivityKit
 
 /// A foreground, signed-in web session can issue a short-lived, grading-only credential.
 /// Audio and the user's Supabase access/refresh tokens never cross this bridge.
@@ -12,7 +13,7 @@ final class WidgetVoiceGrader {
     private struct Issuance {
         let id: UUID
         let owner: String
-        var waiter: CheckedContinuation<Void, Error>?
+        var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     }
     private struct GradeJob {
         let id: UUID
@@ -24,6 +25,18 @@ final class WidgetVoiceGrader {
         let message: String
         init(_ message: String) { self.message = message }
         var errorDescription: String? { message }
+    }
+    enum ConnectionFailure: LocalizedError {
+        case expired, login, network, timeout, storage
+
+        var errorDescription: String? {
+            switch self {
+            case .expired, .login: return "채점 로그인을 갱신해 주세요."
+            case .network: return "채점에 연결할 수 없어요. 인터넷 연결을 확인해 주세요."
+            case .timeout: return "채점 연결을 갱신하지 못했어요. 앱에서 다시 연결해 주세요."
+            case .storage: return "이 기기에 채점 권한을 저장하지 못했어요. 다시 연결해 주세요."
+            }
+        }
     }
 
     private var issuing: Issuance?
@@ -61,43 +74,57 @@ final class WidgetVoiceGrader {
         return credential.expiresAt.timeIntervalSinceNow > 45
     }
 
-    func prepare(ownerID: String) async throws {
+    func prepare(ownerID: String, fromWidget: Bool = false) async throws {
         try Task.checkCancellation()
+        validatePending()
         guard eligible(ownerID) else { throw accountChanged }
-        if let credential = VoiceCredential.read(), credential.owner == ownerID, credential.expiresAt.timeIntervalSinceNow > 45 {
-            VoiceCaptureStatus.credentialExpiry = credential.expiresAt
+        if hasCredential(for: ownerID) {
+            restoreReadiness(for: ownerID)
             return
         }
-        let id = UUID()
+        let waiterID = UUID()
+        let deadline: Task<Void, Never>? = fromWidget ? Task {
+            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+            self.finishWaiter(waiterID, error: ConnectionFailure.timeout)
+        } : nil
+        defer { deadline?.cancel() }
         try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
-            try await withCheckedThrowingContinuation { continuation in
-                clearIssuance(.failure(CancellationError()))
-                beginIssuance(ownerID, id: id, waiter: continuation)
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                // A foreground setup and a background tap can join the same web request.
+                if issuing == nil { beginIssuance(ownerID, id: UUID()) }
+                guard issuing?.owner == ownerID else { continuation.resume(throwing: accountChanged); return }
+                issuing?.waiters[waiterID] = continuation
                 requestDidChange?()
             }
         }, onCancel: {
-            Task { @MainActor in
-                if self.issuing?.id == id { self.clearIssuance(.failure(CancellationError())) }
-            }
+            Task { @MainActor in self.finishWaiter(waiterID, error: CancellationError()) }
         })
+        try Task.checkCancellation()
+        guard eligible(ownerID) else { throw accountChanged }
     }
 
-    private func beginIssuance(_ owner: String, id: UUID, waiter: CheckedContinuation<Void, Error>? = nil) {
-        issuing = Issuance(id: id, owner: owner, waiter: waiter)
+    private func finishWaiter(_ id: UUID, error: Error) {
+        issuing?.waiters.removeValue(forKey: id)?.resume(throwing: error)
+    }
+
+    private func beginIssuance(_ owner: String, id: UUID) {
+        issuing = Issuance(id: id, owner: owner)
         timeout = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
             guard let self, self.issuing?.id == id else { return }
-            self.clearIssuance(.failure(Failure("채점 연결 시간이 지났어요. 로그인과 인터넷 연결을 확인해 주세요.")))
+            self.clearIssuance(.failure(ConnectionFailure.timeout))
         }
     }
 
     private func clearIssuance(_ result: Result<Void, Error>) {
-        let waiter = issuing?.waiter
+        let previous = issuing
         issuing = nil
         timeout?.cancel()
         timeout = nil
-        waiter?.resume(with: result)
+        if let previous {
+            for waiter in previous.waiters.values { waiter.resume(with: result) }
+        }
     }
 
     // No transcripts or credentials are returned to the web here. An ID binds the reply to this attempt.
@@ -106,6 +133,7 @@ final class WidgetVoiceGrader {
         guard let owner = userID, eligible(owner) else { return [:] }
         if let issuing { return issuing.owner == owner ? ["id": issuing.id.uuidString] : [:] }
         if let credential = VoiceCredential.read(), credential.usable(by: owner), credential.renewAfter > Date() {
+            restoreReadiness(for: owner)
             return ["renewAfter": credential.renewAfter.timeIntervalSince1970 * 1000]
         }
         let id = UUID()
@@ -118,25 +146,34 @@ final class WidgetVoiceGrader {
         guard let issued = issuing, issued.id.uuidString == id, issued.owner == userID else { return }
         guard error == nil, let token, token.hasPrefix("odw1."), token.utf8.count < 16_384,
               let expiry = expiresAt.flatMap(ReviewDeckStore.parseISO), expiry > Date().addingTimeInterval(45) else {
-            let message = error == "login" ? "앱에서 로그인한 뒤 다시 연결해 주세요." : "음성 채점에 연결할 수 없어요. 잠시 후 다시 시도해 주세요."
-            clearIssuance(.failure(Failure(message)))
+            clearIssuance(.failure(error == "login" ? ConnectionFailure.login : ConnectionFailure.network))
             return
         }
         let credential = VoiceCredential(owner: issued.owner, token: token, expiresAt: expiry,
             renewAfter: Date().addingTimeInterval(max(30, expiry.timeIntervalSinceNow - 75)))
         guard credential.save() else {
-            clearIssuance(.failure(Failure("이 기기에 채점 권한을 저장할 수 없어요.")))
+            clearIssuance(.failure(ConnectionFailure.storage))
             return
         }
-        VoiceCaptureStatus.credentialExpiry = expiry
-        WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
+        restoreReadiness(for: issued.owner)
         clearIssuance(.success(()))
+    }
+
+    private func restoreReadiness(for owner: String) {
+        guard #available(iOS 18.0, *), eligible(owner) else { return }
+        let turn = ReviewDeckStore.load().turn
+        let awaitingSetup = turn.map { VoiceCaptureStatus.current(for: $0) == .needsSetup } ?? false
+        guard VoiceCaptureStatus.readyOwner != owner || awaitingSetup,
+              WidgetSpeechCapture.hasPermissions, ActivityAuthorizationInfo().areActivitiesEnabled,
+              WidgetSpeechCapture.koreanRecognizer != nil else { return }
+        VoiceCaptureStatus.readyOwner = owner
+        if awaitingSetup, let turn { VoiceCaptureStatus.set(.idle, turn: turn) }
+        WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
     }
 
     func revokeConsent(for ownerID: String) {
         if VoiceCaptureStatus.enabledOwner == ownerID {
             VoiceCaptureStatus.enabledOwner = nil
-            VoiceCaptureStatus.credentialExpiry = nil
         }
         if VoiceCaptureStatus.readyOwner == ownerID { VoiceCaptureStatus.readyOwner = nil }
         if VoiceCredential.read()?.owner == ownerID { removeCredential() }
@@ -166,8 +203,14 @@ final class WidgetVoiceGrader {
         let scoring = Task {
             try Task.checkCancellation()
             guard isCurrent(turn, owner: ownerID) else { throw accountChanged }
-            guard let credential = VoiceCredential.read(), credential.usable(by: ownerID) else { throw sessionExpired }
-            return try await cloudScore(turn: turn, owner: ownerID, answer: answer, credential: credential)
+            let credential = try await credentialForGrade(turn: turn, owner: ownerID)
+            do {
+                return try await cloudScore(turn: turn, owner: ownerID, answer: answer, credential: credential)
+            } catch ConnectionFailure.expired {
+                // An auth rejection precedes grading. Retry once with a freshly verified grant.
+                let renewed = try await credentialForGrade(turn: turn, owner: ownerID)
+                return try await cloudScore(turn: turn, owner: ownerID, answer: answer, credential: renewed)
+            }
         }
         activeGrade = GradeJob(id: id, owner: ownerID, turn: turn, task: scoring)
         defer { if activeGrade?.id == id { activeGrade = nil } }
@@ -175,6 +218,16 @@ final class WidgetVoiceGrader {
         try Task.checkCancellation()
         guard activeGrade?.id == id, isCurrent(turn, owner: ownerID) else { throw accountChanged }
         return score
+    }
+
+    private func credentialForGrade(turn: WidgetTurn, owner: String) async throws -> VoiceCredential {
+        try Task.checkCancellation()
+        guard isCurrent(turn, owner: owner) else { throw accountChanged }
+        if let credential = VoiceCredential.read(), credential.usable(by: owner) { return credential }
+        try await prepare(ownerID: owner, fromWidget: true)
+        guard isCurrent(turn, owner: owner) else { throw accountChanged }
+        guard let credential = VoiceCredential.read(), credential.usable(by: owner) else { throw ConnectionFailure.expired }
+        return credential
     }
 
     private func cloudScore(turn: WidgetTurn, owner: String, answer: String, credential: VoiceCredential) async throws -> Int {
@@ -198,9 +251,9 @@ final class WidgetVoiceGrader {
         try Task.checkCancellation()
         guard isCurrent(turn, owner: owner) else { throw accountChanged }
         guard let response = result.1 as? HTTPURLResponse else { throw Failure("채점 응답을 확인할 수 없어요.") }
-        if response.statusCode == 401 {
+        if response.statusCode == 401 && response.value(forHTTPHeaderField: "X-Gemini-Upstream") != "1" {
             if VoiceCredential.read()?.token == credential.token { removeCredential(); requestDidChange?() }
-            throw sessionExpired
+            throw ConnectionFailure.expired
         }
         if response.statusCode == 429 && response.value(forHTTPHeaderField: "X-Gemini-Upstream") != "1" {
             throw Failure("오늘의 AI 이용 한도에 도달했어요.")
@@ -211,12 +264,10 @@ final class WidgetVoiceGrader {
         return score
     }
 
-    private var sessionExpired: Failure { Failure("채점 연결이 만료됐어요. 앱을 열어 다시 연결해 주세요.") }
     private var accountChanged: Failure { Failure("계정이나 카드가 바뀌었어요. 위젯에서 다시 시작해 주세요.") }
 
     private func removeCredential() {
         VoiceCredential.remove()
-        VoiceCaptureStatus.credentialExpiry = nil
         WidgetCenter.shared.reloadTimelines(ofKind: "ReviewCardWidget")
     }
 

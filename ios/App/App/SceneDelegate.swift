@@ -4,6 +4,7 @@ import SwiftUI
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private weak var completedVoiceSetup: UIHostingController<WidgetVoiceReview>?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -27,6 +28,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         WidgetVoiceLaunch.present = { [weak self] id, token in
             guard let root = self?.window?.rootViewController else { return }
             let screen = UIHostingController(rootView: WidgetVoiceReview(requestedID: id, requestedToken: token))
+            screen.rootView.onHomeSetupReady = { [weak self, weak screen] in
+                screen?.isModalInPresentation = true
+                self?.completedVoiceSetup = screen
+            }
             if let existing = root.presentedViewController as? UIHostingController<WidgetVoiceReview> {
                 if existing.rootView.requestedID == id && existing.rootView.requestedToken == token { return }
                 existing.dismiss(animated: false) { root.present(screen, animated: true) }
@@ -36,6 +41,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 presenter.present(screen, animated: true)
             }
         }
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        // The learner has left the app. A later normal launch returns to the app,
+        // and another widget setup intent can present a fresh screen for the same card.
+        completedVoiceSetup?.dismiss(animated: false)
+        completedVoiceSetup = nil
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

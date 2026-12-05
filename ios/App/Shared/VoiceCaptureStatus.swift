@@ -5,14 +5,15 @@ import AppIntents
 enum VoiceCaptureStatus {
     static let draftLifetime: TimeInterval = 45
     enum State: String, Codable, Hashable {
-        case idle, preparing, listening, speaking, finishing, readyToSend, sending, grading, failed
+        case idle, connecting, preparing, listening, speaking, finishing, readyToSend, sending, grading, failed, needsSetup
 
-        var isActive: Bool { self != .idle && self != .failed }
+        var isActive: Bool { self != .idle && self != .failed && self != .needsSetup }
         var canSend: Bool { self == .listening || self == .speaking || self == .finishing || self == .readyToSend }
 
         var statusLabel: String {
             switch self {
             case .idle: return "말하기"
+            case .connecting: return "채점 연결 중"
             case .preparing: return "마이크 준비 중"
             case .listening: return "녹음 중 · 말해 주세요"
             case .speaking: return "말소리 감지됨"
@@ -21,6 +22,7 @@ enum VoiceCaptureStatus {
             case .sending: return "보내는 중"
             case .grading: return "답변 보냄 · 채점 중"
             case .failed: return "다시 말하기"
+            case .needsSetup: return "앱에서 설정"
             }
         }
 
@@ -34,12 +36,14 @@ enum VoiceCaptureStatus {
         var symbol: String {
             switch self {
             case .idle, .preparing: return "mic.fill"
+            case .connecting: return "ellipsis"
             case .listening: return "record.circle"
             case .speaking: return "waveform"
             case .finishing: return "text.bubble"
             case .readyToSend, .sending: return "paperplane.fill"
             case .grading: return "ellipsis"
             case .failed: return "arrow.clockwise"
+            case .needsSetup: return "arrow.up.forward.app"
             }
         }
     }
@@ -58,17 +62,17 @@ enum VoiceCaptureStatus {
         get { defaults?.string(forKey: "widgetVoice.gemini.owner") }
         set { defaults?.set(newValue, forKey: "widgetVoice.gemini.owner") }
     }
-    static var credentialExpiry: Date? {
-        get { defaults?.object(forKey: "widgetVoice.gemini.expiry") as? Date }
-        set { defaults?.set(newValue, forKey: "widgetVoice.gemini.expiry") }
-    }
     static var readyOwner: String? {
         get { defaults?.string(forKey: "widgetVoice.gemini.readyOwner") }
         set { defaults?.set(newValue, forKey: "widgetVoice.gemini.readyOwner") }
     }
-    static var canRecordFromWidget: Bool {
-        guard let owner = enabledOwner, owner == readyOwner, owner == ReviewDeckStore.load().deck?.ownerId else { return false }
-        return (credentialExpiry?.timeIntervalSinceNow ?? 0) > 45
+    // A prior opt-in can be tried in place, even on installations that cleared
+    // readyOwner when an old grading credential expired. The app checks actual
+    // consent, system permissions, card and account before attaching the mic.
+    static var voiceEnabledForCurrentDeck: Bool {
+        guard let deck = ReviewDeckStore.load().deck, deck.signedIn, let owner = deck.ownerId,
+              enabledOwner == owner else { return false }
+        return readyOwner.map { $0 == owner } ?? true
     }
 
     private static func snapshot(for turn: WidgetTurn) -> Snapshot? {
@@ -83,12 +87,10 @@ enum VoiceCaptureStatus {
     static func attemptID(for turn: WidgetTurn) -> String? { snapshot(for: turn)?.attemptID }
     static func message(for turn: WidgetTurn) -> String? { snapshot(for: turn)?.message }
     static func refreshDate(for turn: WidgetTurn) -> Date? {
-        if let item = snapshot(for: turn), item.state.isActive {
+        if let item = snapshot(for: turn), item.state.isActive || item.state == .needsSetup {
             return item.date.addingTimeInterval(item.state == .readyToSend ? draftLifetime + 1 : 91)
         }
-        guard turn.phase == .recall, let expiry = credentialExpiry,
-              expiry.timeIntervalSinceNow > 45 else { return nil }
-        return expiry.addingTimeInterval(-44)
+        return nil
     }
     static func set(_ state: State, turn: WidgetTurn, message: String? = nil, attemptID: String? = nil) {
         let item = Snapshot(attemptID: attemptID, id: turn.reviewId, token: turn.token, state: state, message: message, date: Date())
