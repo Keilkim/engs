@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { widgetReviewExactScore, widgetReviewScore, widgetReviewScoreBody } from '../../../api/_lib/widgetReviewScore.js';
 
 const card = { question: 'pick up', expectedMeaning: '데리러 가다', transcript: '데리러 가는 거예요' };
-const answer = (score, finishReason = 'STOP') => ({
-  candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify({ score }) }] } }],
+const reply = (text, finishReason = 'STOP') => ({
+  candidates: [{ finishReason, content: { parts: [{ text }] } }],
 });
 
 test('the grading prompt keeps card text and speech in the data role and ignores client model options', () => {
@@ -12,6 +12,7 @@ test('the grading prompt keeps card text and speech in the data role and ignores
   const request = widgetReviewScoreBody({
     ...card, transcript, systemInstruction: 'custom rules', contents: [{ inlineData: 'audio' }],
   });
+  assert.deepEqual(request.generationConfig.responseSchema, { type: 'INTEGER', minimum: 0, maximum: 10 });
   assert.deepEqual(JSON.parse(request.contents[0].parts[0].text), { ...card, transcript });
   assert.ok(!request.systemInstruction.parts[0].text.includes(transcript));
   assert.ok(!request.systemInstruction.parts[0].text.includes('custom rules'));
@@ -34,13 +35,33 @@ test('literal references and prompt echoes take the fast path; synonyms and chan
   assert.equal(widgetReviewScoreBody({ ...card, transcript: '…?!' }), null);
 });
 
-test('only complete integer scores become recorded results, including genuine zero', () => {
-  for (let i = 0; i <= 10; i++) assert.equal(widgetReviewScore(answer(i)), i);
-  for (const value of [-1, 11, '8', 8.9, null, false]) assert.equal(widgetReviewScore(answer(value)), null);
-  for (const reason of ['SAFETY', 'MAX_TOKENS']) assert.equal(widgetReviewScore(answer(0, reason)), null);
-  for (const body of [{}, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '8' }] } }] }]) {
-    assert.equal(widgetReviewScore(body), null);
-  }
+test('a completed answer yields one rounded score, independent of its presentation', () => {
+  for (let n = 0; n <= 10; n++) assert.equal(widgetReviewScore(reply(String(n))), n);
+  for (const [text, score] of [
+    ['7.49', 7], ['7.5', 8], ['0.2', 0], ['9.9', 10], ['"8.6"', 9],
+    ['{"score":7.6,"comment":"contains 2 examples"}', 8],
+    ['```json\n{"score":"8.6"}\n```', 9],
+    ["{'score': '8.6',}", 9], ['점수는 **８．６점**입니다.', 9],
+    ['10점 만점에 8.6점', 9], ['최종 점수: 8.6 / 10', 9],
+    ['2 examples were missing, but I would give it an 8.6 out of 10.', 9],
+    ['내용 6점, 표현 9점. 최종 점수는 7.5점입니다.', 8],
+    ['정확도 2점, 총점: 8.5점', 9], ['Score: 84%', 8], ['Grade: 17/20', 9],
+    ['5점 만점에 4.5점', 9], ['{"score":6, "final_score":8.6}', 9],
+    ['I would rate this an 8.6.', 9], ['답변은 8.6입니다.', 9], ['First guess: 6. Final: 7.5.', 8],
+  ]) assert.equal(widgetReviewScore(reply(text)), score, text);
+});
+
+test('a failed generation, an incidental number or an ambiguous score does not become a grade', () => {
+  for (const text of [
+    '-0.2', '10.4', 'false', 'null', '{"score":""}', '{"confidence":0.9}', '{"error":"try again in 2 seconds"}',
+    '응답을 받을 수 없습니다', '답변에 예시가 2개 있습니다.', 'Question 2', 'Confidence: 90%', '8~9점', '7점 또는 9점',
+    'Score: 3/0', '7/10 or 9/10', 'Score: 6, score: 9', '점수: 11/10',
+  ]) assert.equal(widgetReviewScore(reply(text)), null, text);
+  for (const reason of ['SAFETY', 'MAX_TOKENS']) assert.equal(widgetReviewScore(reply('8.6', reason)), null);
+  assert.equal(widgetReviewScore({}), null);
+  const parts = [{ thought: true, text: 'Maybe 4/10.' }, { text: '8.' }, { text: '6' }];
+  assert.equal(widgetReviewScore({ candidates: [{ finishReason: 'STOP', content: { parts } }] }), 9);
+  assert.equal(widgetReviewScore({ candidates: [{ finishReason: 'STOP', content: { parts: parts.slice(0, 1) } }] }), null);
 });
 
 test('the scoring endpoint authenticates, checks quota before grading, and returns the score alone', async t => {
@@ -51,6 +72,7 @@ test('the scoring endpoint authenticates, checks quota before grading, and retur
   const { default: route } = await import('../../../api/gemini.js');
   let quota = false;
   let calls = 0;
+  let modelText = '뜻은 맞고 세부 2개를 생략했습니다. 최종 점수는 8.6점입니다.';
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url.endsWith('/auth/v1/user')) return Response.json({ id: 'demo' });
     if (url.endsWith('/rpc/consume_api_quota')) {
@@ -59,7 +81,7 @@ test('the scoring endpoint authenticates, checks quota before grading, and retur
     }
     assert.match(url, /:generateContent$/);
     calls += 1;
-    return Response.json(answer(8));
+    return Response.json(reply(modelText));
   });
   const response = {
     status(code) { this.statusCode = code; return this; },
@@ -77,7 +99,7 @@ test('the scoring endpoint authenticates, checks quota before grading, and retur
   quota = true;
   await route(req, response);
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body, { score: 8 });
+  assert.deepEqual(response.body, { score: 9 });
   assert.equal(calls, 1);
   req.body.transcript = card.expectedMeaning;
   await route(req, response);
@@ -90,4 +112,10 @@ test('the scoring endpoint authenticates, checks quota before grading, and retur
   await route(req, response);
   assert.deepEqual(response.body, { score: 10 });
   assert.equal(calls, 1, 'exact echoes do not go to the model');
+  req.body = { task: 'widget-review-score', ...card };
+  modelText = '점수를 판정할 수 없습니다.';
+  await route(req, response);
+  assert.equal(response.statusCode, 502);
+  assert.equal(response.body.score, undefined);
+  assert.equal(calls, 2, 'a missing score does not trigger another paid generation');
 });
