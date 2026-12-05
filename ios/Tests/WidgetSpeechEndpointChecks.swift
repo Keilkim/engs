@@ -50,6 +50,24 @@ struct WidgetSpeechEndpointChecks {
         precondition(finished())
         precondition(detector.shouldFinish(now: 25, startedAt: 0, lastTranscript: 24.9))
 
+        // Only a pause after a sufficiently audible answer reveals the widget's manual Send.
+        detector = WidgetSpeechEndpoint()
+        now = 0
+        feed(-63, frames: 55)
+        feed(-50, frames: 12) // quiet nearby speech
+        feed(-20, frames: 1)  // short transient
+        feed(-63, frames: 30)
+        precondition(detector.remainingSendDelay(at: now) == nil)
+        feed(-27, frames: 8)
+        feed(-63, frames: 18)
+        precondition(detector.remainingSendDelay(at: now)! > 0)
+        feed(-29, frames: 6) // continuing the answer restarts the half second
+        let endOfAnswer = now
+        feed(-53, frames: 24) // faint background sound doesn't restart it
+        precondition(detector.remainingSendDelay(at: endOfAnswer + 0.49)! > 0)
+        precondition(detector.remainingSendDelay(at: endOfAnswer + 0.5) == 0)
+        precondition(!finished()) // The button is available while the microphone still listens.
+
         // The same final text and Send tap may arrive in either order.
         var phase = WidgetSpeechPhase.listening
         precondition(phase.receiveFinal() == .holdFinal && phase == .readyToSend)

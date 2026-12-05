@@ -88,7 +88,7 @@ final class WidgetVoiceBackground {
                     if capture.expireDraftIfNeeded() {
                         publish(.failed, current, capture.errorMessage)
                         await finish()
-                    } else if capture.phase == .readyToSend || (capture.speechDetected && [.listening, .finishing].contains(capture.phase)) {
+                    } else if capture.offersWidgetSend && [.listening, .finishing, .readyToSend].contains(capture.phase) {
                         await submit(current, attempt: attemptID, waitForGrade: waitForGrade)
                     }
                     return
@@ -193,17 +193,18 @@ final class WidgetVoiceBackground {
                     }
                 }
             }
-            observation = capture.$phase.combineLatest(capture.$speechDetected).dropFirst().sink { [weak self] _, _ in
+            observation = capture.$phase.combineLatest(capture.$offersWidgetSend).dropFirst().sink { [weak self] _, _ in
                 Task { @MainActor in
                     guard let self, self.activeAttempt == attempt, self.grading == nil else { return }
                     switch self.capture.phase {
                     case .listening:
-                        self.show(self.capture.speechDetected ? .speaking : .listening, turn)
+                        self.show(self.capture.offersWidgetSend ? .speaking : .listening, turn)
                     case .finishing:
                         self.holdExecutionTime(turn)
-                        self.show(self.capture.speechDetected ? .finishing : .recognizing, turn)
+                        self.show(self.capture.offersWidgetSend ? .finishing : .recognizing, turn)
                     case .readyToSend:
-                        self.show(.readyToSend, turn)
+                        if self.capture.offersWidgetSend { self.show(.readyToSend, turn) }
+                        else { self.holdExecutionTime(turn) }
                     case .sending:
                         self.show(.sending, turn)
                     case .idle:
@@ -238,7 +239,7 @@ final class WidgetVoiceBackground {
                 }
             }
             if activeAttempt == attempt, capture.phase == .listening {
-                show(capture.speechDetected ? .speaking : .listening, turn)
+                show(capture.offersWidgetSend ? .speaking : .listening, turn)
             }
         } catch {
             if activeAttempt == attempt {

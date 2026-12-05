@@ -15,6 +15,7 @@ final class WidgetSpeechCapture: ObservableObject {
     @Published private(set) var levels = Array(repeating: CGFloat.zero, count: 15)
     @Published private(set) var transcript = ""
     @Published private(set) var speechDetected = false
+    @Published private(set) var offersWidgetSend = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var needsSettings = false
 
@@ -67,6 +68,7 @@ final class WidgetSpeechCapture: ObservableObject {
         self.onFinal = onFinal
         transcript = ""
         speechDetected = false
+        offersWidgetSend = false
         errorMessage = nil
         needsSettings = false
         phase = .preparing
@@ -197,7 +199,7 @@ final class WidgetSpeechCapture: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.attempt == id, self.phase == .listening else { return }
-                self.updateLevels()
+                self.updateLevels(forWidget: allowBackground)
             }
         }
         prepareNextAnswer()
@@ -222,6 +224,19 @@ final class WidgetSpeechCapture: ObservableObject {
                         switch self.phase.receiveFinal() {
                         case .deliverFinal: self.deliver()
                         case .holdFinal:
+                            if allowBackground && !self.offersWidgetSend {
+                                guard let delay = self.microphone.activity.endpoint.remainingSendDelay(at: ProcessInfo.processInfo.systemUptime) else {
+                                    self.fail("말소리가 작았어요. 조금 더 크게 말해 주세요.")
+                                    return
+                                }
+                                // Recognition can finalize before half a second of silence.
+                                // Reveal Send at the same deadline even after input has closed.
+                                Task { @MainActor [weak self] in
+                                    if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+                                    guard let self, self.attempt == id, self.phase == .readyToSend else { return }
+                                    self.offersWidgetSend = true
+                                }
+                            }
                             self.closeInput()
                             self.draftDeadline = Date().addingTimeInterval(VoiceCaptureStatus.draftLifetime)
                             self.timer = Timer.scheduledTimer(withTimeInterval: VoiceCaptureStatus.draftLifetime, repeats: false) { [weak self] _ in
@@ -282,11 +297,14 @@ final class WidgetSpeechCapture: ObservableObject {
         }
     }
 
-    private func updateLevels() {
+    private func updateLevels(forWidget: Bool) {
         let sample = microphone.activity
         levels = Array(levels.dropFirst()) + [sample.level]
         if sample.endpoint.hasVoice && !speechDetected { speechDetected = true }
         let now = ProcessInfo.processInfo.systemUptime
+        if forWidget && !offersWidgetSend && sample.endpoint.remainingSendDelay(at: now) == 0 {
+            offersWidgetSend = true
+        }
         if recording == nil && now - startedAt >= 12 {
             fail("음성 인식 준비가 지연됐어요. 다시 말해 주세요.")
             return
@@ -328,6 +346,7 @@ final class WidgetSpeechCapture: ObservableObject {
         draftDeadline = nil
         closeInput()
         speechDetected = false
+        offersWidgetSend = false
         phase = .idle
     }
 

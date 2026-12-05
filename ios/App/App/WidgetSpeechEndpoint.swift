@@ -5,13 +5,26 @@ struct WidgetSpeechEndpoint {
     private var noiseFloor: Float?
     private var voicedDuration: TimeInterval = 0
     private var lastVoice: TimeInterval?
+    private var clearVoiceDuration: TimeInterval = 0
+    private var lastClearVoice: TimeInterval?
     var hasVoice: Bool { lastVoice != nil }
+
+    // The manual Send button can appear before the turn's longer transcription endpoint.
+    func remainingSendDelay(at now: TimeInterval) -> TimeInterval? {
+        lastClearVoice.map { max(0, $0 + 0.5 - now) }
+    }
 
     mutating func observe(decibels: Float, duration: TimeInterval, now: TimeInterval) {
         let floor = noiseFloor ?? decibels
         // Follow quiet intervals quickly and rises slowly so a spoken word stays above the floor.
         let adaptation = min(1, duration / (decibels < floor ? 0.12 : 2))
         noiseFloor = floor + Float(adaptation) * (decibels - floor)
+        if decibels > max(-48, floor + 8) {
+            clearVoiceDuration += duration
+            if clearVoiceDuration >= 0.05 { lastClearVoice = now }
+        } else {
+            clearVoiceDuration = 0
+        }
         if decibels > max(-58, floor + 7) {
             voicedDuration += duration
             if voicedDuration >= 0.05 { lastVoice = now }
