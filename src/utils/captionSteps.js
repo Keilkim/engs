@@ -21,6 +21,16 @@ export function segmentIndexAt(segments, time) {
   return found;
 }
 
+/** Schedule an actual player sample at the next caption boundary, even at 0.5×. */
+export function nextCaptionPollMs(segments, time, rate) {
+  if (!segments?.length || !Number.isFinite(time) || !(rate > 0)) return 200;
+  const index = segmentIndexAt(segments, time);
+  const end = segments[index]?.end;
+  const next = segments[index + 1]?.start ?? Infinity;
+  const boundary = Math.min(end > time ? end : Infinity, next);
+  return Math.max(16, Math.min(200, Math.ceil((boundary - time) * 1000 / rate)));
+}
+
 // Past this far into a line, "previous" first goes back to its own start (as a
 // player's previous-track button does), so the line can be heard again.
 export const RESTART_GRACE_SEC = 2;

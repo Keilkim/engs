@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { segmentIndexAt, lineStepTime, followAfterView, RESTART_GRACE_SEC } from './captionSteps.js';
+import { nextCaptionPollMs, segmentIndexAt, lineStepTime, followAfterView, RESTART_GRACE_SEC } from './captionSteps.js';
 
 const rows = [{ start: 1, end: 4 }, { start: 5, end: 9 }, { start: 9, end: 14 }];
 
@@ -38,4 +38,13 @@ test('followAfterView: follows again only after the line left the view and came 
   state = followAfterView(state, true);
   assert.deepEqual(state, { paused: false, away: false });
   assert.deepEqual(followAfterView({ paused: false, away: true }, false), { paused: false, away: false });
+});
+
+test('the player samples real sentence starts and ends at the active playback rate', () => {
+  const lines = [{ start: 1, end: 2 }, { start: 4, end: 5 }];
+  assert.equal(nextCaptionPollMs(lines, 0.875, 1), 125);
+  assert.equal(nextCaptionPollMs(lines, 1.9375, 0.5), 125);
+  assert.equal(nextCaptionPollMs(lines, 3.999, 1), 16);
+  assert.equal(nextCaptionPollMs(lines, 2.5, 1), 200);
+  assert.equal(nextCaptionPollMs([], 0, 1), 200);
 });

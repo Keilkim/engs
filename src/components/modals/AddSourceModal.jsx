@@ -11,6 +11,7 @@ import { SkeletonImage } from '../Skeleton';
 import { userFacingMessage } from '../../i18n/userMessage';
 import { apiFetch } from '../../services/apiFetch';
 import { readBlobAsDataURL } from '../../utils/abort';
+import TranscriptionProgress from './TranscriptionProgress';
 import { createImportTask } from './importTask';
 import { indexSource } from '../../services/search';
 import { captureSessionScope, assertSessionScope } from '../../services/sessionScope';
@@ -482,11 +483,11 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     if (!confirmed || seq !== linkSeqRef.current) return;
 
     await runImport(async (task, report) => {
-      report({ step: 'transcribe' });
+      if (instagram) report({ step: 'instagram' });
       let result;
       try {
         result = instagram ? await transcribeInstagram(media.canonicalUrl, task.signal, task.sessionScope) : await transcribeYouTubeCaptions(
-          youtubePreview.videoId, 'en', () => report({ step: 'transcribe' }), videoDuration, task.signal, task.sessionScope
+          youtubePreview.videoId, 'en', report, videoDuration, task.signal, task.sessionScope
         );
       } catch (err) {
         task.signal.throwIfAborted();
@@ -616,17 +617,23 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
           {loading && (() => {
             const { label, percent } = formatStep(loadingStatus);
             return (
-              <div className="prepare-progress" role="status" aria-live="polite">
-                <div className="prepare-progress-bar">
-                  <div
-                    className={`prepare-progress-fill${percent == null ? ' indeterminate' : ''}`}
-                    style={percent != null ? { width: `${percent}%` } : undefined}
-                  />
-                </div>
-                <div className="prepare-progress-label">
-                  <span>{label}</span>
-                  {percent != null && <span>{percent}%</span>}
-                </div>
+              <div className="prepare-progress">
+                {loadingKind === 'transcribe' && !cancelling ? (
+                  <TranscriptionProgress progress={loadingStatus} />
+                ) : (
+                  <>
+                    <div className="prepare-progress-bar">
+                      <div
+                        className={`prepare-progress-fill${percent == null ? ' indeterminate' : ''}`}
+                        style={percent != null ? { width: `${percent}%` } : undefined}
+                      />
+                    </div>
+                    <div className="prepare-progress-label" role="status">
+                      <span>{label}</span>
+                      {percent != null && <span>{percent}%</span>}
+                    </div>
+                  </>
+                )}
                 <button type="button" className="prepare-cancel-button" onClick={() => cancelImport()} disabled={cancelling}>
                   {cancelling ? '취소하는 중…' : '작업 취소'}
                 </button>
@@ -716,7 +723,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                       {captionStatus === 'loading' && '자막 확인 중…'}
                       {captionStatus === 'found' && `자막 ${videoCaptions?.segments?.length}줄을 찾았어요`}
                       {captionStatus === 'not_found' && '가져올 수 있는 자막 없음'}
-                      {captionStatus === 'error' && '자막을 불러오지 못했어요'}
+                      {captionStatus === 'error' && (loadingKind === 'transcribe' ? '음성 인식으로 새 자막을 만드는 중이에요' : '자막을 불러오지 못했어요')}
                     </p>
                   </div>
                 </div>

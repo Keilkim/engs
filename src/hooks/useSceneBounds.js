@@ -36,7 +36,7 @@ export default function useSceneBounds({ sourceId, segmentIndex, fallbackStart, 
       try {
         const captions = await getSourceCaptions(sourceId);
         if (cancelled) return;
-        const seg = captions?.segments?.[segmentIndex];
+        const seg = (captions?.originalSegments ?? captions?.segments)?.[segmentIndex];
         if (seg && typeof seg.start === 'number') {
           setResolved({
             start: seg.start,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { readPublicVideoCaptions } from './publicVideoCaptions.js';
 
-const input = { videoId: 'jNQXAC9IVRw', duration: 416, language: 'en' };
+const input = { videoId: 'jNQXAC9IVRw', duration: 80, language: 'en' };
 const cue = { start: 1.2, end: 2.6, text: 'Hello.' };
 const reply = (cues, reason = 'STOP', modality = 'VIDEO') => ({
   usageMetadata: { promptTokensDetails: [{ modality, tokenCount: 100 }] },
@@ -18,9 +18,9 @@ test('public video captions use the original timeline and keep sentence timing s
     clips.push(part.videoMetadata);
     return reply([cue]);
   } });
-  assert.deepEqual(clips, [{ startOffset: '0s', endOffset: '300s' }, { startOffset: '300s', endOffset: '416s' }]);
+  assert.deepEqual(clips, [{ startOffset: '0s', endOffset: '45s' }, { startOffset: '45s', endOffset: '80s' }]);
   assert.equal(result.source, 'gemini');
-  assert.deepEqual(result.segments, [{ id: 0, ...cue }, { id: 1, start: 301.2, end: 302.6, text: 'Hello.' }]);
+  assert.deepEqual(result.segments, [{ id: 0, ...cue }, { id: 1, start: 46.2, end: 47.6, text: 'Hello.' }]);
 });
 
 test('unusable output splits only the affected clip and preserves the original timeline', async () => {
@@ -33,9 +33,27 @@ test('unusable output splits only the affected clip and preserves the original t
       clips.push([startOffset, endOffset]);
       return clips.length === 2 ? failed : reply([cue]);
     } });
-    assert.deepEqual(clips, [['0s', '300s'], ['300s', '416s'], ['300s', '358s'], ['358s', '416s']]);
-    assert.deepEqual(result.segments.map(s => [s.id, s.start]), [[0, 1.2], [1, 301.2], [2, 359.2]]);
+    assert.deepEqual(clips, [['0s', '45s'], ['45s', '80s'], ['45s', '62s'], ['62s', '80s']]);
+    assert.deepEqual(result.segments.map(s => [s.id, s.start]), [[0, 1.2], [1, 46.2], [2, 63.2]]);
   }
+});
+
+test('minute-crossing timestamps come from real clip offsets and progress counts only validated media', async () => {
+  const updates = [];
+  let calls = 0;
+  const result = await readPublicVideoCaptions({ ...input, duration: 110, onProgress: event => updates.push(event),
+    generate: async () => {
+      calls++;
+      if (calls === 2) return reply([cue], 'MAX_TOKENS');
+      if (calls === 4) return reply([{ ...cue, start: 3.18, end: 4 }]);
+      return reply([cue]);
+    } });
+  assert.deepEqual(updates.map(e => [e.done, e.end]), [[0,45], [45,90], [45,67], [67,90], [90,110], [110,110]]);
+  assert.ok(updates.slice(0, -1).every(e => e.end - e.done < 60 && e.total === 110));
+  assert.equal(updates[0].estimatedFinishAt, null);
+  assert.ok(Number.isFinite(updates[1].estimatedFinishAt));
+  assert.equal(result.segments[2].start, 70.18);
+  assert.equal(result.timingVersion, 2);
 });
 
 test('a refusal, ungrounded clip or repeated invalid timing never returns partial captions', async () => {
@@ -72,7 +90,7 @@ test('a silent clip is allowed, and cancelling a request prevents subsequent vid
   const controller = new AbortController();
   let calls = 0;
   const result = await readPublicVideoCaptions({ ...input, generate: async () => reply(++calls === 1 ? [] : [cue]) });
-  assert.equal(result.segments[0].start, 301.2);
+  assert.equal(result.segments[0].start, 46.2);
   calls = 0;
   await assert.rejects(readPublicVideoCaptions({ ...input, signal: controller.signal, generate: async () => {
     calls++; controller.abort(); return reply([cue]);

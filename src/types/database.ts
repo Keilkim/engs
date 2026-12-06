@@ -60,6 +60,10 @@ export interface WhisperTimings {
 }
 
 export interface CaptionsData {
+  duration?: number;
+  timingVersion?: number;
+  // Older word bookmarks can reference rows by index without explicit scene bounds.
+  originalSegments?: CaptionSegment[];
   segments: CaptionSegment[];
   language: string;
   source: 'youtube' | 'whisper' | 'gemini' | 'manual';

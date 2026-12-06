@@ -20,6 +20,7 @@ export default function CaptionDisplay({
   isPlaying,
   clockRate,
   scrubbing = false,
+  sentenceTiming = false,
   onSeek,
   onWordLongPress,
   onLineLongPress,
@@ -217,12 +218,13 @@ export default function CaptionDisplay({
         onBlur={handleBlur}
       >
         {segments.map((segment, index) => {
-          const active = isActiveIndex(index);
+          const active = isActiveIndex(index) && (!sentenceTiming || currentTime < segment.end);
           const focused = !!focus && active && segment.start <= focus.time && focus.time < segment.end;
           return (
           <CaptionLine
             key={segment.id ?? index}
             segment={segment}
+            sentenceTiming={sentenceTiming}
             index={index}
             isActive={active}
             isPlaying={isPlaying}

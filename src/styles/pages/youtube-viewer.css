@@ -1048,3 +1048,13 @@
   font-size: 16px;
   cursor: pointer;
 }
+
+.caption-repair { padding: 4px 12px; }
+.caption-repair button {
+  min-height: 40px;
+  padding: 4px 12px;
+  color: var(--color-text);
+  background: var(--color-base-sub);
+  border-radius: var(--radius-sm);
+}
+.caption-repair [role="alert"] { color: var(--color-error); }

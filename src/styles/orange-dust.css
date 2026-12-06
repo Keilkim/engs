@@ -364,6 +364,7 @@ button:not(:disabled):active { transform: scale(.98); }
   .shelf-card:hover { transform: translateY(-3px); }
 }
 .prepare-cancel-button { display: block; min-height: 44px; margin: 12px auto 0; padding: 8px 18px; border: 1px solid var(--color-text-sub); border-radius: 12px; color: var(--color-text); }
+.transcription-detail { margin-top: 4px; font-size: var(--font-caption); color: var(--color-text-sub); font-variant-numeric: tabular-nums; }
 .prepare-progress-bar { background: color-mix(in srgb, var(--color-text) 10%, transparent); }
 
 /* Add-source dialog: the link preview and its secondary actions, themed by tokens. */

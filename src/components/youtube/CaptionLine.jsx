@@ -31,6 +31,7 @@ const normalizeToken = (s) => (s || '').toLowerCase().replace(/[^a-z0-9']/g, '')
  */
 function CaptionLine({
   segment,
+  sentenceTiming,
   index,
   isActive,
   isPlaying,
@@ -61,7 +62,7 @@ function CaptionLine({
   // This is the single source of truth for both seeking and highlighting, so
   // it MUST stay index-aligned with renderWords() below.
   const wordTimings = useMemo(() => {
-    if (!segment?.text) return [];
+    if (!segment?.text || (sentenceTiming && !segment.words?.length)) return [];
 
     // Rendered words = whitespace-split tokens with surrounding punctuation
     // removed and empty (punctuation-only) tokens dropped.
@@ -113,7 +114,7 @@ function CaptionLine({
       );
     }
     return timings;
-  }, [segment]);
+  }, [segment, sentenceTiming]);
 
   // Find which word is currently active based on currentTime
   const wordIndexAt = useCallback((t) => {
@@ -129,7 +130,7 @@ function CaptionLine({
 
   // Between clock polls, follow speech on display frames: t + elapsed * rate,
   // capped, restarted from every new sample (a seek is a new sample too).
-  const projecting = isActive && isPlaying && clockRate > 0 && currentTime !== undefined;
+  const projecting = wordTimings.length > 0 && isActive && isPlaying && clockRate > 0 && currentTime !== undefined;
   useEffect(() => {
     if (!projecting) return undefined;
     const base = currentTime;
@@ -202,7 +203,7 @@ function CaptionLine({
         if (word) {
           // Word long-press → vocab search
           const wIdx = touchStateRef.current.wordIndex;
-          const timestamp = wordTimings[wIdx]?.start;
+          const timestamp = wordTimings[wIdx]?.start ?? segment.start;
           onWordLongPress?.(word, target.getBoundingClientRect(), index, wIdx, timestamp, target);
         } else {
           // Line long-press (non-word area) → grammar search

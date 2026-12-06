@@ -320,9 +320,10 @@ export async function getSavedYouTubeCaptions(videoId: string, lang = 'en') {
     .abortSignal(AbortSignal.any([scope.signal, AbortSignal.timeout(2500)])).maybeSingle();
   assertSessionScope(scope);
   if (error || !data?.captions_data?.segments?.length) return null;
+  const { originalSegments: _bookmarkedRows, ...currentCaptions } = data.captions_data;
   return {
-    ...data.captions_data,
-    durationSec: data.youtube_data?.duration || 0,
+    ...currentCaptions,
+    durationSec: data.youtube_data?.duration || currentCaptions.duration || 0,
     channelId: data.youtube_data?.channel_id || null,
   };
 }
@@ -384,7 +385,7 @@ export async function attachWhisperTimings(
     },
   };
   // The YouTube viewer replaces its source with this row, so ask for all of it.
-  const row = await updateSource(String(id), { captions_data: merged }, undefined, '*');
+  const row = await updateSource(String(id), { captions_data: merged }, undefined, '*', base);
   return row;
 }
 
@@ -491,7 +492,7 @@ export function sourceStoragePaths(
 
 // `columns` is what the caller reads back (default just the id): a pin toggle must
 // not download the row's pages, OCR and captions.
-export async function updateSource(id: string, updates: Partial<Source>, signal?: AbortSignal, columns = 'id') {
+export async function updateSource(id: string, updates: Partial<Source>, signal?: AbortSignal, columns = 'id', expectedCaptions?: CaptionsData) {
   const scope = await captureSessionScope();
   signal?.throwIfAborted();
   assertSessionScope(scope);
@@ -513,17 +514,22 @@ export async function updateSource(id: string, updates: Partial<Source>, signal?
     previousThumbnail = (before as { thumbnail?: string | null } | null)?.thumbnail ?? null;
   }
   invalidateSourceCaptions(id);
-  const { data, error } = await supabase
-    .from('sources')
-    .update(updates)
-    .eq('id', id)
-    .eq('user_id', scope.userId)
+  let query = supabase.from('sources').update(updates).eq('id', id).eq('user_id', scope.userId);
+  if (expectedCaptions) {
+    // A repair and a word-timing upgrade can finish in different tabs.
+    const version = expectedCaptions.timingVersion;
+    query = version == null ? query.is('captions_data->>timingVersion', null) : query.eq('captions_data->>timingVersion', String(version));
+    const upgradedAt = expectedCaptions.whisper?.createdAt;
+    query = upgradedAt ? query.eq('captions_data->whisper->>createdAt', upgradedAt) : query.is('captions_data->whisper->>createdAt', null);
+  }
+  const { data, error } = await query
     .select(columns)
     .abortSignal(abortSignal)
     .single();
 
   signal?.throwIfAborted();
   assertSessionScope(scope);
+  if (expectedCaptions && error?.code === 'PGRST116') throw new Error('저장된 자막이 변경됐어요. 영상을 다시 열어 주세요.');
   if (error) throw error;
   invalidateSourceCaptions(id);
   dropListing();

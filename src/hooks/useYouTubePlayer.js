@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { nextCaptionPollMs } from '../utils/captionSteps';
 
 const PLAYER_STATES = {
   UNSTARTED: -1,
@@ -11,9 +12,8 @@ const PLAYER_STATES = {
 
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1.0];
 
-export function useYouTubePlayer() {
+export function useYouTubePlayer(sentenceCues) {
   const playerRef = useRef(null);
-  const intervalRef = useRef(null);
 
   const [isReady, setIsReady] = useState(false);
   const [playerState, setPlayerState] = useState(PLAYER_STATES.UNSTARTED);
@@ -27,31 +27,18 @@ export function useYouTubePlayer() {
   const pendingSeekRef = useRef(null); // For seeking from UNSTARTED state
 
   useEffect(() => {
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (playerState === PLAYER_STATES.PLAYING) {
-      // 200ms is smooth enough for line/word highlighting while cutting the
-      // per-tick work (and battery cost) by ~4x versus the old 50ms poll.
-      intervalRef.current = setInterval(() => {
-        if (playerRef.current) {
-          setCurrentTime(playerRef.current.getCurrentTime());
-        }
-      }, 200);
-    } else {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+    if (playerState !== PLAYER_STATES.PLAYING) return;
+    let timer;
+    function sample() {
+      const time = playerRef.current?.getCurrentTime();
+      if (Number.isFinite(time)) setCurrentTime(time);
+      // Read the player's actual clock again when a sentence starts or ends.
+      // Away from a boundary, keep the normal low-frequency polling.
+      timer = setTimeout(sample, nextCaptionPollMs(sentenceCues, time, playbackRate));
     }
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [playerState]);
+    sample();
+    return () => clearTimeout(timer);
+  }, [playerState, sentenceCues, playbackRate]);
 
   const onReady = useCallback((event) => {
     playerRef.current = event.target;

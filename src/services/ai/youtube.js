@@ -123,17 +123,21 @@ export async function transcribeYouTubeWithWhisper(videoId, language = 'en', onP
 // Import needs timed lines. The viewer's separate word-timing upgrade still
 // requires Whisper's aligned words and calls the original function directly.
 export async function transcribeYouTubeCaptions(videoId, language, onProgress, durationSec, signal, sessionScope) {
+  onProgress?.({ step: 'railway' });
   try {
-    return await transcribeYouTubeWithWhisper(videoId, language, onProgress, durationSec, signal, { sessionScope, allowPublicVideo: true });
+    return await transcribeYouTubeWithWhisper(videoId, language, undefined, durationSec, signal, { sessionScope, allowPublicVideo: true });
   } catch (err) {
     signal?.throwIfAborted();
     if (err.code !== 'YOUTUBE_BOT_BLOCKED') throw err;
-    onProgress?.('공개 영상에서 자막 만드는 중…');
-    return readPublicVideoCaptions({
-      videoId, language, duration: err.durationSec || durationSec, signal,
-      generate: body => fetchGemini(body, { signal, sessionScope }),
-    });
+    return transcribePublicYouTubeCaptions(videoId, language, onProgress, err.durationSec || durationSec, signal, sessionScope);
   }
+}
+
+export function transcribePublicYouTubeCaptions(videoId, language, onProgress, duration, signal, sessionScope) {
+  return readPublicVideoCaptions({
+    videoId, language, duration, signal, onProgress,
+    generate: body => fetchGemini(body, { signal, sessionScope }),
+  });
 }
 
 /**

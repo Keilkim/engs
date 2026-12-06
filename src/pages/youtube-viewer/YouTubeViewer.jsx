@@ -14,6 +14,8 @@ import { formatTime } from '../../services/ai/youtube';
 import { useChat } from '../../hooks';
 import { getSetting, setSetting, SETTINGS_KEYS } from '../../services/settings';
 import { LANG_CODES, buildCaptionContext } from '../../services/ai';
+import GeminiCaptionRepair from '../../components/youtube/GeminiCaptionRepair';
+import { GEMINI_TIMING_VERSION } from '../../services/ai/publicVideoCaptions';
 import CaptionDisplay from '../../components/youtube/CaptionDisplay';
 import WordQuickMenu from '../../components/modals/WordQuickMenu';
 import { useUndoableDelete, withoutRow, withRow } from '../../components/modals/useUndoableDelete';
@@ -263,7 +265,8 @@ function VideoSourceViewer({ id }) {
     };
   }, [isDragging, effectiveLayout]);
 
-  const player = useYouTubePlayer();
+  const isGemini = source?.captions_data?.source === 'gemini';
+  const player = useYouTubePlayer(isGemini ? source.captions_data.segments : undefined);
   const readingBookmark = useReadingBookmark(id);
   // The automatically remembered playback spot; the bookmark stays an explicit mark.
   const remembered = useReadingPosition(id);
@@ -496,7 +499,7 @@ function VideoSourceViewer({ id }) {
   // once on pause or the end. Declared before the restore below, so the commit that
   // restores never records the not-yet-moved start.
   const { note: notePosition, flush: flushPosition } = remembered;
-  const videoDuration = player.duration || source?.youtube_data?.duration || 0;
+  const videoDuration = player.duration || source?.youtube_data?.duration || source?.captions_data?.duration || 0;
   useEffect(() => {
     if (restoredBookmarkFor.current !== id) return;
     notePosition({ kind: 'video', time: displayTime, ...(videoDuration > 0 && { duration: videoDuration }) });
@@ -896,6 +899,9 @@ function VideoSourceViewer({ id }) {
           />
         )}
 
+        {isGemini && (source.captions_data.timingVersion ?? 0) < GEMINI_TIMING_VERSION && videoDuration > 0 &&
+          <GeminiCaptionRepair source={source} duration={videoDuration} onSaved={setSource} />}
+
         <div className="captions-container">
           {captionHint.shown && (
             <FirstHint
@@ -908,8 +914,9 @@ function VideoSourceViewer({ id }) {
             // Remount on source change, row-mode toggle, AND a mid-session
             // upgrade flipping chunks on (useChunks), so the index-keyed
             // caption-translation state starts clean and never serves a wrong row.
-            key={`${id}:${rowMode}:${useChunks}`}
+            key={`${id}:${rowMode}:${useChunks}:${source.captions_data?.timingVersion || 0}`}
             segments={rows}
+            sentenceTiming={isGemini && !useChunks}
             currentTime={displayTime}
             isPlaying={displayIsPlaying}
             // Normal mode's clock is a 200ms poll, so the word highlight

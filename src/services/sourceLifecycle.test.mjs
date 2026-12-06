@@ -25,6 +25,8 @@ function query(table) {
   let execution;
   const matches = row => descriptor.filters.every(([kind, column, value]) => {
     if (column === 'youtube_data->>video_id') return row.youtube_data?.video_id === value;
+    if (column === 'captions_data->>timingVersion') return (row.captions_data?.timingVersion?.toString() ?? null) === value;
+    if (column === 'captions_data->whisper->>createdAt') return (row.captions_data?.whisper?.createdAt ?? null) === value;
     if (column === 'captions_data->>language') return row.captions_data?.language === value;
     if (kind === 'not' && column === 'captions_data->segments->0') return row.captions_data?.segments?.[0] != null;
     if (kind === 'in') return value.some(item => String(row[column]) === String(item));
@@ -55,6 +57,7 @@ function query(table) {
       await fixture.holdCaptions.promise;
     }
     if (fixture.afterQuery) await fixture.afterQuery(descriptor);
+    if (descriptor.operation === 'update' && descriptor.requireOne && !rows.length) return { data: null, error: { code: 'PGRST116' } };
     const data = descriptor.operation === 'update' ? structuredClone(rows) : snapshot;
     return { data: descriptor.single ? data[0] || null : data, error: null };
   }
@@ -72,7 +75,7 @@ function query(table) {
     limit(value) { descriptor.limit = value; return this; },
     range(from, to) { descriptor.range = [from, to]; return this; },
     abortSignal() { return this; }, // emulate a late transport result even after cancellation
-    single() { descriptor.single = true; return run(); },
+    single() { descriptor.single = true; descriptor.requireOne = true; return run(); },
     maybeSingle() { descriptor.single = true; return run(); },
     then(resolve, reject) { return run().then(resolve, reject); },
   };
@@ -267,6 +270,18 @@ test('late captions from a previous account are rejected and cannot replace the 
   await rejected;
   assert.equal((await getSourceCaptions(1)).segments[0].text, 'new account');
   assert.equal(captionReads(f).length, 2);
+});
+
+test('a completed caption repair cannot overwrite a newer transcript and reimports only reuse current rows', async () => {
+  const before = { source: 'gemini', language: 'en', segments: [{ start: 110, end: 112, text: 'Hello' }] };
+  const newer = { ...before, timingVersion: 2, segments: [{ start: 70, end: 72, text: 'Hello' }], originalSegments: before.segments };
+  const f = fixture([source(1, { type: 'youtube', youtube_data: { video_id: 'jNQXAC9IVRw' }, captions_data: before })]);
+  await updateSource('1', { captions_data: newer }, undefined, '*', before);
+  await assert.rejects(updateSource('1', { captions_data: before }, undefined, '*', before), /자막이 변경/);
+  assert.deepEqual(f.tables.sources[0].captions_data, newer);
+  const copied = await getSavedYouTubeCaptions('jNQXAC9IVRw');
+  assert.deepEqual(copied.segments, newer.segments);
+  assert.equal(copied.originalSegments, undefined);
 });
 
 test('a source update invalidates an in-flight old caption response', async () => {
