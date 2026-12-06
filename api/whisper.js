@@ -8,6 +8,7 @@
 
 import { handleCors, requireUser, consumeQuota, QUOTAS, VIDEO_ID_RE, LANG_RE } from './_lib/security.js';
 import { getInnertubePlayer } from './_lib/innertube.js';
+import { buildGeminiRequest } from './_lib/gemini.js';
 
 export const config = {
   maxDuration: 300, // best-effort; Hobby plans cap at 60s (see notes to user)
@@ -42,11 +43,12 @@ export default async function handler(req, res) {
   // Railway verifies the same Supabase session, so forward the caller's token.
   const auth = `Bearer ${user.token}`;
 
+  let duration = 0;
   try {
     // Duration source, most reliable first: caller → Railway (yt-dlp, works even
     // on bot-gated videos where InnerTube returns nothing) → InnerTube.
     const claimed = Number(durationSec);
-    const duration = (Number.isFinite(claimed) && claimed > 0 ? claimed : 0)
+    duration = (Number.isFinite(claimed) && claimed > 0 ? claimed : 0)
       || (await getRailwayDuration(RAILWAY, videoId, auth).catch(() => 0))
       || (await getDuration(videoId).catch(() => 0));
 
@@ -106,7 +108,16 @@ export default async function handler(req, res) {
     segments.forEach((s, i) => { s.id = i; });
     res.status(200).json({ segments, language, source: 'whisper', duration });
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message, code: err.code });
+    if (err.code === 'YOUTUBE_BOT_BLOCKED' && !duration && req.body?.allowPublicVideo === true && process.env.GOOGLE_API_KEY && !res.destroyed) {
+      duration = await publicVideoWindowLength(videoId).catch(() => 0);
+      if (duration > MAX_DURATION_SEC) {
+        return res.status(413).json({ error: `영상이 너무 길어요 (최대 ${Math.floor(MAX_DURATION_SEC / 60)}분)` });
+      }
+    }
+    res.status(err.status || 500).json({
+      error: err.message, code: err.code,
+      ...(err.code === 'YOUTUBE_BOT_BLOCKED' && duration > 0 && { durationSec: duration }),
+    });
   }
 }
 
@@ -204,4 +215,17 @@ async function getRailwayDuration(railway, videoId, auth) {
 async function getDuration(videoId) {
   const d = await getInnertubePlayer(videoId);
   return Number(d?.videoDetails?.lengthSeconds) || 0;
+}
+
+// When neither the caption service nor Railway can read the duration, measure
+// the audio input before choosing clip boundaries. Google's video API tokenizes
+// audio at 32 tokens/second; round the final window up to include the last cue.
+async function publicVideoWindowLength(videoId) {
+  const part = { fileData: { fileUri: 'https://www.youtube.com/watch?v=' + videoId, mimeType: 'video/mp4' } };
+  const request = buildGeminiRequest({ contents: [{ parts: [part] }] }, 'countTokens');
+  const response = await fetch(request.url, { ...request.init, signal: AbortSignal.timeout(12000) });
+  if (!response.ok) return 0;
+  const data = await response.json();
+  const audio = data.promptTokensDetails?.find(item => item.modality === 'AUDIO');
+  return Number.isFinite(audio?.tokenCount) && audio.tokenCount > 0 ? Math.ceil(audio.tokenCount / 32) : 0;
 }

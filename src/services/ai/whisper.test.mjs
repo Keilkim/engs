@@ -15,11 +15,18 @@ function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-async function request(t, { durationSec = 30, audioError, failStart = 0, quota = true } = {}) {
+async function request(t, { durationSec = 30, audioError, failStart = 0, quota = true, allowPublicVideo = false } = {}) {
   const events = [];
   const token = `test-token-${t.name.replace(/\s/g, '-')}`;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url.endsWith('/auth/v1/user')) return json({ id: 'test-user' });
+    if (url.endsWith('/api/info') || url.includes('youtubei.googleapis.com')) return json({});
+    if (url.endsWith(':countTokens')) {
+      const part = JSON.parse(init.body).contents[0].parts[0];
+      assert.equal(part.fileData.fileUri, 'https://www.youtube.com/watch?v=jNQXAC9IVRw');
+      events.push({ kind: 'count' });
+      return json({ promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 13327 }] });
+    }
     if (url.endsWith('/api/extract-audio')) {
       assert.equal(init.headers.Authorization, `Bearer ${token}`);
       const section = JSON.parse(init.body);
@@ -53,7 +60,7 @@ async function request(t, { durationSec = 30, audioError, failStart = 0, quota =
   await handler({
     method: 'POST',
     headers: { authorization: `Bearer ${token}` },
-    body: { videoId: 'jNQXAC9IVRw', language: 'en', durationSec },
+    body: { videoId: 'jNQXAC9IVRw', language: 'en', durationSec, allowPublicVideo },
   }, res);
   return { res, events };
 }
@@ -68,6 +75,17 @@ test('legacy Railway bot rejection is identified without leaking stderr or charg
   assert.ok(!JSON.stringify(res.body).includes('/private/'));
   assert.deepEqual(events.map((e) => e.kind), ['audio']);
   assert.match(mapWhisperError({ ...res.body, message: res.body.error }), /유튜브.*차단/);
+});
+
+test('only an opted-in blocked import measures an unknown video window, without spending Whisper quota', async t => {
+  const previous = process.env.GOOGLE_API_KEY;
+  process.env.GOOGLE_API_KEY = 'fixture';
+  t.after(() => { if (previous === undefined) delete process.env.GOOGLE_API_KEY; else process.env.GOOGLE_API_KEY = previous; });
+  const { res, events } = await request(t, { durationSec: 0, allowPublicVideo: true, audioError: {
+    status: 502, body: { code: 'YOUTUBE_BOT_BLOCKED' },
+  } });
+  assert.equal(res.body.durationSec, 417);
+  assert.deepEqual(events.map(e => e.kind), ['audio', 'count']);
 });
 
 test('new Railway errors retain their status and code through the Whisper endpoint', async (t) => {

@@ -30,7 +30,7 @@ export interface YouTubeData {
   author_url?: string; // noembed channel URL (backfill material)
   duration?: number;
   has_captions: boolean;
-  caption_source: 'youtube' | 'whisper' | 'manual';
+  caption_source: 'youtube' | 'whisper' | 'gemini' | 'manual';
   thumbnail_url: string;
 }
 
@@ -62,7 +62,7 @@ export interface WhisperTimings {
 export interface CaptionsData {
   segments: CaptionSegment[];
   language: string;
-  source: 'youtube' | 'whisper' | 'manual';
+  source: 'youtube' | 'whisper' | 'gemini' | 'manual';
   whisper?: WhisperTimings;
 }
 

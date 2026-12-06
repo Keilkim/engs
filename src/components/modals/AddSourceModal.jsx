@@ -4,7 +4,7 @@ import { useConfirm } from '../feedback';
 import { createSource, createYouTubeSource, getSavedYouTubeCaptions, uploadFile, deleteSource, removeUploadedFile } from '../../services/source';
 import { convertPdfToImages } from '../../utils/pdfUtils';
 import { makeThumbnailBlob, ocrAllPages, prepareWebCapture, storeThumbnail } from './sourceHelpers';
-import { getYouTubeMetadata, fetchYouTubeCaptions, transcribeYouTubeWithWhisper, isWhisperAvailable, buildWhisperConfirm, mapWhisperError } from '../../services/ai/youtube';
+import { getYouTubeMetadata, fetchYouTubeCaptions, transcribeYouTubeCaptions, isWhisperAvailable, buildWhisperConfirm, mapWhisperError } from '../../services/ai/youtube';
 import { TranslatableText } from '../translatable';
 import { SkeletonImage } from '../Skeleton';
 import { userFacingMessage } from '../../i18n/userMessage';
@@ -92,7 +92,6 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
   const [youtubeCaptions, setYoutubeCaptions] = useState(null);
   const [captionStatus, setCaptionStatus] = useState(''); // '' | 'loading' | 'found' | 'not_found' | 'error'
   const [videoDuration, setVideoDuration] = useState(0); // seconds (for Whisper length guard)
-  const [blockedVideo, setBlockedVideo] = useState(null);
   const [warning, setWarning] = useState('');
   const [titleTouched, setTitleTouched] = useState(false); // user typed the title manually
   const linkSeqRef = useRef(0); // guards against out-of-order link responses
@@ -476,22 +475,25 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
 
     // Cost/time confirmation before kicking off a paid, potentially long transcription.
     // Quote the actual total when the duration is known (captured at preview), else per-minute.
-    const confirmed = await confirm(buildWhisperConfirm(videoDuration));
+    const confirmed = await confirm(buildWhisperConfirm(videoDuration, { allowPublicVideo: true }));
     if (!confirmed) return;
 
     await runImport(async (task, report) => {
       let result;
       try {
-        result = await transcribeYouTubeWithWhisper(
-          youtubePreview.videoId, 'en', () => report({ step: 'transcribe' }), videoDuration, task.signal
+        result = await transcribeYouTubeCaptions(
+          youtubePreview.videoId, 'en', () => report({ step: 'transcribe' }), videoDuration, task.signal, task.sessionScope
         );
       } catch (err) {
         task.signal.throwIfAborted();
-        if (err?.code === 'YOUTUBE_BOT_BLOCKED') setBlockedVideo(youtubePreview.videoId);
         throw new Error(mapWhisperError(err), { cause: err });
       }
       task.signal.throwIfAborted();
       if (!result?.segments.length) throw new Error('이 영상에서 알아들을 수 있는 말소리를 찾지 못했어요.');
+      if (result.duration > 0) {
+        setVideoDuration(result.duration);
+        setYoutubePreview(prev => prev && { ...prev, duration: result.duration });
+      }
       setYoutubeCaptions(result);
       setCaptionStatus('found');
     }, false, 'transcribe');
@@ -525,7 +527,6 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     setYoutubeCaptions(null);
     setCaptionStatus('');
     setVideoDuration(0);
-    setBlockedVideo(null);
     setActiveTab('file');
     kindOverrideRef.current = null;
     forcedTitleRef.current = null;
@@ -734,13 +735,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                         자막 다시 불러오기
                       </button>
                     )}
-                    {youtubePreview && (captionStatus === 'not_found' || captionStatus === 'error') && (
-                      <div className="input-group">
-                        <label htmlFor="caption-file">영어 자막 파일 추가 (SRT)</label>
-                        <input id="caption-file" type="file" accept=".srt" disabled={loading} onChange={handleCaptionFile} />
-                      </div>
-                    )}
-                    {youtubePreview && blockedVideo !== youtubePreview.videoId && (captionStatus === 'not_found' || captionStatus === 'error') && isWhisperAvailable() && (
+                    {youtubePreview && (captionStatus === 'not_found' || captionStatus === 'error') && isWhisperAvailable() && (
                       <>
                         {videoDuration > 25 * 60 && (
                           <p className="file-hint add-source-note">
@@ -766,6 +761,15 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                         ? '저장 중…'
                         : ((captionStatus === 'not_found' || captionStatus === 'error') ? '자막 없이 저장' : '저장')}
                     </button>
+                    {youtubePreview && (captionStatus === 'not_found' || captionStatus === 'error') && (
+                      <details className="file-hint">
+                        <summary>가지고 있는 자막 파일 사용</summary>
+                        <div className="input-group">
+                          <label htmlFor="caption-file">영어 자막 파일 (SRT)</label>
+                          <input id="caption-file" type="file" accept=".srt" disabled={loading} onChange={handleCaptionFile} />
+                        </div>
+                      </details>
+                    )}
                   </>
                 )
               ) : (

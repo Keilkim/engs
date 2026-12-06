@@ -2,6 +2,8 @@
 
 import { apiFetch } from '../apiFetch';
 import { classifyMediaUrl } from '../../lib/mediaUrl.js';
+import { readPublicVideoCaptions } from './publicVideoCaptions.js';
+import { fetchGemini } from './config';
 export { mapWhisperError } from './whisperErrors.js';
 
 /**
@@ -93,7 +95,7 @@ export async function fetchYouTubeCaptions(videoId, lang = 'en') {
  * Full Whisper transcription flow via server-side API route
  * Audio extraction + transcription happens entirely on the server
  */
-export async function transcribeYouTubeWithWhisper(videoId, language = 'en', onProgress, durationSec = 0, signal) {
+export async function transcribeYouTubeWithWhisper(videoId, language = 'en', onProgress, durationSec = 0, signal, { sessionScope, allowPublicVideo = false } = {}) {
   signal?.throwIfAborted();
   onProgress?.(durationSec > 1200 ? '긴 영상을 나눠 음성 인식 중... (시간이 좀 걸려요)' : '오디오 추출 + 음성 인식 중...');
 
@@ -101,8 +103,9 @@ export async function transcribeYouTubeWithWhisper(videoId, language = 'en', onP
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     // durationSec lets the server chunk long videos under Whisper's 25MB limit.
-    body: JSON.stringify({ videoId, language, durationSec }),
+    body: JSON.stringify({ videoId, language, durationSec, ...(allowPublicVideo && { allowPublicVideo: true }) }),
     signal,
+    sessionScope,
   });
 
   if (!response.ok) {
@@ -110,10 +113,27 @@ export async function transcribeYouTubeWithWhisper(videoId, language = 'en', onP
     throw Object.assign(new Error(error.error || 'Whisper transcription failed'), {
       code: error.code,
       status: response.status,
+      durationSec: error.durationSec,
     });
   }
 
   return await response.json();
+}
+
+// Import needs timed lines. The viewer's separate word-timing upgrade still
+// requires Whisper's aligned words and calls the original function directly.
+export async function transcribeYouTubeCaptions(videoId, language, onProgress, durationSec, signal, sessionScope) {
+  try {
+    return await transcribeYouTubeWithWhisper(videoId, language, onProgress, durationSec, signal, { sessionScope, allowPublicVideo: true });
+  } catch (err) {
+    signal?.throwIfAborted();
+    if (err.code !== 'YOUTUBE_BOT_BLOCKED') throw err;
+    onProgress?.('공개 영상에서 자막 만드는 중…');
+    return readPublicVideoCaptions({
+      videoId, language, duration: err.durationSec || durationSec, signal,
+      generate: body => fetchGemini(body, { signal, sessionScope }),
+    });
+  }
 }
 
 /**
@@ -183,14 +203,16 @@ export function calculateWhisperCost(durationSeconds) {
  * the cost/consent wording never drifts between the two. Spending cannot be taken back, which
  * is why this asks first.
  */
-export function buildWhisperConfirm(durationSec) {
+export function buildWhisperConfirm(durationSec, { allowPublicVideo = false } = {}) {
   const cost = durationSec > 0 ? calculateWhisperCost(durationSec) : calculateWhisperCost(60);
   const costLine = durationSec > 0
     ? `비용: 이 영상(약 ${Math.round(durationSec / 60)}분) 약 $${cost.usd.toFixed(2)} (약 ${cost.krw.toLocaleString()}원)`
     : `비용: 영상 1분당 약 $${cost.usd.toFixed(3)} (약 ${cost.krw}원)`;
   return {
     title: '음성 인식으로 자막을 만들까요?',
-    message: `음성 인식(Whisper)은 서버에서 유료 API를 사용해요.\n${costLine}\n소요 시간: 영상 길이에 따라 수 분이 걸릴 수 있어요.`,
+    message: allowPublicVideo
+      ? `먼저 Whisper로 자막을 만들어요. 유튜브가 서버의 음성 요청을 차단하면 Google Gemini에 공개 영상 링크를 보내 문장별 자막을 만들어요.\nWhisper ${costLine}\nGemini 사용료는 처리한 영상과 자막 분량에 따라 달라져요.`
+      : `음성 인식(Whisper)은 서버에서 유료 API를 사용해요.\n${costLine}\n소요 시간: 영상 길이에 따라 수 분이 걸릴 수 있어요.`,
     confirmLabel: '음성 인식 시작',
   };
 }
