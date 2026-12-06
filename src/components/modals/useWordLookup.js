@@ -29,8 +29,9 @@ function readBaseForm(result) {
 export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, onClose, sourceType, segmentIndex, wordIndex, timestamp, sceneStart, sceneEnd, sentence }) {
   const isYouTube = sourceType === 'youtube';
   const isChat = sourceType === 'chat';
+  const isInstagram = sourceType === 'instagram';
   // Whether this word can be persisted at all (needs a location or a chat/YT context).
-  const canSave = isYouTube || isChat || !!wordBbox;
+  const canSave = isYouTube || isInstagram || isChat || !!wordBbox;
   const [definition, setDefinition] = useState('');
   const [phonetic, setPhonetic] = useState('');
   // Dictionary form of `word` ("went" → { lemma: 'go', form: 'past' }).
@@ -156,6 +157,8 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
             ...(typeof sceneStart === 'number' ? { sceneStart } : {}),
             ...(typeof sceneEnd === 'number' ? { sceneEnd } : {}),
           })
+        : isInstagram
+        ? JSON.stringify({ type: 'instagram_word', segmentIndex, timestamp })
         : isChat
         ? JSON.stringify({ type: 'chat_word' })
         : JSON.stringify({ bounds: wordBbox, page: currentPage });

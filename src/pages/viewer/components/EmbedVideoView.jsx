@@ -1,13 +1,54 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useConfirm } from '../../../components/feedback';
+import { instagramCaptionConfirm, transcribeInstagram } from '../../../services/ai/instagram';
+import { formatTime } from '../../../services/ai/youtube';
+import { captureSessionScope, assertSessionScope } from '../../../services/sessionScope';
+import { updateSource } from '../../../services/source';
+import { userFacingMessage } from '../../../i18n/userMessage';
 import '../../../styles/components/viewer-notices.css';
 
-// A video post from a host that offers no captions or player API (e.g. Instagram),
-// played through the host's own embed. Tapping words needs captions, so a short
-// note above the player says plainly what this source can and cannot do (with
-// the details one tap away), with the way out to the host app right under it,
-// both seen before the tall vertical frame.
-export default function EmbedVideoView({ media, title, readingBookmark }) {
-  const [showDetails, setShowDetails] = useState(false);
+export default function EmbedVideoView({ media, source, readingBookmark, onCaptions, onWord }) {
+  const confirm = useConfirm();
+  const request = useRef(null);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+  const segments = source.captions_data?.segments || [];
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function createCaptions() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      if (!(await confirm(instagramCaptionConfirm()))) return;
+      controller.signal.throwIfAborted();
+      setCreating(true);
+      setError('');
+      const scope = await captureSessionScope();
+      const signal = AbortSignal.any([controller.signal, scope.signal]);
+      const captions = await transcribeInstagram(media.canonicalUrl, signal, scope);
+      signal.throwIfAborted();
+      assertSessionScope(scope);
+      await updateSource(String(source.id), { captions_data: captions }, signal);
+      signal.throwIfAborted();
+      onCaptions(captions);
+    } catch (err) {
+      if (!controller.signal.aborted && err.name !== 'AbortError') {
+        setError(userFacingMessage(err, { fallback: '자막을 만들지 못했어요. 잠시 후 다시 시도해 주세요.' }));
+      }
+    } finally {
+      if (!controller.signal.aborted) setCreating(false);
+      request.current = null;
+    }
+  }
+
+  function lookUp(event, token, cue, segmentIndex) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const above = rect.bottom + 200 > window.innerHeight;
+    onWord({ word: token, sentence: cue.text, segmentIndex, timestamp: cue.start, anchorEl: event.currentTarget,
+      sourceType: 'instagram', placement: above ? 'above' : 'below',
+      position: { x: (rect.left + rect.right) / 2, y: above ? rect.top - 8 : rect.bottom + 8 } });
+  }
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState(null);
   const { bookmark, ready, save, remove } = readingBookmark;
@@ -38,26 +79,10 @@ export default function EmbedVideoView({ media, title, readingBookmark }) {
   const loaded = loadedUrl === media.embedUrl;
   return (
     <section className="embed-video-view" aria-label={`${media.label} 영상`}>
-      <div className="viewer-notice embed-video-notice">
-        <p>
-          {media.label} 영상은 단어 탭·문장 학습이 아직 안 돼요.{' '}
-          <button
-            type="button"
-            className="embed-video-more"
-            aria-expanded={showDetails}
-            aria-controls="embed-video-details"
-            onClick={() => setShowDetails(v => !v)}
-          >
-            {showDetails ? '접기' : '자세히'}
-          </button>
-        </p>
-        {showDetails && (
-          <p id="embed-video-details" className="viewer-notice-sub">
-            {media.label}에서는 자막을 가져올 수 없어서 그래요. 보다가 궁금한 표현은 AI 채팅에 물어보세요.
-            비공개 게시물은 여기서 재생되지 않을 수 있어요.
-          </p>
-        )}
-      </div>
+      {!segments.length && <button type="button" className="open-original-btn" disabled={creating} onClick={createCaptions}>
+        {creating ? '자막 만드는 중…' : '음성 인식으로 자막 만들기'}
+      </button>}
+      {error && <p role="alert">{error}</p>}
       {/* The way out sits above the tall frame: on a short phone the frame
           (kept at least 280px wide) runs past the bottom of the screen, and
           the only working action shouldn't need a scroll to find. */}
@@ -87,13 +112,21 @@ export default function EmbedVideoView({ media, title, readingBookmark }) {
         <iframe
           className={loaded ? 'is-loaded' : undefined}
           src={media.embedUrl}
-          title={title || `${media.label} 영상`}
+          title={source.title || `${media.label} 영상`}
           allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
           onLoad={() => setLoadedUrl(media.embedUrl)}
         />
       </div>
+      {segments.length > 0 && <section className="instagram-captions" aria-label="영어 자막">
+        <h2>영어 자막</h2>
+        <ol>{segments.map((cue, i) => <li key={i}>
+          <span className="instagram-caption-time">{formatTime(cue.start)}</span>
+          <span>{cue.text.split(/(\s+)/).map((token, j) => /[a-z0-9]/i.test(token)
+            ? <button type="button" key={j} onClick={e => lookUp(e, token, cue, i)}>{token}</button> : token)}</span>
+        </li>)}</ol>
+      </section>}
     </section>
   );
 }

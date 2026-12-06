@@ -168,3 +168,14 @@
   width: 5.5em;
   font-size: max(16px, 1em);
 }
+
+.instagram-captions {
+  width: min(100%, 620px);
+  line-height: 1.7;
+}
+.instagram-captions h2 { font-size: var(--font-md); }
+.instagram-captions ol { list-style: none; margin: 0; padding: 0; }
+.instagram-captions li { display: flex; gap: var(--spacing-md); padding-block: var(--spacing-xs); }
+.instagram-caption-time { color: var(--color-text-sub); font-variant-numeric: tabular-nums; }
+.instagram-captions button { background: transparent; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.instagram-captions button:hover, .instagram-captions button:focus-visible { text-decoration: underline; }

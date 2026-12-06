@@ -932,7 +932,8 @@ const zoomOrigin = { x: 0, y: 0 };
           </div>
         )}
         {embedMedia ? (
-          <EmbedVideoView key={id} media={embedMedia} title={source.title} readingBookmark={readingBookmark} />
+          <EmbedVideoView key={id} media={embedMedia} source={source} readingBookmark={readingBookmark} onWord={openWordMenu}
+            onCaptions={captions => setSourceState(current => current?.id === source.id ? { ...current, captions_data: captions } : current)} />
         ) : (
           <ImageContentView
             source={source}
@@ -1055,6 +1056,10 @@ const zoomOrigin = { x: 0, y: 0 };
         position={activeModal.data.position || { x: 0, y: 0 }}
         placement={activeModal.data.placement || 'below'}
         word={activeModal.data.word || ''}
+        anchorEl={activeModal.data.anchorEl}
+        sourceType={activeModal.data.sourceType}
+        segmentIndex={activeModal.data.segmentIndex}
+        timestamp={activeModal.data.timestamp}
         wordBbox={activeModal.data.wordBbox || null}
         sentenceWords={activeModal.data.sentenceWords || null}
         sentence={activeModal.data.sentence}

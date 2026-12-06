@@ -8,7 +8,8 @@
 
 import { handleCors, requireUser, consumeQuota, QUOTAS, VIDEO_ID_RE, LANG_RE } from './_lib/security.js';
 import { getInnertubePlayer } from './_lib/innertube.js';
-import { buildGeminiRequest } from './_lib/gemini.js';
+import { buildGeminiRequest, upstreamSignal } from './_lib/gemini.js';
+import { getInstagramVideo } from './_lib/instagramVideo.js';
 
 export const config = {
   maxDuration: 300, // best-effort; Hobby plans cap at 60s (see notes to user)
@@ -32,11 +33,29 @@ export default async function handler(req, res) {
   if (!user) return;
 
   const { videoId, language = 'en', durationSec } = req.body || {};
-  if (typeof videoId !== 'string' || !VIDEO_ID_RE.test(videoId)) {
-    return res.status(400).json({ error: 'valid videoId is required' });
-  }
   if (typeof language !== 'string' || !LANG_RE.test(language)) {
     return res.status(400).json({ error: 'invalid language' });
+  }
+  if (req.body?.provider === 'instagram') {
+    const signal = upstreamSignal(res);
+    try {
+      const { buffer, duration } = await getInstagramVideo(req.body.url, MAX_DURATION_SEC, signal);
+      signal.throwIfAborted();
+      if (!(await consumeQuota(res, user, 'whisper_sec', Math.ceil(duration), QUOTAS.whisper_sec, signal))) return;
+      const data = await transcribe(buffer, language, OPENAI_API_KEY, { video: true, signal });
+      const segments = buildSegments(data, 0, 0, duration).filter(s => s.text && s.end > s.start &&
+        !(s.no_speech_prob > 0.6 && s.avg_logprob < -1));
+      if (!segments.length) return res.status(422).json({ error: '이 영상에서 알아들을 수 있는 말소리를 찾지 못했어요.' });
+      segments.forEach((s, id) => { s.id = id; s.end = Math.min(s.end, duration); });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).json({ segments, language, source: 'whisper', duration });
+    } catch (err) {
+      if (res.destroyed) return;
+      return res.status(err.status || 502).json({ error: err.status ? err.message : '인스타그램 영상의 음성을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+    }
+  }
+  if (typeof videoId !== 'string' || !VIDEO_ID_RE.test(videoId)) {
+    return res.status(400).json({ error: 'valid videoId is required' });
   }
 
   const RAILWAY = process.env.RAILWAY_AUDIO_URL || 'https://youtube-audio-server-production-711c.up.railway.app';
@@ -145,9 +164,9 @@ async function extractSection(railway, videoId, startSec, durationSec, auth) {
   return Buffer.from(d.audioBase64, 'base64');
 }
 
-async function transcribe(audioBuffer, language, apiKey) {
+async function transcribe(audioBuffer, language, apiKey, { video = false, signal } = {}) {
   const form = new FormData();
-  form.append('file', new Blob([audioBuffer], { type: 'audio/mp3' }), 'audio.mp3');
+  form.append('file', new Blob([audioBuffer], { type: video ? 'video/mp4' : 'audio/mp3' }), video ? 'reel.mp4' : 'audio.mp3');
   form.append('model', 'whisper-1');
   form.append('language', language);
   form.append('response_format', 'verbose_json');
@@ -158,6 +177,7 @@ async function transcribe(audioBuffer, language, apiKey) {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
+    signal,
   });
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));

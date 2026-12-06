@@ -389,6 +389,7 @@ export async function attachWhisperTimings(
 }
 
 interface CreateSourceInput {
+  captions_data?: CaptionsData | null;
   title: string;
   type: string;
   file_path: string;

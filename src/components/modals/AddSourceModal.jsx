@@ -5,6 +5,7 @@ import { createSource, createYouTubeSource, getSavedYouTubeCaptions, uploadFile,
 import { convertPdfToImages } from '../../utils/pdfUtils';
 import { makeThumbnailBlob, ocrAllPages, prepareWebCapture, storeThumbnail } from './sourceHelpers';
 import { getYouTubeMetadata, fetchYouTubeCaptions, transcribeYouTubeCaptions, isWhisperAvailable, buildWhisperConfirm, mapWhisperError } from '../../services/ai/youtube';
+import { instagramCaptionConfirm, transcribeInstagram } from '../../services/ai/instagram';
 import { TranslatableText } from '../translatable';
 import { SkeletonImage } from '../Skeleton';
 import { userFacingMessage } from '../../i18n/userMessage';
@@ -89,7 +90,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
 
   // Link state (a single link input; YouTube is auto-detected from the URL)
   const [youtubePreview, setYoutubePreview] = useState(null); // { videoId, title, author, thumbnail }
-  const [youtubeCaptions, setYoutubeCaptions] = useState(null);
+  const [videoCaptions, setVideoCaptions] = useState(null);
   const [captionStatus, setCaptionStatus] = useState(''); // '' | 'loading' | 'found' | 'not_found' | 'error'
   const [videoDuration, setVideoDuration] = useState(0); // seconds (for Whisper length guard)
   const [warning, setWarning] = useState('');
@@ -290,7 +291,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     setUrl(inputUrl);
     setError('');
     setYoutubePreview(null);
-    setYoutubeCaptions(null);
+    setVideoCaptions(null);
     setCaptionStatus('');
     setVideoDuration(0);
     // Clear any previously auto-filled title so a new URL doesn't keep the old title.
@@ -330,7 +331,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
           prev ? { ...prev, channelId: captions.channelId || null, duration: captions.durationSec || 0 } : prev
         );
         if (captions.segments.length > 0) {
-          setYoutubeCaptions(captions);
+          setVideoCaptions(captions);
           setCaptionStatus('found');
         } else {
           setCaptionStatus('not_found');
@@ -364,11 +365,11 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
         channel_id: youtubePreview.channelId || undefined,
         author_url: youtubePreview.authorUrl || undefined,
         duration: youtubePreview.duration || undefined,
-        has_captions: !!youtubeCaptions,
-        caption_source: youtubeCaptions?.source || 'manual',
+        has_captions: !!videoCaptions,
+        caption_source: videoCaptions?.source || 'manual',
         thumbnail_url: youtubePreview.thumbnail,
       },
-      captionsData: youtubeCaptions,
+      captionsData: videoCaptions,
       toRead: fromShelf,
     }, task.sessionScope));
   }
@@ -387,8 +388,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     }, task.sessionScope));
   }
 
-  // A video post from a host without captions (e.g. Instagram) is saved as a link to
-  // its canonical post and played through the host's embed — never screenshotted.
+  // Keep the canonical post URL for the official embed alongside any generated captions.
   async function saveVideoLink(task, report) {
     const post = classifyMediaUrl(link);
     report({ step: 'save' });
@@ -396,6 +396,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       title: title || `${post.label} 영상`,
       type: 'url',
       file_path: post.canonicalUrl,
+      ...(videoCaptions && { captions_data: videoCaptions }),
       to_read: fromShelf,
     }, task.sessionScope));
   }
@@ -471,30 +472,35 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
   }
 
   async function handleWhisperTranscribe() {
-    if (!youtubePreview) return;
+    const instagram = media?.provider === 'instagram';
+    if (!instagram && !youtubePreview) return;
+    const seq = linkSeqRef.current;
 
     // Cost/time confirmation before kicking off a paid, potentially long transcription.
     // Quote the actual total when the duration is known (captured at preview), else per-minute.
-    const confirmed = await confirm(buildWhisperConfirm(videoDuration, { allowPublicVideo: true }));
-    if (!confirmed) return;
+    const confirmed = await confirm(instagram ? instagramCaptionConfirm() : buildWhisperConfirm(videoDuration, { allowPublicVideo: true }));
+    if (!confirmed || seq !== linkSeqRef.current) return;
 
     await runImport(async (task, report) => {
+      report({ step: 'transcribe' });
       let result;
       try {
-        result = await transcribeYouTubeCaptions(
+        result = instagram ? await transcribeInstagram(media.canonicalUrl, task.signal, task.sessionScope) : await transcribeYouTubeCaptions(
           youtubePreview.videoId, 'en', () => report({ step: 'transcribe' }), videoDuration, task.signal, task.sessionScope
         );
       } catch (err) {
         task.signal.throwIfAborted();
+        if (instagram) throw err;
         throw new Error(mapWhisperError(err), { cause: err });
       }
       task.signal.throwIfAborted();
-      if (!result?.segments.length) throw new Error('이 영상에서 알아들을 수 있는 말소리를 찾지 못했어요.');
+      if (seq !== linkSeqRef.current) return;
+      if (!result?.segments?.length) throw new Error('이 영상에서 알아들을 수 있는 말소리를 찾지 못했어요.');
       if (result.duration > 0) {
         setVideoDuration(result.duration);
         setYoutubePreview(prev => prev && { ...prev, duration: result.duration });
       }
-      setYoutubeCaptions(result);
+      setVideoCaptions(result);
       setCaptionStatus('found');
     }, false, 'transcribe');
   }
@@ -507,7 +513,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       if (file.size > 2 * 1024 * 1024) throw new Error('2MB 이하의 SRT 자막 파일을 선택해 주세요.');
       const captions = parseSrt(await file.text());
       task.signal.throwIfAborted();
-      setYoutubeCaptions(captions);
+      setVideoCaptions(captions);
       setCaptionStatus('found');
     }, false, 'captions');
   }
@@ -524,7 +530,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     setWarning('');
     setTitleTouched(false);
     setYoutubePreview(null);
-    setYoutubeCaptions(null);
+    setVideoCaptions(null);
     setCaptionStatus('');
     setVideoDuration(0);
     setActiveTab('file');
@@ -690,7 +696,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                   ? (linkKind === 'youtube'
                     ? (captionStatus === 'found' ? '유튜브 영상이에요. 자막과 함께 저장해요.' : '유튜브 영상이에요.')
                     : linkKind === 'embed'
-                      ? `${media.label} 영상이에요. 영상을 그대로 담아 두고, 자막과 단어 학습은 아직 안 돼요.`
+                      ? (videoCaptions ? `영어 자막 ${videoCaptions.segments.length}줄을 영상과 함께 저장해요.` : '인스타그램 게시물이에요. 공개 영상은 영어 자막을 만들 수 있어요.')
                       : linkKind === 'pdf'
                         ? 'PDF 문서예요. 페이지를 담아 문서로 저장해요.'
                         : '웹페이지예요. 화면을 담아 두면 단어와 문장을 눌러 익힐 수 있어요.')
@@ -708,7 +714,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     <p className="youtube-preview-author">{youtubePreview.author}</p>
                     <p className="youtube-preview-status" data-status={captionStatus} role="status">
                       {captionStatus === 'loading' && '자막 확인 중…'}
-                      {captionStatus === 'found' && `자막 ${youtubeCaptions?.segments?.length}줄을 찾았어요`}
+                      {captionStatus === 'found' && `자막 ${videoCaptions?.segments?.length}줄을 찾았어요`}
                       {captionStatus === 'not_found' && '가져올 수 있는 자막 없음'}
                       {captionStatus === 'error' && '자막을 불러오지 못했어요'}
                     </p>
@@ -772,6 +778,15 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     )}
                   </>
                 )
+              ) : linkKind === 'embed' ? (
+                <>
+                  {!videoCaptions && <button type="button" className="submit-button is-ai" disabled={loading} onClick={handleWhisperTranscribe}>
+                    {loadingKind === 'transcribe' ? '자막 만드는 중…' : '음성 인식으로 자막 만들기'}
+                  </button>}
+                  <button type="submit" className="submit-button" disabled={loading}>
+                    {loadingKind === 'save' ? '저장 중…' : videoCaptions ? '자막과 함께 저장' : '자막 없이 저장'}
+                  </button>
+                </>
               ) : (
                 <button
                   type="submit"
@@ -780,11 +795,9 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                 >
                   {loading
                     ? '저장 중…'
-                    : linkKind === 'embed'
-                      ? '영상 저장'
-                      : linkKind === 'pdf'
-                        ? 'PDF 저장'
-                        : <TranslatableText textKey="addSource.capture">Capture</TranslatableText>}
+                    : linkKind === 'pdf'
+                      ? 'PDF 저장'
+                      : <TranslatableText textKey="addSource.capture">Capture</TranslatableText>}
                 </button>
               )}
             </form>

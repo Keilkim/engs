@@ -3,8 +3,8 @@ import { getSource, touchSource } from '../../../services/source';
 import { getAnnotations, getVocabulary, getSentencePatterns } from '../../../services/annotation';
 import { safeJsonParse } from '../../../utils/errors';
 
-// Everything the document viewer reads; captions/youtube data belong to the video viewer.
-const VIEWER_COLUMNS = 'id, user_id, title, type, file_path, screenshot, thumbnail, pages, ocr_data, content, source_language, pinned, to_read, created_at, last_accessed';
+// Embedded Instagram posts use the document viewer and can carry timed captions.
+const VIEWER_COLUMNS = 'id, user_id, title, type, file_path, screenshot, thumbnail, pages, ocr_data, content, captions_data, source_language, pinned, to_read, created_at, last_accessed';
 
 // Only an article (url + content) highlights the library-wide vocabulary in its HTML.
 const isArticle = source => source?.type === 'url' && !!source.content;
