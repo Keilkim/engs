@@ -51,16 +51,11 @@ test('getInnertubePlayer rejects a non-2xx player response', async (t) => {
   await assert.rejects(getInnertubePlayer('jNQXAC9IVRw'), /403/);
 });
 
-test('captions route decodes double-escaped srv3 text once per layer', async (t) => {
+async function lookupCaptions(t, player, trackContent = '') {
   t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.endsWith('/auth/v1/user')) return new Response(JSON.stringify({ id: 'u1' }));
-    if (url.includes('youtubei')) {
-      return new Response(JSON.stringify({
-        videoDetails: { lengthSeconds: '10', channelId: 'UCxxxxxxxxxxxxxxxxxxxxxx' },
-        captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: 'en', baseUrl: 'https://cap.test/t?x=1' }] } },
-      }));
-    }
-    return new Response('<timedtext><body><p t="0" d="1500">I don&amp;#39;t &amp;amp; <s>won&#39;t</s></p></body></timedtext>');
+    if (url.includes('youtubei')) return Response.json(player);
+    return new Response(trackContent);
   });
   const res = {
     statusCode: 200,
@@ -69,7 +64,38 @@ test('captions route decodes double-escaped srv3 text once per layer', async (t)
     json(body) { this.body = body; return this; },
   };
   await captionsHandler({ method: 'POST', headers: { authorization: 'Bearer tok' }, body: { videoId: 'jNQXAC9IVRw', lang: 'en' } }, res);
+  return res;
+}
+
+const playable = { playabilityStatus: { status: 'OK' }, videoDetails: { lengthSeconds: '10' } };
+const captioned = {
+  ...playable,
+  captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: 'en', baseUrl: 'https://cap.test/t?x=1' }] } },
+};
+
+test('captions route decodes double-escaped srv3 text once per layer', async (t) => {
+  const res = await lookupCaptions(t, captioned, '<timedtext><body><p t="0" d="1500">I don&amp;#39;t &amp;amp; <s>won&#39;t</s></p></body></timedtext>');
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.hasCaptions, true);
   assert.equal(res.body.segments[0].text, "I don't & won't");
 });
+
+test('a playable video without tracks keeps its duration and reports no captions', async (t) => {
+  const res = await lookupCaptions(t, playable);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.hasCaptions, false);
+  assert.equal(res.body.durationSec, 10);
+});
+
+for (const [name, player] of [
+  ['login required', { playabilityStatus: { status: 'LOGIN_REQUIRED' } }],
+  ['incomplete player response', {}],
+  ['track missing its URL', { ...playable, captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: 'en' }] } } }],
+  ['empty track response', captioned],
+]) {
+  test(`captions report a lookup failure for ${name}`, async (t) => {
+    const res = await lookupCaptions(t, player);
+    assert.equal(res.statusCode, 502);
+    assert.equal(res.body.hasCaptions, undefined);
+  });
+}

@@ -4,7 +4,7 @@ import { userFacingMessage } from '../../i18n/userMessage.js';
 export function mapWhisperError(err) {
   const msg = (err?.message || '').toLowerCase();
   if (err?.code === 'YOUTUBE_BOT_BLOCKED') {
-    return '유튜브가 음성 가져오기를 차단했어요. 잠시 후 다시 시도해 주세요.';
+    return '유튜브가 서버의 음성 요청을 차단해 음성 인식으로 자막을 만들 수 없어요.';
   }
   if (err?.code === 'AUDIO_EXTRACTION_TIMEOUT') {
     return '음성을 가져오는 데 시간이 너무 오래 걸렸어요. 잠시 후 다시 시도해 주세요.';

@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { largePdfWarning, pdfProxyMessage, withPdfText, failedOcrPageIndices, mergeOcrRetry, assertOcrRan } from './importRules.js';
+import { parseSrt } from '../../utils/srt.js';
+
+test('local SRT import preserves real timestamps, numeric dialogue and multiline captions', () => {
+  const result = parseSrt('\ufeff1\r\n00:00:08,001 --> 00:00:09,880\r\n42\r\n\r\n2\r\n00:00:03,050 --> 00:00:04,600\r\nAre\r\n<i>you ready?</i>\r\n');
+  assert.equal(result.source, 'manual');
+  assert.deepEqual(result.segments, [
+    { id: 0, start: 3.05, end: 4.6, text: 'Are you ready?' },
+    { id: 1, start: 8.001, end: 9.88, text: '42' },
+  ]);
+  assert.throws(() => parseSrt('Plain text'), /SRT/);
+  assert.throws(() => parseSrt('00:01:00,000 --> 00:00:10,000\nHello'), /시간/);
+});
 
 test('large PDFs get the same warning wherever they come from', () => {
   assert.equal(largePdfWarning(30), '');

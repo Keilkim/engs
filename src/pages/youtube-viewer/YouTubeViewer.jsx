@@ -748,7 +748,10 @@ function VideoSourceViewer({ id }) {
   const opts = {
     height: '100%',
     width: '100%',
-    playerVars: { autoplay: 0, modestbranding: 1, rel: 0, playsinline: 1 },
+    playerVars: {
+      autoplay: 0, modestbranding: 1, rel: 0, playsinline: 1,
+      ...(!segments.length && { cc_load_policy: 1, cc_lang_pref: 'en' }),
+    },
   };
 
   // The viewer's own layout while the video row loads (title and still from Home when it has

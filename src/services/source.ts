@@ -309,6 +309,24 @@ function invalidateSourceCaptions(id: string | number) {
 
 subscribeSessionScope(clearSourceCaptionsCache);
 
+// Re-imports can use the learner's own timed captions even if YouTube is unavailable.
+export async function getSavedYouTubeCaptions(videoId: string, lang = 'en') {
+  const scope = await captureSessionScope();
+  const { data, error } = await supabase.from('sources')
+    .select('captions_data, youtube_data')
+    .eq('user_id', scope.userId).eq('type', 'youtube').eq('youtube_data->>video_id', videoId)
+    .eq('captions_data->>language', lang).not('captions_data->segments->0', 'is', null)
+    .order('id', { ascending: false }).limit(1)
+    .abortSignal(AbortSignal.any([scope.signal, AbortSignal.timeout(2500)])).maybeSingle();
+  assertSessionScope(scope);
+  if (error || !data?.captions_data?.segments?.length) return null;
+  return {
+    ...data.captions_data,
+    durationSec: data.youtube_data?.duration || 0,
+    channelId: data.youtube_data?.channel_id || null,
+  };
+}
+
 export async function getSourceCaptions(id: string | number): Promise<CaptionsData | null> {
   const scope = await captureSessionScope();
   assertSessionScope(scope);

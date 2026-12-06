@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useConfirm } from '../feedback';
-import { createSource, createYouTubeSource, uploadFile, deleteSource, removeUploadedFile } from '../../services/source';
+import { createSource, createYouTubeSource, getSavedYouTubeCaptions, uploadFile, deleteSource, removeUploadedFile } from '../../services/source';
 import { convertPdfToImages } from '../../utils/pdfUtils';
 import { makeThumbnailBlob, ocrAllPages, prepareWebCapture, storeThumbnail } from './sourceHelpers';
 import { getYouTubeMetadata, fetchYouTubeCaptions, transcribeYouTubeWithWhisper, isWhisperAvailable, buildWhisperConfirm, mapWhisperError } from '../../services/ai/youtube';
@@ -15,6 +15,7 @@ import { indexSource } from '../../services/search';
 import { captureSessionScope, assertSessionScope } from '../../services/sessionScope';
 import { classifyMediaUrl, extractUrl } from '../../lib/mediaUrl';
 import { largePdfWarning, pdfProxyMessage, withPdfText } from './importRules';
+import { parseSrt } from '../../utils/srt';
 
 // Discovery-added PDFs ingest only an OVERVIEW (keeps the inline `pages` insert small;
 // interest-matching needs only the top pages). Manual uploads and pasted links ingest
@@ -91,6 +92,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
   const [youtubeCaptions, setYoutubeCaptions] = useState(null);
   const [captionStatus, setCaptionStatus] = useState(''); // '' | 'loading' | 'found' | 'not_found' | 'error'
   const [videoDuration, setVideoDuration] = useState(0); // seconds (for Whisper length guard)
+  const [blockedVideo, setBlockedVideo] = useState(null);
   const [warning, setWarning] = useState('');
   const [titleTouched, setTitleTouched] = useState(false); // user typed the title manually
   const linkSeqRef = useRef(0); // guards against out-of-order link responses
@@ -318,7 +320,9 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       if (!titleTouched && !forcedTitleRef.current) setTitle(metadata.title);
 
       try {
-        const captions = await fetchYouTubeCaptions(videoId);
+        const savedCaptions = await getSavedYouTubeCaptions(videoId);
+        if (seq !== linkSeqRef.current) return;
+        const captions = savedCaptions || await fetchYouTubeCaptions(videoId);
         if (seq !== linkSeqRef.current) return; // stale response, discard
         setVideoDuration(captions.durationSec || 0);
         // Capture channelId + duration whether or not captions exist, so the shelf
@@ -330,13 +334,13 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
           setYoutubeCaptions(captions);
           setCaptionStatus('found');
         } else {
-          setCaptionStatus('not_found'); // 진짜로 자막이 없는 영상
+          setCaptionStatus('not_found');
         }
       } catch {
         // 자막 '불러오기 실패' — '자막 없음'으로 위장하지 않고 실패로 명확히 표시(반려).
         if (seq !== linkSeqRef.current) return;
         setCaptionStatus('error');
-        setError('자막을 불러오지 못했어요. 잠시 후 다시 시도하거나, 자막 없이 저장/음성 인식을 이용해 주세요.');
+        setError('유튜브에서 자막을 불러오지 못했어요.');
       }
     } catch (err) {
       if (seq !== linkSeqRef.current) return;
@@ -483,6 +487,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
         );
       } catch (err) {
         task.signal.throwIfAborted();
+        if (err?.code === 'YOUTUBE_BOT_BLOCKED') setBlockedVideo(youtubePreview.videoId);
         throw new Error(mapWhisperError(err), { cause: err });
       }
       task.signal.throwIfAborted();
@@ -490,6 +495,19 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
       setYoutubeCaptions(result);
       setCaptionStatus('found');
     }, false, 'transcribe');
+  }
+
+  async function handleCaptionFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    await runImport(async (task) => {
+      if (file.size > 2 * 1024 * 1024) throw new Error('2MB 이하의 SRT 자막 파일을 선택해 주세요.');
+      const captions = parseSrt(await file.text());
+      task.signal.throwIfAborted();
+      setYoutubeCaptions(captions);
+      setCaptionStatus('found');
+    }, false, 'captions');
   }
 
   function handleClose() {
@@ -507,6 +525,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     setYoutubeCaptions(null);
     setCaptionStatus('');
     setVideoDuration(0);
+    setBlockedVideo(null);
     setActiveTab('file');
     kindOverrideRef.current = null;
     forcedTitleRef.current = null;
@@ -668,7 +687,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
               <p className={`file-hint link-kind-hint${isYoutube ? ' is-recognized' : ''}`}>
                 {url.trim()
                   ? (linkKind === 'youtube'
-                    ? '유튜브 영상이에요. 자막과 함께 저장해요.'
+                    ? (captionStatus === 'found' ? '유튜브 영상이에요. 자막과 함께 저장해요.' : '유튜브 영상이에요.')
                     : linkKind === 'embed'
                       ? `${media.label} 영상이에요. 영상을 그대로 담아 두고, 자막과 단어 학습은 아직 안 돼요.`
                       : linkKind === 'pdf'
@@ -689,17 +708,11 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     <p className="youtube-preview-status" data-status={captionStatus} role="status">
                       {captionStatus === 'loading' && '자막 확인 중…'}
                       {captionStatus === 'found' && `자막 ${youtubeCaptions?.segments?.length}줄을 찾았어요`}
-                      {captionStatus === 'not_found' && '자막 없음'}
+                      {captionStatus === 'not_found' && '가져올 수 있는 자막 없음'}
                       {captionStatus === 'error' && '자막을 불러오지 못했어요'}
                     </p>
                   </div>
                 </div>
-              )}
-
-              {isYoutube && captionStatus === 'not_found' && (
-                <p className="file-hint add-source-note is-warning">
-                  이 영상에는 사용할 수 있는 자막이 없어요. 음성 인식으로 자막을 만들거나, 자막 없이 먼저 저장할 수 있어요.
-                </p>
               )}
 
               {/* Optional, and prefilled from the video's own title, so it follows the link. */}
@@ -721,7 +734,13 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                         자막 다시 불러오기
                       </button>
                     )}
-                    {(captionStatus === 'not_found' || captionStatus === 'error') && isWhisperAvailable() && (
+                    {youtubePreview && (captionStatus === 'not_found' || captionStatus === 'error') && (
+                      <div className="input-group">
+                        <label htmlFor="caption-file">영어 자막 파일 추가 (SRT)</label>
+                        <input id="caption-file" type="file" accept=".srt" disabled={loading} onChange={handleCaptionFile} />
+                      </div>
+                    )}
+                    {youtubePreview && blockedVideo !== youtubePreview.videoId && (captionStatus === 'not_found' || captionStatus === 'error') && isWhisperAvailable() && (
                       <>
                         {videoDuration > 25 * 60 && (
                           <p className="file-hint add-source-note">

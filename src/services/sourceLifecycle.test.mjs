@@ -24,6 +24,9 @@ function query(table) {
   const descriptor = { kind: 'query', table, operation: 'select', columns: '*', filters: [] };
   let execution;
   const matches = row => descriptor.filters.every(([kind, column, value]) => {
+    if (column === 'youtube_data->>video_id') return row.youtube_data?.video_id === value;
+    if (column === 'captions_data->>language') return row.captions_data?.language === value;
+    if (kind === 'not' && column === 'captions_data->segments->0') return row.captions_data?.segments?.[0] != null;
     if (kind === 'in') return value.some(item => String(row[column]) === String(item));
     if (kind === 'is') return (row[column] ?? null) === value;
     if (kind === 'like') return typeof row[column] === 'string' && row[column].startsWith(value.replace(/%$/, ''));
@@ -61,6 +64,7 @@ function query(table) {
     delete() { descriptor.operation = 'delete'; return this; },
     update(updates) { descriptor.operation = 'update'; descriptor.updates = updates; return this; },
     eq(column, value) { descriptor.filters.push(['eq', column, value]); return this; },
+    not(column, operator, value) { assert.equal(operator, 'is'); assert.equal(value, null); descriptor.filters.push(['not', column, value]); return this; },
     in(column, value) { descriptor.filters.push(['in', column, value]); return this; },
     is(column, value) { descriptor.filters.push(['is', column, value]); return this; },
     like(column, value) { descriptor.filters.push(['like', column, value]); return this; },
@@ -128,7 +132,7 @@ const bundle = await build({
     }));
   } }],
 });
-const { deleteSource, getSourceCaptions, updateSource, touchSource, getSavedExternalKeys, clearSourceCaptionsCache, storagePathFromPublicUrl, resetAllSources,
+const { deleteSource, getSourceCaptions, getSavedYouTubeCaptions, updateSource, touchSource, getSavedExternalKeys, clearSourceCaptionsCache, storagePathFromPublicUrl, resetAllSources,
   getSources, getSourceThumbnails, thumbnailStoragePath, sourceStoragePaths, uploadThumbnail, findLegacyThumbnailIds, readLegacyPreview,
   replaceLegacyThumbnail, prefetchSource, getSource, homeCache } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 delete globalThis.__sourceLifecycleMocks;
@@ -148,6 +152,20 @@ function fixture(rows = [source(1)]) {
 }
 const captionReads = f => f.calls.filter(call => call.kind === 'query' && call.columns === 'captions_data');
 const mutations = f => f.calls.filter(call => call.kind === 'query' && call.operation === 'delete');
+
+test('video import reuses only the active learner’s timed captions for this video and language', async () => {
+  const saved = { type: 'youtube', youtube_data: { video_id: 'jNQXAC9IVRw', duration: 416 }, captions_data: { language: 'en', source: 'manual', segments: [{ start: 1, end: 3, text: 'Hello' }] } };
+  const f = fixture([
+    source(1, { ...saved, user_id: OTHER }),
+    source(2, { ...saved, captions_data: { ...saved.captions_data, segments: [] } }),
+    source(3, saved),
+  ]);
+  assert.equal((await getSavedYouTubeCaptions('jNQXAC9IVRw')).durationSec, 416);
+  assert.equal(await getSavedYouTubeCaptions('jNQXAC9IVRw', 'fr'), null);
+  assert.equal(await getSavedYouTubeCaptions('another-id'), null);
+  f.tables.sources.pop();
+  assert.equal(await getSavedYouTubeCaptions('jNQXAC9IVRw'), null);
+});
 
 test('source lookup failure leaves its file, row, and chat available for a retry', async () => {
   const f = fixture();

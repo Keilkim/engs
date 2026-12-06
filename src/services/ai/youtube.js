@@ -60,7 +60,7 @@ export async function getYouTubeMetadata(videoId) {
  *
  * Contract:
  *  - returns a caption object when captions exist,
- *  - returns null ONLY when the video genuinely has NO captions,
+ *  - returns an empty segments array when a playable video lists no tracks,
  *  - THROWS when the fetch itself fails, so the caller can report a real
  *    failure and NOT mistake it for "no captions" (which would wrongly steer
  *    the user toward paid Whisper).

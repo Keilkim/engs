@@ -23,6 +23,9 @@ export default async function handler(req, res) {
 
   try {
     const player = await getInnertubePlayer(videoId);
+    if (player?.playabilityStatus?.status !== 'OK') {
+      return res.status(502).json({ error: 'YouTube player unavailable for caption lookup' });
+    }
     const tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
     const durationSec = Number(player?.videoDetails?.lengthSeconds) || 0;
     // channelId is a clean field on the same player response — captured here so the
@@ -37,7 +40,7 @@ export default async function handler(req, res) {
 
     const track = pickTrack(tracks, lang);
     if (!track?.baseUrl) {
-      return res.status(200).json({ segments: [], source: 'youtube', hasCaptions: false, durationSec, channelId });
+      return res.status(502).json({ error: 'Caption track URL unavailable' });
     }
 
     // Force json3 (strip any format the track URL already carries).
@@ -47,7 +50,7 @@ export default async function handler(req, res) {
 
     const body = await r.text();
     const parsed = parseCaption(body, track.languageCode || lang);
-    if (!parsed) return res.status(200).json({ segments: [], source: 'youtube', hasCaptions: false, durationSec, channelId });
+    if (!parsed) return res.status(502).json({ error: 'Caption track content unavailable' });
     return res.status(200).json({ ...parsed, hasCaptions: true, durationSec, channelId });
   } catch (err) {
     // Network/parse failure — NOT a confirmed absence of captions.

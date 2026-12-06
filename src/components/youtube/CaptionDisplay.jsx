@@ -196,7 +196,7 @@ export default function CaptionDisplay({
   if (!segments || segments.length === 0) {
     return (
       <div className="caption-display empty">
-        <p>자막이 없는 영상이에요</p>
+        <p>서재에 저장된 자막이 없어요. 유튜브에서 자막을 제공하면 영상 안에 표시돼요.</p>
       </div>
     );
   }
