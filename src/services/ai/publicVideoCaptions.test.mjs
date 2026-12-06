@@ -23,18 +23,49 @@ test('public video captions use the original timeline and keep sentence timing s
   assert.deepEqual(result.segments, [{ id: 0, ...cue }, { id: 1, start: 301.2, end: 302.6, text: 'Hello.' }]);
 });
 
-test('an incomplete or ungrounded clip never returns a partial transcript', async () => {
-  for (const [failed, message] of [
-    [reply([cue], 'MAX_TOKENS'), /응답이 중간에/],
-    [reply([cue], 'RECITATION'), /서비스에서/],
-    [reply([cue], 'STOP', 'TEXT'), /영상 입력/],
-    [reply([{ start: 8, end: 1, text: 'invalid' }]), /시간표시/],
-    [reply([{ start: 305, end: 310, text: 'wrong time base' }]), /시간표시/],
+test('unusable output splits only the affected clip and preserves the original timeline', async () => {
+  const malformed = reply([]);
+  malformed.candidates[0].content.parts[0].text = '[{';
+  for (const failed of [malformed, reply([cue], 'MAX_TOKENS'), reply([{ ...cue, end: cue.start }])]) {
+    const clips = [];
+    const result = await readPublicVideoCaptions({ ...input, generate: async request => {
+      const { startOffset, endOffset } = request.contents[0].parts[0].videoMetadata;
+      clips.push([startOffset, endOffset]);
+      return clips.length === 2 ? failed : reply([cue]);
+    } });
+    assert.deepEqual(clips, [['0s', '300s'], ['300s', '416s'], ['300s', '358s'], ['358s', '416s']]);
+    assert.deepEqual(result.segments.map(s => [s.id, s.start]), [[0, 1.2], [1, 301.2], [2, 359.2]]);
+  }
+});
+
+test('a refusal, ungrounded clip or repeated invalid timing never returns partial captions', async () => {
+  for (const [failed, message, expectedCalls] of [
+    [reply([cue], 'MAX_TOKENS'), /응답이 중간에/, 3],
+    [reply([cue], 'RECITATION'), /서비스에서/, 2],
+    [reply([cue], 'SAFETY'), /서비스에서/, 2],
+    [reply([cue], 'STOP', 'TEXT'), /영상 입력/, 2],
+    [reply([{ start: 8, end: 1, text: 'invalid' }]), /시간표시/, 3],
+    [reply([{ start: 305, end: 310, text: 'wrong time base' }]), /시간표시/, 3],
   ]) {
     let calls = 0;
     await assert.rejects(readPublicVideoCaptions({ ...input, generate: async () => ++calls === 1 ? reply([cue]) : failed }), message);
-    assert.equal(calls, 2);
+    assert.equal(calls, expectedCalls);
   }
+});
+
+test('a transport error or a cancellation during recovery stops further generation', async () => {
+  const limit = Object.assign(new Error('quota'), { status: 429 });
+  let calls = 0;
+  await assert.rejects(readPublicVideoCaptions({ ...input, generate: async () => { calls++; throw limit; } }), e => e === limit);
+  assert.equal(calls, 1);
+  const controller = new AbortController();
+  calls = 0;
+  await assert.rejects(readPublicVideoCaptions({ ...input, signal: controller.signal, generate: async () => {
+    if (++calls === 1) return reply([cue], 'MAX_TOKENS');
+    controller.abort();
+    return reply([cue]);
+  } }), { name: 'AbortError' });
+  assert.equal(calls, 2);
 });
 
 test('a silent clip is allowed, and cancelling a request prevents subsequent video calls', async () => {

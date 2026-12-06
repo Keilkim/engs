@@ -211,7 +211,7 @@ export function buildWhisperConfirm(durationSec, { allowPublicVideo = false } = 
   return {
     title: '음성 인식으로 자막을 만들까요?',
     message: allowPublicVideo
-      ? `먼저 Whisper로 자막을 만들어요. 유튜브가 서버의 음성 요청을 차단하면 Google Gemini에 공개 영상 링크를 보내 문장별 자막을 만들어요.\nWhisper ${costLine}\nGemini 사용료는 처리한 영상과 자막 분량에 따라 달라져요.`
+      ? `먼저 Whisper로 자막을 만들어요. 유튜브가 서버의 음성 요청을 차단하면 Google Gemini에 공개 영상 링크를 보내 문장별 자막을 만들어요.\nWhisper ${costLine}\nGemini 사용료는 영상과 자막 분량에 따라 달라져요. 구간의 응답이 끊기거나 시간표시를 읽을 수 없으면 그 구간을 나눠 다시 처리해 추가 비용이 들 수 있어요.`
       : `음성 인식(Whisper)은 서버에서 유료 API를 사용해요.\n${costLine}\n소요 시간: 영상 길이에 따라 수 분이 걸릴 수 있어요.`,
     confirmLabel: '음성 인식 시작',
   };
