@@ -106,3 +106,14 @@ export function isVideoHostUrl(raw) {
   const url = parseUrl(raw);
   return Boolean(url && providerFor(url));
 }
+
+export function instagramSource(source) {
+  if (source?.type !== 'url' && source?.type !== 'screenshot') return null;
+  const media = classifyMediaUrl(source.file_path);
+  return media?.provider === 'instagram' ? media : null;
+}
+
+export function sourceViewerPath(source) {
+  const screen = source.type === 'youtube' ? 'youtube' : instagramSource(source) ? 'video' : 'viewer';
+  return `/${screen}/${source.id}`;
+}

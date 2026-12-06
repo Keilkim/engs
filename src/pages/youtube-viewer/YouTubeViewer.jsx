@@ -2,6 +2,9 @@ import { useState, useEffect, useEffectEvent, useCallback, useRef, useMemo, useS
 import { useLocation, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import YouTube from 'react-youtube';
+import InstagramPlayer from '../../components/youtube/InstagramPlayer';
+import InstagramCaptionButton from '../../components/youtube/InstagramCaptionButton';
+import { instagramSource } from '../../lib/mediaUrl';
 import { VideoViewerSkeleton } from '../../components/ViewerSkeleton';
 import ViewerHeader from '../../components/ViewerHeader';
 import { useToast, useConfirm } from '../../components/feedback';
@@ -118,6 +121,13 @@ const YT_BUFFERING = 3;
 const PLAY_REQUEST_TIMEOUT_MS = 4000;
 
 const slowSpeedTitle = (speed) => (speed < 1 ? '또박또박 느리게' : undefined);
+
+function videoBookmark(mark, duration) {
+  if (mark?.kind === 'progress' && duration > 0) {
+    return { ...mark, kind: 'video', time: duration * mark.percent / 100, duration };
+  }
+  return mark?.kind === 'video' ? mark : null;
+}
 
 function VideoSourceViewer({ id }) {
   const navigate = useNavigate();
@@ -265,8 +275,9 @@ function VideoSourceViewer({ id }) {
     };
   }, [isDragging, effectiveLayout]);
 
+  const instagram = useMemo(() => instagramSource(source), [source]);
   const isGemini = source?.captions_data?.source === 'gemini';
-  const player = useYouTubePlayer(isGemini ? source.captions_data.segments : undefined);
+  const player = useYouTubePlayer(isGemini || instagram ? source?.captions_data?.segments : undefined);
   const readingBookmark = useReadingBookmark(id);
   // The automatically remembered playback spot; the bookmark stays an explicit mark.
   const remembered = useReadingPosition(id);
@@ -312,7 +323,7 @@ function VideoSourceViewer({ id }) {
 
         // Opened through the wrong route (any non-video source): show it in the
         // viewer that handles it instead of asking the learner to.
-        if (data && data.type !== 'youtube') {
+        if (data && data.type !== 'youtube' && !instagramSource(data)) {
           navigate(`/viewer/${id}`, { replace: true });
           return;
         }
@@ -373,7 +384,7 @@ function VideoSourceViewer({ id }) {
 
   // Virtual-slow ("또박또박 느리게") playback engine. Gated on the master feature,
   // word timings, and the embed actually honoring sub-1x rates.
-  const virtualEnabled = featureOn && hasWordTimeline && subRatesSupported;
+  const virtualEnabled = featureOn && hasWordTimeline && subRatesSupported && !!videoId;
   const gap = useGapExpandedPlayback({
     videoId,
     // The player knows the length even when the add flow couldn't store one;
@@ -532,7 +543,7 @@ function VideoSourceViewer({ id }) {
     }
     const mark = resumeBookmark && !readingBookmark.ready
       ? navigationBookmark(handoff, user?.id, id) : readingBookmark.bookmark;
-    const bookmark = mark?.kind === 'video' ? mark : null;
+    const bookmark = videoBookmark(mark, duration);
     const exact = resumeBookmark && bookmark;
     if (!learnerStarted && (!readingBookmark.settled || (!exact && !remembered.ready))) return;
     restoredBookmarkFor.current = id;
@@ -828,6 +839,10 @@ function VideoSourceViewer({ id }) {
             '--player-width': `${playerWidth}%`,
           }}
         >
+          {instagram && <InstagramPlayer media={instagram} title={source.title} segments={segments}
+            onReady={onReady} onStateChange={onStateChange} onEnd={onEnd}
+            onPlaybackRateChange={onPlaybackRateChange} onTimeChange={player.onTimeChange}
+            onUnavailable={player.onUnavailable} />}
           {videoId && (
             <YouTube
               videoId={videoId}
@@ -874,9 +889,9 @@ function VideoSourceViewer({ id }) {
         <div className="youtube-side">
         <VideoTransport
           currentTime={displayTime}
-          duration={player.duration || source.youtube_data?.duration || 0}
+          duration={videoDuration}
           onSeek={handleSeek}
-          reading={readingBookmark}
+          reading={{ ...readingBookmark, bookmark: videoBookmark(readingBookmark.bookmark, videoDuration) }}
           playing={transportShowsPlaying}
           waiting={!!slowWait}
           onTogglePlay={toggleTransport}
@@ -910,13 +925,14 @@ function VideoSourceViewer({ id }) {
               onClose={finishCaptionHint}
             />
           )}
-          <CaptionDisplay
+          {instagram && !segments.length ? <InstagramCaptionButton sourceId={id} url={instagram.canonicalUrl}
+            onSaved={captions => setSource(current => ({ ...current, captions_data: captions }))} /> : <CaptionDisplay
             // Remount on source change, row-mode toggle, AND a mid-session
             // upgrade flipping chunks on (useChunks), so the index-keyed
             // caption-translation state starts clean and never serves a wrong row.
             key={`${id}:${rowMode}:${useChunks}:${source.captions_data?.timingVersion || 0}`}
             segments={rows}
-            sentenceTiming={isGemini && !useChunks}
+            sentenceTiming={(isGemini || !!instagram) && !useChunks}
             currentTime={displayTime}
             isPlaying={displayIsPlaying}
             // Normal mode's clock is a 200ms poll, so the word highlight
@@ -934,7 +950,7 @@ function VideoSourceViewer({ id }) {
             onFocusShown={markFocusShown}
             showTranslation={showCaptionTranslation}
             translationLang={translationLangCode}
-          />
+          />}
         </div>
         </div>
       </div>
@@ -947,7 +963,7 @@ function VideoSourceViewer({ id }) {
         word={selectedWord}
         isGrammarMode={isGrammarMode}
         sourceId={id}
-        sourceType="youtube"
+        sourceType={instagram ? 'instagram' : 'youtube'}
         segmentIndex={selectedSegmentIndex}
         wordIndex={selectedWordIndex}
         timestamp={selectedTimestamp}

@@ -146,9 +146,9 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
         return;
       }
 
-      const selectionRect = isYouTube
+      const selectionRect = isYouTube || isInstagram
         ? JSON.stringify({
-            type: 'youtube_word',
+            type: isInstagram ? 'instagram_word' : 'youtube_word',
             segmentIndex, // STORED-segment index (translated from the display row)
             wordIndex,
             timestamp,
@@ -157,8 +157,7 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
             ...(typeof sceneStart === 'number' ? { sceneStart } : {}),
             ...(typeof sceneEnd === 'number' ? { sceneEnd } : {}),
           })
-        : isInstagram
-        ? JSON.stringify({ type: 'instagram_word', segmentIndex, timestamp })
+
         : isChat
         ? JSON.stringify({ type: 'chat_word' })
         : JSON.stringify({ bounds: wordBbox, page: currentPage });

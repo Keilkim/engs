@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyMediaUrl, extractUrl, isVideoHostUrl, YOUTUBE_ID_RE } from './mediaUrl.js';
+import { sourceViewerPath, classifyMediaUrl, extractUrl, isVideoHostUrl, YOUTUBE_ID_RE } from './mediaUrl.js';
 
 const ID = 'dQw4w9WgXcQ';
 
@@ -94,4 +94,13 @@ test('the link is taken out of pasted share text', () => {
   assert.equal(extractUrl('이거 봐 example.com/a.pdf'), 'example.com/a.pdf');
   assert.equal(extractUrl('  youtu.be/dQw4w9WgXcQ  '), 'youtu.be/dQw4w9WgXcQ');
   assert.equal(extractUrl('링크 없음 그냥 글'), '');
+});
+
+test('saved reels and legacy Instagram screenshots open the shared video viewer', () => {
+  for (const type of ['url', 'screenshot']) {
+    assert.equal(sourceViewerPath({ id: 4, type, file_path: 'https://www.instagram.com/reel/Example/' }), '/video/4');
+    assert.equal(sourceViewerPath({ id: 4, type, file_path: 'https://www.example.com/reel/Example/' }), '/viewer/4');
+    assert.equal(sourceViewerPath({ id: 4, type, file_path: 'https://www.instagram.com/nasa/' }), '/viewer/4');
+  }
+  assert.equal(sourceViewerPath({ id: 4, type: 'youtube' }), '/youtube/4');
 });

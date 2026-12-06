@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
-import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
+import { Navigate, useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { deleteSource } from '../../services/source';
 import { deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
 import WordQuickMenu from '../../components/modals/WordQuickMenu';
@@ -14,7 +14,6 @@ import { buildPageContext, pageCitationStyle } from '../../services/ai/sourceCon
 import { useSourceData, useOcrWords, useSentenceFinder, useMinimap, useAnnotationHelpers, useModalState, useVocabularyPanel, usePageNavigation, useDesktopGestures, useTouchStateMachine } from './hooks';
 import { ImageContentView, VocabPanel } from './components';
 import WebCaptureRecovery from './components/WebCaptureRecovery';
-import EmbedVideoView from './components/EmbedVideoView';
 import LegacyVideoNotice from './components/LegacyVideoNotice';
 import ImportNotices from './components/ImportNotices';
 import { classifyMediaUrl } from '../../lib/mediaUrl';
@@ -851,10 +850,12 @@ const zoomOrigin = { x: 0, y: 0 };
   // A stored link that is really a video: an Instagram post saved as 'url', or a
   // video captured as a screenshot before link detection was fixed.
   const media = source.type === 'url' || source.type === 'screenshot' ? classifyMediaUrl(source.file_path) : null;
-  const embedMedia = media && media.provider !== 'youtube' ? media : null;
+  if (media?.provider === 'instagram') {
+    return <Navigate replace to={{ pathname: `/video/${id}`, search: location.search, hash: location.hash }} state={location.state} />;
+  }
   // A page image (not an article or an embedded video) is where tap, long-press and the
   // bookmark live, so that is where the bookmark button and the first-time hint appear.
-  const displayImage = (embedMedia || (source.type === 'url' && source.content)) ? null : getDisplayImage();
+  const displayImage = (source.type === 'url' && source.content) ? null : getDisplayImage();
   const bookmarkHere = readingBookmark.bookmark?.kind === 'document' && readingBookmark.bookmark.page === currentPage;
 
   return (
@@ -879,7 +880,7 @@ const zoomOrigin = { x: 0, y: 0 };
             </button>
           )}
           {/* The embedded video view has its own full-width "open" button. */}
-          {source.file_path && !embedMedia && (
+          {source.file_path && (
             <a
               href={source.file_path}
               target="_blank"
@@ -913,13 +914,11 @@ const zoomOrigin = { x: 0, y: 0 };
             }}
           />
         )}
-        {!embedMedia && (
-          <ImportNotices
-            source={source}
-            pages={pages}
-            onOcrUpdated={ocrData => setSourceState(current => (current ? { ...current, ocr_data: ocrData } : current))}
-          />
-        )}
+        <ImportNotices
+          source={source}
+          pages={pages}
+          onOcrUpdated={ocrData => setSourceState(current => (current ? { ...current, ocr_data: ocrData } : current))}
+        />
         {/* After the notices above (they share the top of the reading area), so it only
             ever floats over the page itself, never over a notice or its button. */}
         {displayImage && readerHint.shown && (
@@ -931,54 +930,49 @@ const zoomOrigin = { x: 0, y: 0 };
             />
           </div>
         )}
-        {embedMedia ? (
-          <EmbedVideoView key={id} media={embedMedia} source={source} readingBookmark={readingBookmark} onWord={openWordMenu}
-            onCaptions={captions => setSourceState(current => current?.id === source.id ? { ...current, captions_data: captions } : current)} />
-        ) : (
-          <ImageContentView
-            source={source}
-            ocrWords={ocrWords}
-            readingBookmark={readingBookmark.bookmark}
-            onRemoveBookmark={readingBookmark.remove}
-            currentPage={currentPage}
-            setCurrentPage={setCurrentPage}
-            setImageContainer={setImageContainer}
-            zoomWrapperRef={zoomWrapperRef}
-            scrollContainerRef={scrollContainerRef}
-            contentRef={contentRef}
-            mobileNavRef={mobileNavRef}
-            zoomScale={zoomScale}
-            zoomOrigin={zoomOrigin}
-            panOffset={panOffset}
-            gestureTransform={gestureTransform}
-            pressHighlightRef={pressHighlightRef}
-            isShaking={isShaking}
-            handleImagePointerDown={handleImagePointerDown}
-            handleImagePointerMove={handleImagePointerMove}
-            handleImagePointerUp={handleImagePointerUp}
-            penModeActive={penModeActive}
-            penColor={penColor}
-            penStrokeWidth={penStrokeWidth}
-            penStrokes={penStrokes}
-            activeModal={activeModal}
-            highlightedVocabId={highlightedVocabId}
-            pageAnnotations={pageAnnotations}
-            highlightVocabularyWords={highlightAllContent}
-            minimapViewportRef={minimapViewportRef}
-            minimapRef={minimapRef}
-            handleMinimapMouseDown={handleMinimapMouseDown}
-            handleMinimapMouseMove={handleMinimapMouseMove}
-            handleMinimapMouseUp={handleMinimapMouseUp}
-            handleMinimapTouchStart={handleMinimapTouchStart}
-            handleMinimapTouchMove={handleMinimapTouchMove}
-            handleMinimapTouchEnd={handleMinimapTouchEnd}
-            pages={pages}
-            hasPages={hasPages}
-            displayImage={displayImage}
-            sidebarCollapsed={sidebarCollapsed}
-            setSidebarCollapsed={setSidebarCollapsed}
-          />
-        )}
+        <ImageContentView
+          source={source}
+          ocrWords={ocrWords}
+          readingBookmark={readingBookmark.bookmark}
+          onRemoveBookmark={readingBookmark.remove}
+          currentPage={currentPage}
+          setCurrentPage={setCurrentPage}
+          setImageContainer={setImageContainer}
+          zoomWrapperRef={zoomWrapperRef}
+          scrollContainerRef={scrollContainerRef}
+          contentRef={contentRef}
+          mobileNavRef={mobileNavRef}
+          zoomScale={zoomScale}
+          zoomOrigin={zoomOrigin}
+          panOffset={panOffset}
+          gestureTransform={gestureTransform}
+          pressHighlightRef={pressHighlightRef}
+          isShaking={isShaking}
+          handleImagePointerDown={handleImagePointerDown}
+          handleImagePointerMove={handleImagePointerMove}
+          handleImagePointerUp={handleImagePointerUp}
+          penModeActive={penModeActive}
+          penColor={penColor}
+          penStrokeWidth={penStrokeWidth}
+          penStrokes={penStrokes}
+          activeModal={activeModal}
+          highlightedVocabId={highlightedVocabId}
+          pageAnnotations={pageAnnotations}
+          highlightVocabularyWords={highlightAllContent}
+          minimapViewportRef={minimapViewportRef}
+          minimapRef={minimapRef}
+          handleMinimapMouseDown={handleMinimapMouseDown}
+          handleMinimapMouseMove={handleMinimapMouseMove}
+          handleMinimapMouseUp={handleMinimapMouseUp}
+          handleMinimapTouchStart={handleMinimapTouchStart}
+          handleMinimapTouchMove={handleMinimapTouchMove}
+          handleMinimapTouchEnd={handleMinimapTouchEnd}
+          pages={pages}
+          hasPages={hasPages}
+          displayImage={displayImage}
+          sidebarCollapsed={sidebarCollapsed}
+          setSidebarCollapsed={setSidebarCollapsed}
+        />
 
         {/* Memo markers displayed as floating indicators */}
         {annotations

@@ -1,3 +1,4 @@
+import InstagramPlayer from '../../components/youtube/InstagramPlayer';
 import { useState, useEffect, useCallback } from 'react';
 import YouTube from 'react-youtube';
 import useYouTubePlayer, { PLAYBACK_SPEEDS } from '../../hooks/useYouTubePlayer';
@@ -18,7 +19,7 @@ const FALLBACK_WINDOW = 7;
  * don't trigger the card's tap-to-reveal. The iframe is mounted lazily on first
  * tap so flipping past cards you don't listen to costs nothing.
  */
-export default function ScenePlayer({ videoId, sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd, onInteract }) {
+export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd, onInteract }) {
   const [mounted, setMounted] = useState(false);
   const { start, end } = useSceneBounds({ sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd });
 
@@ -26,7 +27,7 @@ export default function ScenePlayer({ videoId, sourceId, segmentIndex, fallbackS
     currentTime,
     isPlaying,
     onReady,
-    onStateChange,
+    onStateChange, onTimeChange, onPlaybackRateChange, onUnavailable,
     onEnd,
     seekTo,
     playVideo,
@@ -86,14 +87,15 @@ export default function ScenePlayer({ videoId, sourceId, segmentIndex, fallbackS
   return (
     <div className="scene-player">
       <div className="scene-player-video">
-        <YouTube
+        {instagram ? <InstagramPlayer media={instagram} onReady={handleReady} onStateChange={onStateChange}
+          onEnd={onEnd} onTimeChange={onTimeChange} onPlaybackRateChange={onPlaybackRateChange} onUnavailable={onUnavailable} /> : <YouTube
           videoId={videoId}
           opts={opts}
           onReady={handleReady}
           onStateChange={onStateChange}
           onEnd={onEnd}
           className="scene-youtube"
-        />
+        />}
       </div>
       <div className="scene-player-controls">
         <button className="scene-replay-button" onClick={replay}>

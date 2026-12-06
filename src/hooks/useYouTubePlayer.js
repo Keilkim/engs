@@ -89,13 +89,21 @@ export function useYouTubePlayer(sentenceCues) {
     }
   }, [duration]);
 
+  const onUnavailable = useCallback(() => {
+    playerRef.current = null;
+    setIsReady(false);
+    setPlayerState(PLAYER_STATES.UNSTARTED);
+    setPlaybackRateState(1);
+    pendingSeekRef.current = null;
+  }, []);
+
   const onEnd = useCallback(() => {
     setPlayerState(PLAYER_STATES.ENDED);
   }, []);
 
   const seekTo = useCallback((seconds, allowSeekAhead = true) => {
     if (!playerRef.current) return;
-    if (playerState === PLAYER_STATES.UNSTARTED || playerState === PLAYER_STATES.CUED) {
+    if (!playerRef.current.canSeekBeforePlay && (playerState === PLAYER_STATES.UNSTARTED || playerState === PLAYER_STATES.CUED)) {
       // UNSTARTED: don't force playback — remember the target and let the
       // onStateChange handler seek once the user presses play.
       pendingSeekRef.current = seconds;
@@ -133,6 +141,8 @@ export function useYouTubePlayer(sentenceCues) {
     isPlaying: playerState === PLAYER_STATES.PLAYING,
     playbackRate,
     subRatesSupported,
+    onTimeChange: setCurrentTime,
+    onUnavailable,
     onReady,
     onStateChange,
     onEnd,

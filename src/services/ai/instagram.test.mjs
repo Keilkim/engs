@@ -80,3 +80,29 @@ for (const [name, options, code, stages] of [
     assert.deepEqual(events, stages);
   });
 }
+
+test('playback resolves public metadata without downloading or transcribing the media', async t => {
+  const { default: playback } = await import('../../../api/instagram-video.js');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    if (url === 'https://ig.fixture.test/auth/v1/user') return Response.json({ id: 'test-user' });
+    assert.equal(url, link + 'embed/');
+    const media = { ...video, owner: { username: 'public_account' },
+      thumbnail_src: 'https://external.example.test/img.jpg',
+      edge_media_to_caption: { edges: [{ node: { text: 'Public reel\nSecond line' } }] } };
+    return new Response(embed(media), { headers: { 'content-type': 'text/html' } });
+  });
+  const headers = {};
+  const response = { setHeader(k, v) { headers[k] = v; }, on() {},
+    status(n) { this.code = n; return this; }, json(value) { this.body = value; } };
+  await playback({ method: 'POST', headers: {}, body: { url: link } }, response);
+  assert.equal(response.code, 401);
+  assert.equal(calls.length, 0);
+
+  await playback({ method: 'POST', headers: { authorization: 'Bearer metadata-test-user' }, body: { url: link } }, response);
+  assert.equal(response.code, 200);
+  assert.deepEqual(response.body, { url, duration: 27.56, author: 'public_account', title: 'Public reel' });
+  assert.equal(headers['Cache-Control'], 'private, no-store');
+  assert.deepEqual(calls, ['https://ig.fixture.test/auth/v1/user', link + 'embed/']);
+});

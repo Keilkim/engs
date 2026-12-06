@@ -4,7 +4,7 @@ import { deleteSource, prefetchSource } from '../../services/source';
 import Buddy from '../../components/Buddy';
 import SparkleIcon from '../../components/SparkleIcon';
 import { SkeletonBlock, SkeletonImage } from '../../components/Skeleton';
-import { classifyMediaUrl } from '../../lib/mediaUrl';
+import { classifyMediaUrl, instagramSource, sourceViewerPath } from '../../lib/mediaUrl';
 import { userFacingMessage } from '../../i18n/userMessage';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import { readingProgress } from '../../utils/resumePosition';
@@ -15,7 +15,8 @@ const SKELETON_ITEMS = Array.from({ length: 6 }, (_, i) => i);
 // A link row can hold a video post (e.g. Instagram saved as 'url'); label and
 // draw it as something to watch, not as a page.
 function isWatchable(source) {
-  return source.type === 'youtube' || (source.type === 'url' && !!classifyMediaUrl(source.file_path));
+  if (source.type === 'url') return !!classifyMediaUrl(source.file_path);
+  return source.type === 'youtube' || !!instagramSource(source);
 }
 
 // What kind of thing a source is, in the learner's words (shown on the card and
@@ -34,8 +35,6 @@ export function progressLabel(position) {
   return progress > 0 ? `, ${Math.round(progress * 100)}% 진행` : '';
 }
 
-const viewerPath = source => (source.type === 'youtube' ? `/youtube/${source.id}` : `/viewer/${source.id}`);
-
 // Respond on press: the screen's code and the row start loading before the tap
 // ends. A row can be megabytes (page images), and a finger that lands on a card
 // to scroll must not download it: on touch the row is read only once the press
@@ -44,7 +43,7 @@ const TOUCH_WARM_DELAY_MS = 90;
 let pressTimer = null;
 
 function warmScreen(source) {
-  const screen = source.type === 'youtube'
+  const screen = source.type === 'youtube' || instagramSource(source)
     ? import('../../pages/youtube-viewer/YouTubeViewer')
     : import('../../pages/viewer/Viewer');
   screen.catch(() => {});
@@ -163,7 +162,7 @@ export default function SourceGrid({ sources, loading, columnCount = 2, onSource
       onSelectToggle?.(source.id);
       return;
     }
-    navigate(viewerPath(source));
+    navigate(sourceViewerPath(source));
   }
 
   // The same question and failure line as the viewers' "이 자료 삭제": the app's confirm

@@ -1,3 +1,4 @@
+import { sourceViewerPath } from '../../lib/mediaUrl';
 import { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
@@ -124,18 +125,13 @@ export default function Home() {
   );
 
   function openRecentSource() {
-    const path = recentSource.type === 'youtube' ? 'youtube' : 'viewer';
-    navigate(`/${path}/${recentSource.id}?resume=bookmark`, { state: {
+    navigate(`${sourceViewerPath(recentSource)}?resume=bookmark`, { state: {
       resumeBookmark: recentBookmark ? { userId, sourceId: recentSource.id, position: recentBookmark } : null,
     } });
   }
 
   function openSource(source) {
-    if (source.type === 'youtube') {
-      navigate(`/youtube/${source.id}`);
-    } else {
-      navigate(`/viewer/${source.id}`);
-    }
+    navigate(sourceViewerPath(source));
   }
 
   // The AI title goes, the learner's own comes back; the index keeps the record.

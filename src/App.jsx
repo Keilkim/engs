@@ -114,8 +114,8 @@ function App() {
             }
           />
 
-          <Route
-            path="/youtube/:id"
+          {['/youtube/:id', '/video/:id'].map(path => <Route
+            key={path} path={path}
             element={
               <ProtectedRoute>
                 <Suspense fallback={<ViewerRouteFallback video />}>
@@ -123,7 +123,7 @@ function App() {
                 </Suspense>
               </ProtectedRoute>
             }
-          />
+          />)}
 
           {/* Catch-all route */}
           <Route path="*" element={<NotFoundRedirect />} />

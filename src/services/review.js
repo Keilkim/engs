@@ -7,7 +7,7 @@ import { noteReviewItemsChanged, noteReviewRecorded, reviewItemsWriteMark } from
 // What a card shows. selection_rect stays out: on PDF/image saves it holds every word's OCR box,
 // and only the YouTube scene button reads it (getReviewScenes, after the card is up).
 const CARD_SELECT = `*, annotation:annotations(id, source_id, selected_text, ai_analysis_json, memo_content,
-  source:sources(id, title, type, video_id:youtube_data->>video_id))`;
+  source:sources(id, title, type, file_path, video_id:youtube_data->>video_id))`;
 // Enough to pick a batch (chooseBatch) and list its sources, for the whole due backlog.
 const SCHEDULE_SELECT = `id, status, next_review_date, last_reviewed, repetitions,
   annotation:annotations(id, source_id, selected_text, source:sources(id, title, type))`;

@@ -1,5 +1,5 @@
-// A public Instagram embed supplies its own MP4. Keep expiring CDN addresses
-// on the server and only accept the media belonging to the requested post.
+// A public Instagram embed supplies its own expiring MP4. Resolve it on demand
+// and only accept the CDN media belonging to the requested post.
 import { classifyMediaUrl } from '../../src/lib/mediaUrl.js';
 
 const UNAVAILABLE = '이 게시물에서 공개 영상을 가져올 수 없어요. 인스타그램에서 재생할 수 있는 공개 영상인지 확인해 주세요.';
@@ -29,13 +29,23 @@ export function publishedVideo(html, id) {
     if (data.context.copyright_blocked !== false || media?.shortcode !== id ||
         media.is_video !== true || media.owner?.is_private || !Number.isFinite(media.video_duration) ||
         media.video_duration <= 0) throw unavailable();
-    let url;
-    try { url = new URL(media.video_url); } catch { throw unavailable(); }
-    if (url.protocol !== 'https:' || url.port || url.username || url.password ||
-        !/(?:^|\.)(?:cdninstagram\.com|fbcdn\.net)$/.test(url.hostname)) throw unavailable();
-    return { url: url.href, duration: media.video_duration };
+    const url = cdnUrl(media.video_url);
+    if (!url) throw unavailable();
+    const thumbnail = cdnUrl(media.thumbnail_src || media.display_url);
+    const author = media.owner?.username;
+    const title = media.edge_media_to_caption?.edges?.[0]?.node?.text?.split('\n')[0]?.trim().slice(0, 120);
+    return { url, duration: media.video_duration, ...(thumbnail && { thumbnail }),
+      ...(typeof author === 'string' && { author }), ...(title && { title }) };
   }
   throw unavailable();
+}
+
+function cdnUrl(value) {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && !u.port && !u.username && !u.password &&
+      /(?:^|\.)(?:cdninstagram\.com|fbcdn\.net)$/.test(u.hostname) ? u.href : null;
+  } catch { return null; }
 }
 
 async function boundedBody(url, signal, limit, mime, tooLarge) {
@@ -58,13 +68,17 @@ async function boundedBody(url, signal, limit, mime, tooLarge) {
   return Buffer.concat(chunks, size);
 }
 
-export async function getInstagramVideo(link, maxSeconds, signal) {
+export async function getInstagramPlayback(link, signal) {
   const media = typeof link === 'string' && link.length <= 2048 && classifyMediaUrl(link);
   if (media?.provider !== 'instagram' || media.id.length > 64) {
     throw Object.assign(new Error('인스타그램 릴스 또는 게시물 링크를 확인해 주세요.'), { status: 400 });
   }
   const html = await boundedBody(media.embedUrl, signal, 2_000_000, /^text\/html\b/i, unavailable);
-  const { url, duration } = publishedVideo(html.toString('utf8'), media.id);
+  return publishedVideo(html.toString('utf8'), media.id);
+}
+
+export async function getInstagramVideo(link, maxSeconds, signal) {
+  const { url, duration } = await getInstagramPlayback(link, signal);
   if (duration > maxSeconds) throw Object.assign(new Error('영상이 너무 길어요.'), { status: 413 });
   const buffer = await boundedBody(url, signal, MAX_VIDEO_BYTES, /^video\/mp4\b/i, () =>
     Object.assign(new Error('이 인스타그램 영상은 자막 생성 파일 한도(25MB)를 넘어요.'), { status: 413 }));

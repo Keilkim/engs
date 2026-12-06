@@ -10,7 +10,7 @@ import { validatePattern } from '../../services/ai/grammarPrompt';
  * Hook for grammar pattern analysis, selection, and save logic
  */
 export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, currentPage, onSaved, onClose, sourceType, segmentIndex, wordIndex, timestamp, sceneStart, sceneEnd }) {
-  const isYouTube = sourceType === 'youtube';
+  const isVideo = sourceType === 'youtube' || sourceType === 'instagram';
   const [grammarData, setGrammarData] = useState(null);
   const [checkedPatterns, setCheckedPatterns] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -93,9 +93,9 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
         .map(p => validatePattern(p, grammarData.originalText));
 
       let selectionRect;
-      if (isYouTube) {
+      if (isVideo) {
         selectionRect = JSON.stringify({
-          type: 'youtube_grammar',
+          type: sourceType === 'instagram' ? 'instagram_grammar' : 'youtube_grammar',
           segmentIndex, // STORED-segment index (translated from the display row)
           wordIndex,
           timestamp,

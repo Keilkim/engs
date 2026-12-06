@@ -1,3 +1,4 @@
+import { instagramSource, sourceViewerPath } from '../../lib/mediaUrl';
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Buddy from '../../components/Buddy';
@@ -240,11 +241,13 @@ export default function Review() {
   const source = practice.current?.annotation?.source;
   const rect = safeJsonParse(practice.scene, null);
   const sceneStart = rect?.sceneStart ?? rect?.timestamp;
-  const canPlayScene = rect?.type === 'youtube_word' && source?.video_id && typeof sceneStart === 'number';
+  const instagram = instagramSource(source);
+  const canPlayScene = typeof sceneStart === 'number' &&
+    ((rect?.type === 'youtube_word' && source?.video_id) || (rect?.type === 'instagram_word' && instagram));
   // Opens the source at this card's word (its page or scene), where the viewer briefly lights it up.
   const focusId = practice.current?.annotation?.id;
   const sourcePath = source?.id
-    ? `${source.type === 'youtube' ? '/youtube' : '/viewer'}/${source.id}${focusId != null ? `?focus=${encodeURIComponent(focusId)}` : ''}`
+    ? `${sourceViewerPath(source)}${focusId != null ? `?focus=${encodeURIComponent(focusId)}` : ''}`
     : null;
   const maskedDefinition = mode === 'speak' && card.vocabulary ? maskAnswer(card.definition, card.answers) : card.definition;
   const result = practice.result;
@@ -419,7 +422,7 @@ export default function Review() {
           {hintOpen && !practice.revealed && <p className="practice-sentence" lang="en">{card.sentence}</p>}
           {mode !== 'quiet' && practice.revealed && <button className="practice-text-button" disabled={locked} onClick={() => audio.playing() ? stopAudio() : playByTap(card.speech)}>{audio.speaking ? '재생 멈추기' : '발음 듣기'}</button>}
           {mode !== 'quiet' && canPlayScene && <button className="practice-text-button" disabled={locked} onClick={() => { stopAudio(); setSceneOpen(value => !value); if (!practice.revealed) practice.hint(); }}>{sceneOpen ? '장면 닫기' : '저장한 영상 장면 보기'}</button>}
-          {sceneOpen && mode !== 'quiet' && <Suspense fallback={null}><ScenePlayer key={practice.currentId} videoId={source.video_id} sourceId={source.id} segmentIndex={rect.segmentIndex} fallbackStart={sceneStart} sceneStart={rect.sceneStart} sceneEnd={rect.sceneEnd} /></Suspense>}
+          {sceneOpen && mode !== 'quiet' && <Suspense fallback={null}><ScenePlayer key={practice.currentId} videoId={source.video_id} instagram={instagram} sourceId={source.id} segmentIndex={rect.segmentIndex} fallbackStart={sceneStart} sceneStart={rect.sceneStart} sceneEnd={rect.sceneEnd} /></Suspense>}
           {practice.revealed && sourcePath && <button className="practice-text-button" disabled={locked} onClick={() => { stopAudio(); navigate(sourcePath); }}>원문에서 다시 살펴보기 ↗</button>}
         </div>
 

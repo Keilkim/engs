@@ -136,7 +136,7 @@ export interface SelectionRect {
   words?: OcrWord[];
   page?: number;
   // Pen stroke fields
-  type?: 'pen_stroke' | 'youtube_word' | 'youtube_grammar';
+  type?: 'pen_stroke' | 'youtube_word' | 'youtube_grammar' | 'instagram_word' | 'instagram_grammar';
   points?: Array<{ x: number; y: number }>;
   color?: string;
   strokeWidth?: number;
