@@ -1,6 +1,5 @@
 import { supabase, uploadStorageObject } from './supabase';
 import type { Source, OcrData, YouTubeData, CaptionsData, CaptionSegment } from '../types';
-import { candidateId } from '../lib/discover-core/rank';
 import { apiFetch } from './apiFetch';
 import { readBlobAsDataURL } from '../utils/abort';
 import { createCaptionCache } from './captionCache';
@@ -185,16 +184,14 @@ export async function getSourceThumbnails(ids: Array<string | number>): Promise<
 // Build the set of discovery candidate-ids the user ALREADY has in their library,
 // so the discovery shelf never recommends something already saved. Keys match the
 // discover-core candidateId() format: yt:<video_id>, web:<hash>, pdf:<hash>.
-export async function getSavedExternalKeys(): Promise<Set<string>> {
-  const data = await readAllRows<{ type: string; file_path: string | null; youtube_data: YouTubeData | null }>(() => supabase
-    .from('sources')
-    .select('type, file_path, youtube_data')
-    .order('id', { ascending: true }));
+export async function getSavedExternalKeys(sources?: SourceListRow[]): Promise<Set<string>> {
+  const { candidateId } = await import('../lib/discover-core/rank');
+  const data = sources ?? await getSources();
 
   const keys = new Set<string>();
   for (const row of data) {
     if (row.type === 'youtube') {
-      const vid = row.youtube_data?.video_id;
+      const vid = row.video_id;
       if (vid) keys.add(candidateId({ kind: 'youtube', videoId: vid }));
       continue;
     }
@@ -209,19 +206,22 @@ export async function getSavedExternalKeys(): Promise<Set<string>> {
   return keys;
 }
 
-// `columns` lets a screen skip heavy columns it never reads (e.g. the document
-// viewer has no use for captions_data).
-export async function getSource(id: string, columns = '*'): Promise<Source> {
-  const warm = takeWarmSource(id);
+// Skip page images, OCR and thumbnails for video links (including legacy screenshots).
+export const VIDEO_SOURCE_COLUMNS = 'id, title, type, file_path, youtube_data, captions_data';
+
+export async function getSource(id: string, columns = '*', signal?: AbortSignal): Promise<Source> {
+  signal?.throwIfAborted();
+  const warm = takeWarmSource(id, columns);
   if (warm) {
-    const row = await warm.catch(() => null);
+    const cancel = () => warm.controller.abort();
+    signal?.addEventListener('abort', cancel, { once: true });
+    const row = await warm.promise.catch(() => null).finally(() => signal?.removeEventListener('abort', cancel));
+    signal?.throwIfAborted();
     if (row) return row;
   }
-  const { data, error } = await supabase
-    .from('sources')
-    .select(columns)
-    .eq('id', id)
-    .single();
+  const query = supabase.from('sources').select(columns).eq('id', id);
+  if (signal) query.abortSignal(signal);
+  const { data, error } = await query.single();
 
   if (error) throw error;
   return data as unknown as Source;
@@ -229,39 +229,52 @@ export async function getSource(id: string, columns = '*'): Promise<Source> {
 
 // Opening a source starts reading it on press, so the viewer's own read (a moment
 // later, after navigation and its code load) finds the row already on its way.
-// One full row ('*' is a superset of every viewer's columns), used once and only
-// while fresh; any write to the row or an account change drops it.
+// Only the latest press can become the next navigation. A cancelled press
+// must not retain a multi-megabyte row for the lifetime of the tab.
 const WARM_SOURCE_MS = 15_000;
-const warmSources = new Map<string, { at: number; promise: Promise<Source> }>();
+let warmSource: {
+  key: string; columns: string; at: number; promise: Promise<Source>;
+  controller: AbortController; timer: ReturnType<typeof setTimeout>;
+} | null = null;
 
-function takeWarmSource(id: string | number) {
-  const key = String(id);
-  const entry = warmSources.get(key);
-  warmSources.delete(key);
-  return entry && Date.now() - entry.at < WARM_SOURCE_MS ? entry.promise : null;
+function takeWarmSource(id: string | number, columns: string) {
+  const entry = warmSource;
+  if (!entry || entry.key !== String(id)) return null;
+  clearTimeout(entry.timer);
+  warmSource = null;
+  if (Date.now() - entry.at < WARM_SOURCE_MS && (entry.columns === '*' || entry.columns === columns)) return entry;
+  entry.controller.abort();
+  return null;
 }
 
-function dropWarmSource(id: string | number) {
-  warmSources.delete(String(id));
+function dropWarmSource(id?: string | number) {
+  if (!warmSource || (id != null && warmSource.key !== String(id))) return;
+  clearTimeout(warmSource.timer);
+  warmSource.controller.abort();
+  warmSource = null;
 }
 
-export function prefetchSource(id: string | number): void {
+export function prefetchSource(id: string | number, columns = '*'): void {
   const key = String(id);
-  const entry = warmSources.get(key);
-  if (entry && Date.now() - entry.at < WARM_SOURCE_MS) return;
+  if (warmSource?.key === key && warmSource.columns === columns && Date.now() - warmSource.at < WARM_SOURCE_MS) return;
+  dropWarmSource();
+  const controller = new AbortController();
   const warm = {
+    key, columns, controller,
     at: Date.now(),
+    timer: setTimeout(() => dropWarmSource(key), WARM_SOURCE_MS),
     promise: (async () => {
       const scope = await captureSessionScope();
-      const { data, error } = await supabase.from('sources').select('*')
-        .eq('id', key).eq('user_id', scope.userId).abortSignal(scope.signal).single();
+      controller.signal.throwIfAborted();
+      const { data, error } = await supabase.from('sources').select(columns)
+        .eq('id', key).eq('user_id', scope.userId).abortSignal(AbortSignal.any([scope.signal, controller.signal])).single();
       assertSessionScope(scope);
       if (error) throw error;
       return data as unknown as Source;
     })(),
   };
-  warm.promise.catch(() => { if (warmSources.get(key) === warm) warmSources.delete(key); });
-  warmSources.set(key, warm);
+  warm.promise.catch(() => { if (warmSource === warm) dropWarmSource(); });
+  warmSource = warm;
 }
 
 /**
@@ -297,7 +310,7 @@ const captionLoads = new Map<string, { promise: Promise<CaptionsData | null> | n
 export function clearSourceCaptionsCache() {
   captionsCache.clear();
   captionLoads.clear();
-  warmSources.clear();
+  dropWarmSource();
   listing = null;
 }
 

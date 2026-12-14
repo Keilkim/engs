@@ -15,7 +15,7 @@ function nativeControls(video) {
   };
 }
 
-function NativeVideo({ playback, title, segments, onReady, onStateChange, onEnd, onTimeChange, onPlaybackRateChange, onError }) {
+function NativeVideo({ playback, title, segments, onReady, onAspectRatioChange, onStateChange, onEnd, onTimeChange, onPlaybackRateChange, onError }) {
   const videoRef = useRef(null);
   const controls = useRef(null);
   const trackRef = useRef(null);
@@ -41,7 +41,9 @@ function NativeVideo({ playback, title, segments, onReady, onStateChange, onEnd,
   return <video ref={videoRef} className="instagram-player" src={playback.url} controls playsInline preload="metadata"
     aria-label={title || '인스타그램 영상'} poster={playback.thumbnail}
     onLoadedMetadata={event => {
-      controls.current = nativeControls(event.currentTarget);
+      const video = event.currentTarget;
+      if (video.videoWidth && video.videoHeight) onAspectRatioChange?.(video.videoWidth / video.videoHeight);
+      controls.current = nativeControls(video);
       onReady({ target: controls.current });
       state(2);
     }}
@@ -81,6 +83,7 @@ export default function InstagramPlayer({ media, onUnavailable, ...props }) {
   </div>;
   if (!playback) return <p className="instagram-player-message" role="status">영상을 불러오는 중…</p>;
   return <NativeVideo {...props} playback={playback} onError={() => {
+    props.onAspectRatioChange?.(null);
     onUnavailable?.();
     setError('인스타그램 영상을 재생하지 못했어요.');
   }} />;

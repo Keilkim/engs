@@ -52,7 +52,7 @@ export async function translateLines(lines, targetLang = 'ko', { signal } = {}) 
  * company" gets that sense and an idiom around the word is caught.
  * Returns null when the reply is unusable.
  */
-async function lookupWordWithGemini(word, sentence, translationLang) {
+async function lookupWordWithGemini(word, sentence, translationLang, signal) {
   const langName = LANGUAGE_NAMES[translationLang] || LANGUAGE_NAMES.Korean;
   const data = await fetchGemini({
     contents: [{ parts: [{ text: buildWordLookupPrompt(word, sentence, langName) }] }],
@@ -61,7 +61,7 @@ async function lookupWordWithGemini(word, sentence, translationLang) {
       thinkingConfig: { thinkingLevel: 'minimal' },
       responseMimeType: 'application/json',
     },
-  });
+  }, { signal });
   const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
   return formatWordDefinition(parseGeminiJSON(responseText), translationLang, word);
 }
@@ -76,7 +76,7 @@ async function lookupWordWithGemini(word, sentence, translationLang) {
  * `lemma`/`form` give the dictionary form ("went" → go, past); form 'base'
  * means not inflected, both '' mean unknown.
  */
-export async function lookupWord(word, { sentence } = {}) {
+export async function lookupWord(word, { sentence, signal } = {}) {
   const cleanWord = word.replace(/[.,;:!?"'()[\]{}]/g, '').trim();
   if (!cleanWord) {
     return { word, phonetic: '', definition: '', error: 'UNRECOGNIZED_WORD' };
@@ -86,7 +86,8 @@ export async function lookupWord(word, { sentence } = {}) {
   const langCode = LANG_CODES[translationLang] || 'ko';
 
   try {
-    const result = await lookupWordWithGemini(cleanWord, sentence, translationLang);
+    const result = await lookupWordWithGemini(cleanWord, sentence, translationLang, signal);
+    signal?.throwIfAborted();
     if (result) {
       // The AI judged the form (even 'base'): keep it. Only a reply that said
       // nothing about it gets the offline guess.
@@ -94,6 +95,7 @@ export async function lookupWord(word, { sentence } = {}) {
       return { word: cleanWord, ...result, ...(known ? {} : inferLemma(cleanWord, sentence)) };
     }
   } catch (err) {
+    signal?.throwIfAborted();
     logError('lookupWord.gemini', err);
   }
 
@@ -103,7 +105,7 @@ export async function lookupWord(word, { sentence } = {}) {
   const headword = lemma || cleanWord;
 
   try {
-    const dictResponse = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(headword)}`);
+    const dictResponse = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(headword)}`, { signal });
 
     if (dictResponse.ok) {
       const dictData = await dictResponse.json();
@@ -119,7 +121,7 @@ export async function lookupWord(word, { sentence } = {}) {
         }
       }
 
-      const translated = await googleTranslate(definitions.join('\n'), langCode);
+      const translated = await googleTranslate(definitions.join('\n'), langCode, { signal });
 
       return {
         word: cleanWord,
@@ -130,11 +132,12 @@ export async function lookupWord(word, { sentence } = {}) {
       };
     }
   } catch (err) {
+    signal?.throwIfAborted();
     logError('lookupWord.dictionary', err);
   }
 
   try {
-    const translated = await googleTranslate(headword, langCode);
+    const translated = await googleTranslate(headword, langCode, { signal });
     return {
       word: cleanWord,
       phonetic: '',
@@ -143,6 +146,7 @@ export async function lookupWord(word, { sentence } = {}) {
       form,
     };
   } catch (err) {
+    signal?.throwIfAborted();
     logError('lookupWord.translate', err);
   }
 

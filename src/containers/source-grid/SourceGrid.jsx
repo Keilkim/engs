@@ -1,10 +1,10 @@
 import { useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { deleteSource, prefetchSource } from '../../services/source';
+import { deleteSource, prefetchSource, VIDEO_SOURCE_COLUMNS } from '../../services/source';
 import Buddy from '../../components/Buddy';
 import SparkleIcon from '../../components/SparkleIcon';
 import { SkeletonBlock, SkeletonImage } from '../../components/Skeleton';
-import { classifyMediaUrl, instagramSource, sourceViewerPath } from '../../lib/mediaUrl';
+import { classifyMediaUrl, isVideoSource, sourceViewerPath } from '../../lib/mediaUrl';
 import { userFacingMessage } from '../../i18n/userMessage';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import { readingProgress } from '../../utils/resumePosition';
@@ -16,7 +16,7 @@ const SKELETON_ITEMS = Array.from({ length: 6 }, (_, i) => i);
 // draw it as something to watch, not as a page.
 function isWatchable(source) {
   if (source.type === 'url') return !!classifyMediaUrl(source.file_path);
-  return source.type === 'youtube' || !!instagramSource(source);
+  return isVideoSource(source);
 }
 
 // What kind of thing a source is, in the learner's words (shown on the card and
@@ -42,8 +42,8 @@ export function progressLabel(position) {
 const TOUCH_WARM_DELAY_MS = 90;
 let pressTimer = null;
 
-function warmScreen(source) {
-  const screen = source.type === 'youtube' || instagramSource(source)
+function warmScreen(video) {
+  const screen = video
     ? import('../../pages/youtube-viewer/YouTubeViewer')
     : import('../../pages/viewer/Viewer');
   screen.catch(() => {});
@@ -56,17 +56,19 @@ function cancelPress() {
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function pressToWarm(source) {
+  const video = isVideoSource(source);
+  const warm = () => prefetchSource(source.id, video ? VIDEO_SOURCE_COLUMNS : '*');
   return {
     onPointerDown(event) {
-      warmScreen(source);
+      warmScreen(video);
       cancelPress();
-      if (event.pointerType === 'mouse') prefetchSource(source.id);
-      else pressTimer = setTimeout(() => { pressTimer = null; prefetchSource(source.id); }, TOUCH_WARM_DELAY_MS);
+      if (event.pointerType === 'mouse') warm();
+      else pressTimer = setTimeout(() => { pressTimer = null; warm(); }, TOUCH_WARM_DELAY_MS);
     },
     onPointerUp() {
       if (!pressTimer) return;
       cancelPress();
-      prefetchSource(source.id);
+      warm();
     },
     onPointerCancel: cancelPress,
   };

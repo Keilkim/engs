@@ -44,8 +44,8 @@ export function readerHintLines({ pointer = false, pages = false, bookmark = tru
 /** What the caption hint says (same idea as readerHintLines). */
 export function captionHintLines({ pointer = false } = {}) {
   const lines = [
-    pointer ? '줄을 클릭하면 그 부분부터 들려줘요.' : '줄을 누르면 그 부분부터 들려줘요.',
-    '단어를 길게 누르면 뜻을, 줄의 빈 곳을 길게 누르면 문법을 봐요.',
+    pointer ? '자막을 클릭하면 그 부분으로 이동해요.' : '자막을 누르면 그 부분으로 이동해요.',
+    '단어를 길게 누르면 뜻을 보고 복습할 단어로 저장할 수 있어요. 문법은 줄의 빈 곳을 길게 눌러 보세요.',
   ];
   if (pointer) lines.push('Space는 재생·일시정지, ←/→는 이전·다음 줄이에요.');
   return lines;

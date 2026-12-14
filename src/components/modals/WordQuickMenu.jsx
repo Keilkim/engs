@@ -292,6 +292,16 @@ function WordQuickMenuView({
   const grammar = useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, currentPage, onSaved, onClose, sourceType, segmentIndex, wordIndex, timestamp, sceneStart, sceneEnd });
   const { reset: resetVocab, loadExisting: loadVocab, handleLookup } = vocab;
   const { reset: resetGrammar, loadExisting: loadGrammar, handleAnalyze } = grammar;
+  // Closing or replacing the menu stops reads and retries. A save the learner
+  // already requested has its own lifetime and must finish.
+  const lookup = useRef(null);
+  const runLookup = useCallback(() => {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
+    if (isGrammarMode) handleAnalyze(controller.signal);
+    else handleLookup(controller.signal);
+  }, [isGrammarMode, handleAnalyze, handleLookup]);
 
   // Anchor update: the tracked element's rect, or wordBbox % → viewport coords
   // of the word's top/bottom edges.
@@ -382,6 +392,7 @@ function WordQuickMenuView({
 
   // Load data on open / reset on close
   useEffect(() => {
+    if (closing) return;
     if (!isOpen) {
       resetVocab();
       resetGrammar();
@@ -395,7 +406,9 @@ function WordQuickMenuView({
       try {
         const data = JSON.parse(existingAnnotation.ai_analysis_json || '{}');
         if (data.type === 'grammar') {
-          loadGrammar(data);
+          const controller = new AbortController();
+          loadGrammar(data, controller.signal);
+          return () => controller.abort();
         } else {
           loadVocab(data, existingAnnotation.selected_text);
         }
@@ -405,12 +418,9 @@ function WordQuickMenuView({
       return;
     }
 
-    if (isGrammarMode && word) {
-      handleAnalyze();
-    } else if (!isGrammarMode && word) {
-      handleLookup();
-    }
-  }, [isOpen, word, existingAnnotation, isGrammarMode, resetVocab, resetGrammar, loadVocab, loadGrammar, handleAnalyze, handleLookup]);
+    if (word) runLookup();
+    return () => lookup.current?.abort();
+  }, [isOpen, closing, word, existingAnnotation, resetVocab, resetGrammar, loadVocab, loadGrammar, runLookup]);
 
   // Position calculation
   const vw = window.innerWidth;
@@ -518,6 +528,10 @@ function WordQuickMenuView({
         <GrammarModeContent
           grammarData={grammar.grammarData}
           checkedPatterns={grammar.checkedPatterns}
+          savedPatterns={grammar.savedPatterns}
+          checking={grammar.checking}
+          retryCheck={grammar.retryCheck}
+          onPatternSaved={grammar.notePatternSaved}
           loading={grammar.loading}
           saving={grammar.saving}
           saveError={grammar.saveError}
@@ -526,7 +540,7 @@ function WordQuickMenuView({
           onSave={grammar.handleSave}
           onDelete={onDeleted}
           onClose={onClose}
-          onRetry={grammar.handleAnalyze}
+          onRetry={runLookup}
           onTogglePattern={grammar.togglePattern}
           ko={ko}
         />
@@ -544,10 +558,12 @@ function WordQuickMenuView({
           speaking={vocab.speaking}
           canSave={vocab.canSave}
           alreadySaved={vocab.alreadySaved}
+          checking={vocab.checking}
+          retryCheck={vocab.retryCheck}
           existingAnnotation={existingAnnotation}
           onSave={vocab.handleSave}
-          onRetry={vocab.handleLookup}
-          onDelete={onDeleted}
+          onRetry={runLookup}
+          onDelete={String(existingAnnotation?.source_id) === String(sourceId) ? onDeleted : undefined}
           onClose={onClose}
           onSpeak={vocab.speak}
           onStopSpeaking={vocab.stopSpeaking}

@@ -191,6 +191,8 @@ function CaptionLine({
     pressTimerRef.current = setTimeout(() => {
       pressTimerRef.current = null;
       setPressedIndex(pressed);
+      // Start fetching the menu during the hold, after quick taps and swipes.
+      import('../modals/WordQuickMenu').catch(() => {});
     }, PRESS_FEEDBACK_DELAY);
 
     timerRef.current = setTimeout(() => {

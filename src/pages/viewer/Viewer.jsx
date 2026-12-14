@@ -255,7 +255,7 @@ const zoomOrigin = { x: 0, y: 0 };
   // Handle vocabulary highlight click
   function handleVocabHighlightClick(e) {
     const vocabId = e.target.getAttribute('data-vocab-id');
-    const vocabItem = vocabulary.find(v => v.id === vocabId);
+    const vocabItem = vocabulary.find(v => String(v.id) === vocabId);
 
     if (vocabItem) {
       const markerRect = e.target.getBoundingClientRect();
@@ -266,7 +266,7 @@ const zoomOrigin = { x: 0, y: 0 };
   // Handle pattern highlight click - show saved pattern info
   function handlePatternHighlightClick(e) {
     const patternId = e.target.getAttribute('data-pattern-id');
-    const patternAnnotation = sentencePatterns.find(p => p.id === patternId);
+    const patternAnnotation = sentencePatterns.find(p => String(p.id) === patternId);
     if (!patternAnnotation) return;
 
     try {

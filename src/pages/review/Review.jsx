@@ -237,6 +237,7 @@ export default function Review() {
   const completed = Boolean(practice.session && !practice.currentId);
   const answers = Object.values(practice.session?.answers || {});
   const recalled = answers.filter(answer => answer.correct === true).length;
+  const withHint = answers.filter(answer => answer.correct && answer.hinted).length;
   const progress = practice.session?.ids.length ? (answers.length / practice.session.ids.length) * 100 : 0;
   const source = practice.current?.annotation?.source;
   const rect = safeJsonParse(practice.scene, null);
@@ -308,7 +309,7 @@ export default function Review() {
     <button className="practice-text-button" onClick={practice.undoSuspend} disabled={practice.busy}>되돌리기</button></div>;
   const visibleChoices = result?.choices || choice;
   // One line of guidance at most, and only where it adds something the prompt does not say.
-  const guidance = practice.session?.hintedIds.includes(practice.currentId) ? '힌트를 보고 확인한 답이에요. 다음에는 도움 없이 떠올려보세요.'
+  const guidance = practice.session?.hintedIds.includes(practice.currentId) ? '이번 묶음을 마치면 힌트 없이 다시 풀 수 있어요.'
     : step === 'question' && practice.current && !practice.current.last_reviewed
       ? recall ? '처음 보는 표현이면 ‘기억 안 나요’로 답부터 봐도 괜찮아요.' : '처음 보는 표현은 답을 먼저 살펴봐도 괜찮아요.' : null;
   // The prompt above already names the step; a question card only adds where a saved sentence's expressions stand.
@@ -359,14 +360,20 @@ export default function Review() {
         <Buddy className="practice-buddy" pose="correct" />
         <h1>{practice.session.kind === 'retry' ? '다시 도전했어요.' : practice.session.kind === 'sample' ? '이렇게 복습하면 돼요.' : '이번 묶음을 마쳤어요.'}</h1>
         <p className="practice-finish-count"><strong>{answers.length}개</strong> 확인했어요.</p>
-        <div className="practice-result"><span>맞혔다고 체크 <strong>{recalled}</strong></span><span>다시 볼 표현 <strong>{answers.length - recalled}</strong></span></div>
+        <div className="practice-result">
+          <span>힌트 없이 맞힘 <strong>{recalled - withHint}</strong></span>
+          {withHint > 0 && <span>힌트 보고 맞힘 <strong>{withHint}</strong></span>}
+          <span>오답 <strong>{answers.length - recalled}</strong></span>
+        </div>
         <p>{practice.session.kind === 'daily' ? '오늘 헷갈린 표현은 내일 다시 만나요.' : '이번 연습은 예정된 복습 간격에 영향을 주지 않아요.'}</p>
         {unsavedNotice}
         {reloadNotice}
         {undoNotice}
         {undoNotice && practice.saveError && <p role="alert" className="practice-message">{practice.saveError}</p>}
         <button className="practice-primary" onClick={leave}>여기서 마치기</button>
-        {practice.retryItems.length > 0 && <button className="practice-secondary" onClick={() => { setPaused(false); practice.startRetry(); }}>헷갈린 {practice.retryItems.length}개 다시 해보기</button>}
+        {practice.retryItems.length > 0 && <button className="practice-secondary" onClick={() => { setPaused(false); practice.startRetry(); }}>
+          {withHint ? '힌트를 봤거나 틀린' : '헷갈린'} {practice.retryItems.length}개 다시 해보기
+        </button>}
         {practice.overview.due > 0 && <button className="practice-text-button" onClick={() => practice.load(true, practice.options)}>다음 묶음 시작 · 예정 항목 {practice.overview.due}개 남음</button>}
         <button className="practice-text-button" onClick={openWords}>내 단어장에서 골라 연습</button>
         {practice.session.kind !== 'daily' && <p className="practice-note">방금 다시 확인한 결과와 며칠 뒤의 기억은 달라요.</p>}
@@ -419,10 +426,12 @@ export default function Review() {
         <div className="practice-context">
           {card.source && <span className="practice-source">{card.source}</span>}
           {!practice.revealed && !choice && card.kind === 'word' && card.sentence && <button className="practice-text-button" onClick={() => { setHintOpen(true); practice.hint(); }}>저장한 문장 힌트</button>}
-          {hintOpen && !practice.revealed && <p className="practice-sentence" lang="en">{card.sentence}</p>}
+          {hintOpen && !practice.revealed && <p className="practice-sentence" lang="en">
+            {mode === 'quiet' ? card.sentence : maskAnswer(card.sentence, card.answers)}
+          </p>}
           {mode !== 'quiet' && practice.revealed && <button className="practice-text-button" disabled={locked} onClick={() => audio.playing() ? stopAudio() : playByTap(card.speech)}>{audio.speaking ? '재생 멈추기' : '발음 듣기'}</button>}
           {mode !== 'quiet' && canPlayScene && <button className="practice-text-button" disabled={locked} onClick={() => { stopAudio(); setSceneOpen(value => !value); if (!practice.revealed) practice.hint(); }}>{sceneOpen ? '장면 닫기' : '저장한 영상 장면 보기'}</button>}
-          {sceneOpen && mode !== 'quiet' && <Suspense fallback={null}><ScenePlayer key={practice.currentId} videoId={source.video_id} instagram={instagram} sourceId={source.id} segmentIndex={rect.segmentIndex} fallbackStart={sceneStart} sceneStart={rect.sceneStart} sceneEnd={rect.sceneEnd} /></Suspense>}
+          {sceneOpen && mode !== 'quiet' && <Suspense fallback={<p role="status">장면을 불러오는 중…</p>}><ScenePlayer key={practice.currentId} videoId={source.video_id} instagram={instagram} sourceId={source.id} segmentIndex={rect.segmentIndex} fallbackStart={sceneStart} sceneStart={rect.sceneStart} sceneEnd={rect.sceneEnd} /></Suspense>}
           {practice.revealed && sourcePath && <button className="practice-text-button" disabled={locked} onClick={() => { stopAudio(); navigate(sourcePath); }}>원문에서 다시 살펴보기 ↗</button>}
         </div>
 

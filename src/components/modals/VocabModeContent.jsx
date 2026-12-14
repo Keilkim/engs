@@ -23,8 +23,7 @@ function WordHeading({ surface, lemma, form }) {
 
 export default function VocabModeContent({
   word, definition, phonetic, lemma = '', form = '', loading, error, saving = false, saveError = '', speaking, canSave = true,
-  // Base word of an entry already in the dictionary: this save marked the page only.
-  alreadySaved = '',
+  checking = false, retryCheck, alreadySaved = '',
   existingAnnotation,
   onSave, onRetry, onDelete, onClose,
   onSpeak, onStopSpeaking,
@@ -57,9 +56,10 @@ export default function VocabModeContent({
           </div>
         </div>
         <div className="word-menu-actions">
-          <button className="delete-btn" onClick={onDelete} disabled={loading}>
+          {onDelete && <button className="delete-btn" onClick={onDelete} disabled={loading}>
             삭제
-          </button>
+          </button>}
+          <button className="save-btn is-saved" disabled>저장됨</button>
           <button className="close-btn" onClick={onClose}>
             닫기
           </button>
@@ -102,23 +102,21 @@ export default function VocabModeContent({
           )}
           {/* A failed save keeps the meaning above; this one line is its only signal, and Save retries. */}
           {saveError && <p className="word-menu-save-error" role="alert">{saveError}</p>}
-          {alreadySaved && (
-            <p className="word-menu-note" role="status">이미 단어장에 있는 단어예요 ({alreadySaved})</p>
-          )}
+          {retryCheck && <p className="word-menu-save-error" role="alert">저장 여부를 확인하지 못했어요.</p>}
           <div className="word-menu-actions">
             {alreadySaved ? (
-              <button className="save-btn" disabled>
-                저장했어요
-              </button>
+              <button className="save-btn is-saved" disabled>저장됨</button>
+            ) : retryCheck ? (
+              <button className="retry-btn" onClick={retryCheck}>다시 확인</button>
             ) : canSave ? (
               // Prevent saving an empty/errored card (would show blank on review).
               <button
                 className="save-btn"
                 onClick={onSave}
-                disabled={loading || saving || !!error || !safeDefinition}
-                aria-busy={saving || undefined}
+                disabled={loading || checking || saving || !!error || !safeDefinition}
+                aria-busy={checking || saving || undefined}
               >
-                {saving ? ko('grammar.saving') : saveError ? '다시 저장' : '저장'}
+                {checking ? '확인 중…' : saving ? ko('grammar.saving') : saveError ? '다시 저장' : '저장'}
               </button>
             ) : (
               <span className="save-unavailable">여기서는 저장할 수 없어요</span>

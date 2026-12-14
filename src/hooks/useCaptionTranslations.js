@@ -1,5 +1,4 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { translateLines } from '../services/ai/vocabulary';
 import { logError } from '../utils/errors';
 
 // Lines are translated in batches (one Gemini call each) so a transcript costs
@@ -47,6 +46,7 @@ export default function useCaptionTranslations({ segments, enabled, targetLang }
   const runningRef = useRef(0);
   const controllersRef = useRef(new Set()); // in-flight AbortControllers (for unmount)
   const batchTimerRef = useRef(null);
+  const retryTimersRef = useRef(new Set());
   // Latest `pump`, so async callbacks can re-pump without pump referencing
   // itself (forbidden by the lint rules and prone to capturing a stale closure).
   const pumpRef = useRef(null);
@@ -55,9 +55,13 @@ export default function useCaptionTranslations({ segments, enabled, targetLang }
   useEffect(() => {
     aliveRef.current = true;
     const controllers = controllersRef.current;
+    const retries = retryTimersRef.current;
     return () => {
       aliveRef.current = false;
       clearTimeout(batchTimerRef.current);
+      batchTimerRef.current = null;
+      retries.forEach(clearTimeout);
+      retries.clear();
       controllers.forEach((c) => c.abort());
       controllers.clear();
     };
@@ -74,11 +78,13 @@ export default function useCaptionTranslations({ segments, enabled, targetLang }
     const attempts = (attemptsRef.current.get(index) || 0) + 1;
     if (aliveRef.current && attempts < MAX_ATTEMPTS) {
       attemptsRef.current.set(index, attempts);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        retryTimersRef.current.delete(timer);
         if (!aliveRef.current) return;
         queueRef.current.push(index);
         pumpRef.current?.();
       }, RETRY_BASE_MS * attempts);
+      retryTimersRef.current.add(timer);
     } else {
       // Give up for now; a later genuine re-request (re-scroll) starts over.
       attemptsRef.current.delete(index);
@@ -125,7 +131,8 @@ export default function useCaptionTranslations({ segments, enabled, targetLang }
         return indices;
       };
 
-      translateLines(texts, targetLang, { signal: controller.signal })
+      import('../services/ai/vocabulary')
+        .then(({ translateLines }) => translateLines(texts, targetLang, { signal: controller.signal }))
         .then(results => {
           texts.forEach((text, i) => {
             cacheRef.current.set(text, results[i]);
@@ -136,6 +143,7 @@ export default function useCaptionTranslations({ segments, enabled, targetLang }
           });
         })
         .catch(err => {
+          if (!aliveRef.current) return;
           logError('useCaptionTranslations', err);
           texts.forEach(text => settle(text).forEach(retryLater));
         })
@@ -159,7 +167,8 @@ export default function useCaptionTranslations({ segments, enabled, targetLang }
   // Keep the ref pointing at the current pump for the async re-pump above.
   useEffect(() => {
     pumpRef.current = pump;
-  }, [pump]);
+    if (queueRef.current.length) schedulePump();
+  }, [pump, schedulePump]);
 
   const requestTranslation = useCallback((index, priority = false) => {
     if (!enabled || index == null || index < 0) return;

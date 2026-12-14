@@ -194,7 +194,7 @@ export function analyzeGrammar(text) {
 /**
  * AI-based grammar pattern analysis (Gemini API)
  */
-export async function analyzeGrammarPatterns(text) {
+export async function analyzeGrammarPatterns(text, { signal } = {}) {
   const level = getSetting(SETTINGS_KEYS.ENGLISH_LEVEL, 'intermediate');
 
   const prompt = buildGrammarPrompt(text, level);
@@ -220,7 +220,7 @@ export async function analyzeGrammarPatterns(text) {
         // don't waste tokens/latency on markdown fences.
         responseMimeType: 'application/json',
       },
-    });
+    }, { signal });
 
     const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
     let parsed = null;
@@ -240,6 +240,7 @@ export async function analyzeGrammarPatterns(text) {
     }
     // Response arrived but was empty/unusable → fall through to translate-only.
   } catch (err) {
+    signal?.throwIfAborted();
     // Gemini unreachable (key/quota/region/network). Degrade, don't fail.
     logError('analyzeGrammarPatterns.gemini', err);
   }
@@ -249,6 +250,6 @@ export async function analyzeGrammarPatterns(text) {
   // caller (useGrammarAnalysis) shows a real "analysis failed" retry state.
   const translationLang = getSetting(SETTINGS_KEYS.TRANSLATION_LANGUAGE, 'Korean');
   const langCode = LANG_CODES[translationLang] || 'ko';
-  const translation = await googleTranslate(text, langCode);
+  const translation = await googleTranslate(text, langCode, { signal });
   return { translation, patterns: [], degraded: true, reason: '' };
 }

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
+import { isVideoSource } from '../../lib/mediaUrl';
 import { recordReviewStats } from '../../services/stats';
 import { updateProfile } from '../../services/auth';
 import { markIntroSeen } from '../../services/intro';
 import { getReviewSummary, getTodayReviewItems, getReviewItemsByIds, getReviewChoicePool, getReviewScenes, updateReviewResult,
   setReviewStatus, defaultReviewOptions, practiceResumeIds, takeTodayReviewPrefetch, chooseReviewBatch, loadReviewInfer } from '../../services/review';
 import { choiceOptions, createPractice, createPracticeStorage, currentPracticeId, gradePractice, missingBaseForm,
-  practiceParts, practicePreferences, reconcilePractice, SAMPLE_CARDS } from '../../services/reviewPractice';
+  practiceParts, practicePreferences, reconcilePractice, needsRetry, SAMPLE_CARDS } from '../../services/reviewPractice';
 import { getUserSetting, setUserSetting, USER_SETTINGS_KEYS } from '../../services/settings';
 import { syncReviewSurfaces } from '../../native/index.js';
 
@@ -27,7 +28,7 @@ export default function useReviewPractice({ checkIds = null } = {}) {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const chosenIds = useRef(checkIds?.length ? checkIds.map(String) : null);
-  // YouTube scene timing by item id, fetched behind the first card (it only gates the scene button).
+  // Video timing by item id, fetched behind the first card (it only gates the scene button).
   const [scenes, setScenes] = useState({});
   const scenesAsked = useRef(new Set());
   // Base-form inference for cards saved before lemmas were stored; its NLP chunk loads only if needed.
@@ -273,7 +274,7 @@ export default function useReviewPractice({ checkIds = null } = {}) {
 
   useEffect(() => {
     if (loading) return;
-    const ids = items.filter(item => item.annotation?.source?.type === 'youtube' && !scenesAsked.current.has(String(item.id)))
+    const ids = items.filter(item => isVideoSource(item.annotation?.source) && !scenesAsked.current.has(String(item.id)))
       .map(item => String(item.id));
     if (!ids.length) return;
     ids.forEach(id => scenesAsked.current.add(id));
@@ -418,7 +419,7 @@ export default function useReviewPractice({ checkIds = null } = {}) {
     } finally { inFlight.current = false; if (alive.current) setBusy(false); }
   }
 
-  const retryItems = items.filter(item => session?.answers[String(item.id)]?.correct === false);
+  const retryItems = items.filter(item => needsRetry(session?.answers[String(item.id)]));
   return { loading, error, notice, saveError, busy, unsaved, retrySaves, storageWarning, overview, session, current, currentId, revealed,
     parts, partIndex, result, choices, scene: scenes[currentId] || null,
     options, setOptions, load, startWith, reveal, hint, evaluate, undoResult, suspend, undoSuspend, lastSuspended, dueItems, retryItems,

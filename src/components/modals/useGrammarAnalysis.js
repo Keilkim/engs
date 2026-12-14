@@ -1,8 +1,10 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { analyzeGrammarPatterns } from '../../services/ai';
-import { createAnnotation } from '../../services/annotation';
+import { createAnnotation, getSavedPatternKeys } from '../../services/annotation';
+import { expressionKey, isSavedPattern } from '../../services/savedPatterns';
 import { logError } from '../../utils/errors';
 import { saveFailureMessage } from './saveFailure';
+import { useSavedCheck } from './useSavedCheck';
 import { groupWordBoxes } from '../../utils/grammarMarkers';
 import { validatePattern } from '../../services/ai/grammarPrompt';
 
@@ -13,64 +15,70 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
   const isVideo = sourceType === 'youtube' || sourceType === 'instagram';
   const [grammarData, setGrammarData] = useState(null);
   const [checkedPatterns, setCheckedPatterns] = useState([]);
+  const [savedPatterns, setSavedPatterns] = useState(null);
+  const { checking, retryCheck, check, clearCheck } = useSavedCheck();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   // Saving keeps the analysis on screen; a failed save is one inline line and Save retries.
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
-  // Monotonic token for in-flight analyses. Every reset() or new handleAnalyze()
-  // bumps it; a resolved analysis only writes state if its token is still current.
-  // Without this, cancelling mid-analysis and immediately re-long-pressing the
-  // same sentence let the FIRST (stale) Gemini response arrive after re-open and
-  // flash the old result before the new one — the "결과가 2번 뜬다" bug.
-  const analyzeSeqRef = useRef(0);
-
   const reset = useCallback(() => {
-    analyzeSeqRef.current += 1; // invalidate any in-flight analysis
     setGrammarData(null);
     setCheckedPatterns([]);
+    setSavedPatterns(null);
+    clearCheck();
     setLoading(false);
     setError('');
     setSaving(false);
     setSaveError('');
-  }, []);
+  }, [clearCheck]);
 
-  const loadExisting = useCallback((data) => {
+  const loadExisting = useCallback((data, signal) => {
     setGrammarData(data);
-  }, []);
+    check(signal, () => getSavedPatternKeys(data.patterns || [], signal), setSavedPatterns);
+  }, [check]);
 
-  const handleAnalyze = useCallback(async () => {
+  const handleAnalyze = useCallback(async (signal) => {
     if (!word) return;
-    const seq = ++analyzeSeqRef.current; // supersedes any earlier in-flight analysis
     setError('');
     setSaveError('');
     setGrammarData(null); // clear stale data so nothing old flashes while loading
+    setCheckedPatterns([]);
+    setSavedPatterns(null);
+    clearCheck();
     setLoading(true);
 
     try {
-      const result = await analyzeGrammarPatterns(word);
-      if (seq !== analyzeSeqRef.current) return; // superseded (closed/re-opened) → discard
+      const result = await analyzeGrammarPatterns(word, { signal });
+      if (signal.aborted) return;
+      const patterns = result.patterns || [];
       setGrammarData({
         originalText: word,
         translation: result.translation || '',
-        patterns: result.patterns || [],
+        patterns,
         degraded: result.degraded || false,
         reason: result.reason || '',
       });
-      setCheckedPatterns(result.patterns?.map((_, i) => i) || []);
+      setLoading(false);
+      if (!patterns.length) return;
+      await check(signal, () => getSavedPatternKeys(patterns, signal), saved => {
+        setSavedPatterns(saved);
+        setCheckedPatterns(patterns.flatMap((pattern, i) => isSavedPattern(saved, pattern) ? [] : [i]));
+      });
     } catch {
-      if (seq !== analyzeSeqRef.current) return; // discard a stale failure too
+      if (signal.aborted) return;
       // Leave grammarData null so the UI shows a real "분석 실패" state
       // (a genuinely empty-but-successful analysis still returns normally).
       setError('grammarFailed');
       setGrammarData(null);
     } finally {
-      if (seq === analyzeSeqRef.current) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [word]);
+  }, [word, check, clearCheck]);
 
   function togglePattern(index) {
+    if (checking || retryCheck || saving || isSavedPattern(savedPatterns, grammarData?.patterns[index])) return;
     setCheckedPatterns(prev =>
       prev.includes(index)
         ? prev.filter(i => i !== index)
@@ -78,19 +86,26 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
     );
   }
 
+  function notePatternSaved(pattern) {
+    const key = expressionKey(pattern);
+    if (!key) return;
+    setSavedPatterns(prev => ({
+      grammar: prev?.grammar || new Set(),
+      standalone: new Set([...(prev?.standalone || []), key]),
+    }));
+    setCheckedPatterns(prev => prev.filter(index => expressionKey(grammarData.patterns[index]) !== key));
+  }
+
   async function handleSave() {
-    // Allow saving when there is at least a translation, even with no patterns
-    // (a sentence + its translation is still a useful review card).
-    if (!grammarData || loading || saving) return;
-    if (checkedPatterns.length === 0 && !grammarData.translation) return;
+    if (!grammarData || loading || checking || retryCheck || saving) return;
+    const selected = checkedPatterns.map(i => grammarData.patterns[i])
+      .filter(pattern => pattern && !isSavedPattern(savedPatterns, pattern));
+    if (grammarData.patterns.length ? !selected.length : !grammarData.translation) return;
     setSaving(true);
     setSaveError('');
 
     try {
-      const selectedPatterns = checkedPatterns
-        .map(i => grammarData.patterns[i])
-        .filter(Boolean)
-        .map(p => validatePattern(p, grammarData.originalText));
+      const selectedPatterns = selected.map(p => validatePattern(p, grammarData.originalText));
 
       let selectionRect;
       if (isVideo) {
@@ -140,7 +155,7 @@ export function useGrammarAnalysis({ word, wordBbox, sentenceWords, sourceId, cu
   }
 
   return {
-    grammarData, checkedPatterns, loading, error, saving, saveError,
+    grammarData, checkedPatterns, savedPatterns, checking, retryCheck, notePatternSaved, loading, error, saving, saveError,
     reset, loadExisting, handleAnalyze, handleSave, togglePattern,
   };
 }

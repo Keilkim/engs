@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { createSentencePattern } from '../../services/annotation';
+import { expressionKey, isSavedPattern } from '../../services/savedPatterns';
 import { prepareSentence } from '../../utils/grammarRoles';
 import LookupSkeleton from './LookupSkeleton';
 import PatternPieces from '../PatternPieces';
@@ -7,13 +8,13 @@ import { useToast } from '../feedback';
 
 export default function GrammarModeContent({
   grammarData, checkedPatterns, loading, saving = false, saveError = '',
+  savedPatterns, checking, retryCheck, onPatternSaved,
   existingAnnotation,
   onSave, onDelete, onClose, onRetry,
   onTogglePattern,
   ko,
 }) {
   const toast = useToast();
-  const [savedPatternIds, setSavedPatternIds] = useState(new Set());
   // Patterns whose save is in flight: a second tap must not store the same pattern twice.
   const [pendingPatternIds, setPendingPatternIds] = useState(new Set());
   // The same guard by pattern, read at call time: a retry from the status line runs an older
@@ -28,7 +29,8 @@ export default function GrammarModeContent({
   });
 
   async function handleSaveAsPattern(pattern, index, retried = false) {
-    if (savedPatternIds.has(index) || pendingPatternIds.has(index) || handledPatterns.current.has(pattern)) return;
+    if (checking || retryCheck || saving || savedPatterns?.standalone.has(expressionKey(pattern))
+      || pendingPatternIds.has(index) || handledPatterns.current.has(pattern)) return;
     handledPatterns.current.add(pattern);
     const parts = pattern.words || [];
     const patternText = parts.join('...');
@@ -37,7 +39,7 @@ export default function GrammarModeContent({
     setPending(index, true);
     try {
       await createSentencePattern(patternText, parts, explanation, example);
-      setSavedPatternIds(prev => new Set([...prev, index]));
+      onPatternSaved(pattern);
       // A retry from the status line may land after the menu closed: confirm it there too.
       if (retried) toast.show({ tone: 'success', message: '문장 패턴에 저장했어요.' });
     } catch (err) {
@@ -55,12 +57,12 @@ export default function GrammarModeContent({
   }
 
   const patternButton = (pattern, i) => {
-    const saved = savedPatternIds.has(i);
+    const saved = savedPatterns?.standalone.has(expressionKey(pattern));
     return (
       <button
         className={`save-pattern-btn hit-44${saved ? ' saved' : ''}`}
         onClick={() => handleSaveAsPattern(pattern, i)}
-        disabled={saved || pendingPatternIds.has(i)}
+        disabled={checking || !!retryCheck || saving || saved || pendingPatternIds.has(i)}
         aria-busy={pendingPatternIds.has(i) || undefined}
         title={saved ? '문장 패턴에 저장했어요' : '문장 패턴으로 저장'}
         aria-label={saved ? '문장 패턴에 저장했어요' : '문장 패턴으로 저장'}
@@ -70,6 +72,8 @@ export default function GrammarModeContent({
     );
   };
 
+  const retry = retryCheck && <button className="retry-btn" onClick={retryCheck}>다시 확인</button>;
+  const checkError = retryCheck && <p className="word-menu-save-error" role="alert">저장 여부를 확인하지 못했어요.</p>;
   if (existingAnnotation && grammarData) {
     return (
       <>
@@ -90,10 +94,12 @@ export default function GrammarModeContent({
             ))}
           </div>
         </div>
+        {checkError}
         <div className="word-menu-actions">
           <button className="delete-btn" onClick={onDelete} disabled={loading}>
             삭제
           </button>
+          {retry}
           <button className="close-btn" onClick={onClose}>
             닫기
           </button>
@@ -108,6 +114,7 @@ export default function GrammarModeContent({
 
   if (grammarData) {
     const hasPatterns = grammarData.patterns?.length > 0;
+    const allSaved = hasPatterns && grammarData.patterns.every(pattern => isSavedPattern(savedPatterns, pattern));
     return (
       <>
         <div className="word-menu-body">
@@ -116,23 +123,29 @@ export default function GrammarModeContent({
           )}
           {hasPatterns ? (
             <div className="grammar-patterns">
-              {grammarData.patterns.map((pattern, i) => (
-                <div key={i} className="pattern-checkbox-row">
-                  <label className="pattern-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={checkedPatterns.includes(i)}
-                      onChange={() => onTogglePattern(i)}
-                    />
-                    <div className="pattern-content">
-                      <span className="pattern-words">{pattern.words?.join(' ')}</span>
-                      <PatternPieces pattern={pattern} prepared={prepared} />
-                      <span className="pattern-explanation">{pattern.explanation}</span>
-                    </div>
-                  </label>
-                  {patternButton(pattern, i)}
-                </div>
-              ))}
+              {grammarData.patterns.map((pattern, i) => {
+                const saved = isSavedPattern(savedPatterns, pattern);
+                return (
+                  <div key={i} className="pattern-checkbox-row">
+                    <label className={`pattern-checkbox${saved ? ' is-saved' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={!saved && checkedPatterns.includes(i)}
+                        disabled={checking || !!retryCheck || saving || saved || pendingPatternIds.has(i)}
+                        onChange={() => onTogglePattern(i)}
+                      />
+                      <div className="pattern-content">
+                        <span className="pattern-words">{pattern.words?.join(' ')}
+                          {saved && <span className="pattern-saved-label">저장됨</span>}
+                        </span>
+                        <PatternPieces pattern={pattern} prepared={prepared} />
+                        <span className="pattern-explanation">{pattern.explanation}</span>
+                      </div>
+                    </label>
+                    {patternButton(pattern, i)}
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="empty-state">
@@ -146,20 +159,21 @@ export default function GrammarModeContent({
           )}
         </div>
         {saveError && <p className="word-menu-save-error" role="alert">{saveError}</p>}
+        {checkError}
         <div className="word-menu-actions">
           {grammarData.degraded && onRetry && (
             <button className="retry-btn" onClick={onRetry} disabled={loading}>
               {ko('wordMenu.retry')}
             </button>
           )}
-          <button
-            className="save-btn"
+          {retry || <button
+            className={`save-btn${allSaved ? ' is-saved' : ''}`}
             onClick={onSave}
-            disabled={loading || saving || (hasPatterns ? checkedPatterns.length === 0 : !grammarData.translation)}
-            aria-busy={saving || undefined}
+            disabled={loading || checking || saving || pendingPatternIds.size > 0 || (hasPatterns ? checkedPatterns.length === 0 : !grammarData.translation)}
+            aria-busy={checking || saving || undefined}
           >
-            {saving ? ko('grammar.saving') : saveError ? '다시 저장' : '저장'}
-          </button>
+            {checking ? '확인 중…' : allSaved ? '저장됨' : saving ? ko('grammar.saving') : saveError ? '다시 저장' : '저장'}
+          </button>}
           <button className="close-btn" onClick={onClose}>
             닫기
           </button>

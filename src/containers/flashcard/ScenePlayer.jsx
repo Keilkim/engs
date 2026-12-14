@@ -1,5 +1,5 @@
 import InstagramPlayer from '../../components/youtube/InstagramPlayer';
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useCallback } from 'react';
 import YouTube from 'react-youtube';
 import useYouTubePlayer, { PLAYBACK_SPEEDS } from '../../hooks/useYouTubePlayer';
 import useSceneBounds from '../../hooks/useSceneBounds';
@@ -13,14 +13,8 @@ const TAIL = 0.4;
 // playback doesn't run on into later scenes and distract from the card.
 const FALLBACK_WINDOW = 7;
 
-/**
- * Plays the original YouTube scene a saved word came from, using the Whisper
- * timing stored on the annotation. Rendered *outside* the flashcard so its taps
- * don't trigger the card's tap-to-reveal. The iframe is mounted lazily on first
- * tap so flipping past cards you don't listen to costs nothing.
- */
-export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd, onInteract }) {
-  const [mounted, setMounted] = useState(false);
+// Review mounts this player only after the learner asks to hear a saved scene.
+export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd }) {
   const { start, end } = useSceneBounds({ sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd });
 
   const {
@@ -41,36 +35,22 @@ export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex
 
   // Auto-pause once the sentence has played through.
   useEffect(() => {
-    if (mounted && isPlaying && currentTime >= stopAt) {
+    if (isPlaying && currentTime >= stopAt) {
       pauseVideo();
     }
-  }, [mounted, isPlaying, currentTime, stopAt, pauseVideo]);
+  }, [isPlaying, currentTime, stopAt, pauseVideo]);
 
   const handleReady = useCallback((e) => {
     onReady(e);
-    // playerVars.start is integer-only; do a precise float seek, then play within
-    // the tap gesture chain so audio autoplay isn't blocked.
+    // playerVars.start is integer-only. Seek to the saved fractional time.
     seekTo(seekStart);
     playVideo();
   }, [onReady, seekTo, playVideo, seekStart]);
 
   const replay = useCallback(() => {
-    onInteract?.();
     seekTo(seekStart);
     playVideo();
-  }, [onInteract, seekTo, playVideo, seekStart]);
-
-  if (!mounted) {
-    return (
-      <button
-        className="scene-play-button"
-        onClick={() => { onInteract?.(); setMounted(true); }}
-      >
-        <span className="scene-play-icon" aria-hidden="true">▶</span>
-        <TranslatableText textKey="review.listenScene">Listen to this scene</TranslatableText>
-      </button>
-    );
-  }
+  }, [seekTo, playVideo, seekStart]);
 
   const opts = {
     height: '100%',
@@ -86,7 +66,7 @@ export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex
 
   return (
     <div className="scene-player">
-      <div className="scene-player-video">
+      <div className={instagram ? "scene-player-video instagram-scene" : "scene-player-video"}>
         {instagram ? <InstagramPlayer media={instagram} onReady={handleReady} onStateChange={onStateChange}
           onEnd={onEnd} onTimeChange={onTimeChange} onPlaybackRateChange={onPlaybackRateChange} onUnavailable={onUnavailable} /> : <YouTube
           videoId={videoId}

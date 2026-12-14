@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { baseWordKey, cardContent, choiceOptions, chooseBatch, compareSpokenAnswer, createPractice, createPracticeStorage, currentPracticeId, gradePractice,
-  isReturning, markSpans, maskAnswer, nextReviewState, patternSpeech, practiceParts, practicePreferences, reconcilePractice } from './reviewPractice.js';
+  isReturning, markSpans, maskAnswer, needsRetry, nextReviewState, patternSpeech, practiceParts, practicePreferences, reconcilePractice } from './reviewPractice.js';
 
 const card = (id, updates = {}) => ({ id, status: 'active', next_review_date: '2026-10-30',
   last_reviewed: null, repetitions: 0, annotation: { selected_text: `word ${id}`, source: { id: 7 } }, ...updates });
@@ -45,6 +45,21 @@ test('an answer only advances its current card; double-clicks cannot grade the n
   assert.equal(gradePractice(graded, '1', true), graded);
   assert.equal(graded.answers['1'].correct, false);
   assert.equal(currentPracticeId(gradePractice(graded, '2', true)), null);
+});
+
+test('a sentence hint hides both forms and a hinted success can be practiced again without changing its grade', () => {
+  const item = card(1, { annotation: { selected_text: 'went', ai_analysis_json: JSON.stringify({
+    isVocabulary: true, lemma: 'go', form: 'past', sentence: 'We went home to go to bed.',
+  }) } });
+  const part = cardContent(item);
+  assert.equal(maskAnswer(part.sentence, part.answers), 'We ____ home to ____ to bed.');
+  const session = { ...createPractice([item]), hintedIds: ['1'] };
+  const answer = gradePractice(session, '1', true, 'typed').answers['1'];
+  assert.equal(answer.correct, true);
+  assert.equal(needsRetry(answer), true);
+  assert.equal(needsRetry({ correct: false }), true);
+  assert.equal(needsRetry({ correct: true }), false);
+  assert.equal(needsRetry(undefined), false);
 });
 
 test('revealed/hinted state and account-specific progress survive reload', () => {

@@ -215,6 +215,11 @@ export function currentPracticeId(session) {
   return session?.ids.find(id => !session.answers[id]) ?? null;
 }
 
+// Offer another pass without changing the recorded answer or its schedule.
+export function needsRetry(answer) {
+  return answer?.correct === false || answer?.hinted === true;
+}
+
 export function reconcilePractice(session, items) {
   const available = new Map(items.filter(item => item.status === 'active').map(item => [String(item.id), item]));
   const ids = session.ids.filter(id => session.answers[id] || available.has(id));

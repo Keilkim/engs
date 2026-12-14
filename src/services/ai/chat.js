@@ -58,7 +58,7 @@ async function buildMyDictionaryContext(chatLang, { sessionScope, signal }) {
 
   try {
     const [vocabItems, grammarItems] = await abortable(Promise.all([
-      getVocabulary(),
+      getVocabulary({ limit: 30, summaryOnly: true }),
       // Only the newest 15 are used below; the default reads every row.
       getGrammarPatterns({ limit: 15 }),
     ]), signal);

@@ -12,9 +12,6 @@ import { getSetting, SETTINGS_KEYS } from './settings';
 import {
   captureSessionScope, assertSessionScope, getSessionScopeSnapshot, subscribeSessionScope, userCache,
 } from './sessionScope';
-import { buildInterestProfile } from '../lib/discover-core/keywords';
-import { buildQueries } from '../lib/discover-core/query';
-import { rankPool, candidateId, canonicalUrl } from '../lib/discover-core/rank';
 import {
   KINDS,
   PICKS_PER_TYPE,
@@ -132,12 +129,8 @@ export function readInterestProfile() {
 
 // Rebuild from the user's own titles + saved vocab when stale or when the library
 // changed (cheap sig check). 100% client-side, no cost. Preserves learned `pref`.
-async function ensureInterestProfile(save, userId) {
+function ensureInterestProfile(save, userId, sources, vocab, buildInterestProfile) {
   const cached = readJson(INTERESTS_KEY, null, userId);
-  const [sources, vocab] = await Promise.all([
-    getSources().catch(() => []),
-    getVocabulary().catch(() => []),
-  ]);
   const sig = `${sources.length}:${vocab.length}:${sources[0]?.created_at || ''}:${vocab[0]?.created_at || ''}`;
   const fresh =
     cached && cached.builtAt && cached.sig === sig &&
@@ -187,12 +180,6 @@ async function fetchPoolRaw(kind, q, save, userId) {
   return items;
 }
 
-// Normalize a raw route item into a ranked-candidate shape with a stable id.
-function normalize(raw) {
-  const id = candidateId({ kind: raw.kind, url: raw.url, videoId: raw.extra?.videoId });
-  return { ...raw, id, url: raw.url, canonical: canonicalUrl(raw.url) };
-}
-
 // --- cache ---
 export function readDiscoverCache() {
   return readJson(CACHE_KEY, null);
@@ -233,7 +220,17 @@ export async function refreshDiscover({ force = false } = {}) {
         save(CACHE_KEY, { fetchedAt: new Date().toISOString(), pools: empty });
         return empty;
       }
-      const profile = await ensureInterestProfile(save, userId);
+      // Cached shelves and unrelated screens don't need the NLP library. Share
+      // one list read with Home for both interests and duplicate detection.
+      const [sources, vocab, { buildInterestProfile }, { buildQueries }, { rankPool, candidateId, canonicalUrl }] = await Promise.all([
+        getSources().catch(() => []),
+        getVocabulary({ summaryOnly: true }).catch(() => []),
+        import('../lib/discover-core/keywords'),
+        import('../lib/discover-core/query'),
+        import('../lib/discover-core/rank'),
+      ]);
+      assertSessionScope(scope);
+      const profile = ensureInterestProfile(save, userId, sources, vocab, buildInterestProfile);
       const queries = buildQueries(profile);
       if (!queries.youtube && !queries.web && !queries.pdf) {
         const empty = emptyPools();
@@ -242,7 +239,7 @@ export async function refreshDiscover({ force = false } = {}) {
       }
 
       const dismissed = readDismissed(userId);
-      const savedKeys = await getSavedExternalKeys().catch(() => new Set());
+      const savedKeys = await getSavedExternalKeys(sources);
 
       const rawResults = await Promise.allSettled(
         KINDS.map((k) => fetchPoolRaw(k, queries[k], save, userId))
@@ -255,10 +252,11 @@ export async function refreshDiscover({ force = false } = {}) {
         // dedup within pool by id
         const seen = new Set();
         const normd = [];
-        for (const item of raw.map(normalize)) {
-          if (seen.has(item.id)) continue;
-          seen.add(item.id);
-          normd.push(item);
+        for (const item of raw) {
+          const id = candidateId({ kind: item.kind, url: item.url, videoId: item.extra?.videoId });
+          if (seen.has(id)) continue;
+          seen.add(id);
+          normd.push({ ...item, id, canonical: canonicalUrl(item.url) });
         }
         pools[k] = rankPool(normd, profile, { dismissed, savedKeys });
       });

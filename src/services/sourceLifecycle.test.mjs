@@ -137,7 +137,7 @@ const bundle = await build({
 });
 const { deleteSource, getSourceCaptions, getSavedYouTubeCaptions, updateSource, touchSource, getSavedExternalKeys, clearSourceCaptionsCache, storagePathFromPublicUrl, resetAllSources,
   getSources, getSourceThumbnails, thumbnailStoragePath, sourceStoragePaths, uploadThumbnail, findLegacyThumbnailIds, readLegacyPreview,
-  replaceLegacyThumbnail, prefetchSource, getSource, homeCache } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+  replaceLegacyThumbnail, prefetchSource, getSource, VIDEO_SOURCE_COLUMNS, homeCache } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 delete globalThis.__sourceLifecycleMocks;
 
 function fixture(rows = [source(1)]) {
@@ -533,4 +533,35 @@ test('a press-time prefetch serves the viewer read once, and a write drops it', 
   prefetchSource(1);
   await updateSource('1', { title: 'b' });
   assert.equal((await getSource('1')).title, 'b');
+});
+
+test('only the most recent unclaimed press stays warm, and a video read skips document payloads', async () => {
+  const f = fixture([source(1), source(2)]);
+  prefetchSource(1);
+  await new Promise(resolve => setImmediate(resolve));
+  prefetchSource(2, VIDEO_SOURCE_COLUMNS);
+  prefetchSource(2, VIDEO_SOURCE_COLUMNS);
+  await getSource('2', VIDEO_SOURCE_COLUMNS);
+  await getSource('1');
+  assert.deepEqual(f.calls.map(c => c.columns), ['*', VIDEO_SOURCE_COLUMNS, '*']);
+  assert.doesNotMatch(VIDEO_SOURCE_COLUMNS, /pages|thumbnail|screenshot|ocr_data/);
+  assert.match(VIDEO_SOURCE_COLUMNS, /captions_data/);
+});
+
+test('cancelling a video open does not fall back to another read when the warm request ends late', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+  prefetchSource(1, VIDEO_SOURCE_COLUMNS);
+  const pending = getSource('1', VIDEO_SOURCE_COLUMNS, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.ok(f.calls.length <= 1);
+});
+
+test('discovery reuses the library listing for duplicate detection', async () => {
+  const f = fixture([source(1, { type: 'youtube', youtube_data: { video_id: 'abcdefghijk' } })]);
+  const rows = await getSources();
+  const keys = await getSavedExternalKeys(rows);
+  assert.ok(keys.has('yt:abcdefghijk'));
+  assert.equal(f.calls.length, 1);
 });

@@ -1,9 +1,13 @@
 import { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
-import { chatStream } from '../services/ai/chat';
 import { saveChatMessage, getChatLogs, clearChatLogs } from '../services/chat';
 import { getSessionScopeSnapshot, subscribeSessionScope } from '../services/sessionScope';
 import { createChatSession } from './chatSession';
 import usePageHidden from './usePageHidden';
+
+async function chatStream(...args) {
+  const chat = await import('../services/ai/chat');
+  return chat.chatStream(...args);
+}
 
 /**
  * Chat history and pending work belong to one source and one login session.

@@ -4,11 +4,11 @@ import { useAuth } from '../../contexts/AuthContext';
 import YouTube from 'react-youtube';
 import InstagramPlayer from '../../components/youtube/InstagramPlayer';
 import InstagramCaptionButton from '../../components/youtube/InstagramCaptionButton';
-import { instagramSource } from '../../lib/mediaUrl';
+import { instagramSource, isVideoSource } from '../../lib/mediaUrl';
 import { VideoViewerSkeleton } from '../../components/ViewerSkeleton';
 import ViewerHeader from '../../components/ViewerHeader';
 import { useToast, useConfirm } from '../../components/feedback';
-import { getSource, deleteSource, touchSource } from '../../services/source';
+import { getSource, deleteSource, touchSource, VIDEO_SOURCE_COLUMNS } from '../../services/source';
 import { getAnnotations, deleteAnnotation, markAnnotationDeletesPending } from '../../services/annotation';
 import useYouTubePlayer, { PLAYBACK_SPEEDS } from '../../hooks/useYouTubePlayer';
 import useCaptionSync from '../../hooks/useCaptionSync';
@@ -16,11 +16,12 @@ import useGapExpandedPlayback from '../../hooks/useGapExpandedPlayback';
 import { formatTime } from '../../services/ai/youtube';
 import { useChat } from '../../hooks';
 import { getSetting, setSetting, SETTINGS_KEYS } from '../../services/settings';
-import { LANG_CODES, buildCaptionContext } from '../../services/ai';
+import { LANG_CODES } from '../../services/ai/config';
+import { buildCaptionContext } from '../../services/ai/sourceContext';
 import GeminiCaptionRepair from '../../components/youtube/GeminiCaptionRepair';
 import { GEMINI_TIMING_VERSION } from '../../services/ai/publicVideoCaptions';
 import CaptionDisplay from '../../components/youtube/CaptionDisplay';
-import WordQuickMenu from '../../components/modals/WordQuickMenu';
+import DeferredWordMenu from '../../components/modals/DeferredWordMenu';
 import { useUndoableDelete, withoutRow, withRow } from '../../components/modals/useUndoableDelete';
 import ChatPanel from '../../components/ChatPanel';
 import WhisperUpgradeBanner from '../../components/youtube/WhisperUpgradeBanner';
@@ -39,6 +40,7 @@ import { HINT_IDS, captionHintLines } from '../../services/firstHints';
 import { hasOpenLayer } from '../../hooks/useDismissable';
 import { mayTakeShortcut } from '../../utils/keyTargets';
 import { lineStepTime } from '../../utils/captionSteps';
+import { stackedPlayerHeight } from './playerSize';
 import '../../styles/pages/youtube-viewer.css';
 import { userFacingMessage } from '../../i18n/userMessage';
 
@@ -208,74 +210,47 @@ function VideoSourceViewer({ id }) {
   // Script panel position: 'right' = video left + script right (drag a vertical
   // divider to resize), 'bottom' = video top + script below (drag a horizontal
   // divider). Toggled from the transport's ⋯ menu. Default to side-by-side on
-  // wide screens, stacked on narrow ones. In both cases the video keeps a
-  // stable 16:9 ratio and letterboxes (never crops/zooms).
+  // wide screens, stacked on narrow ones.
   const [layout, setLayout] = useState(
     () => (typeof window !== 'undefined' && window.innerWidth >= 900 ? 'right' : 'bottom')
   );
   const canSide = useSyncExternalStore(subscribeSideLayout, readSideLayout, () => false);
   const effectiveLayout = canSide ? layout : 'bottom';
 
-  // Resizable split. `playerHeight` drives the bottom (stacked) layout, and
-  // `playerWidth` drives the right (side-by-side) layout — kept independent so
-  // switching layouts restores each split. Clamped so the script always keeps
-  // a usable amount of space. Until the learner drags, the stacked player is
-  // exactly as tall as its 16:9 video (CSS aspect-ratio, capped), so no rows of
-  // black bars take space from the transcript.
+  // Use a portrait frame until the Reel reports its dimensions, or for the
+  // original Instagram embed where the video dimensions aren't available.
+  const instagram = useMemo(() => instagramSource(source), [source]);
+  const [instagramAspect, setInstagramAspect] = useState(null);
+  const playerAspect = instagram ? (instagramAspect ?? 9 / 16) : 16 / 9;
+
+  // Keep each layout's split when switching between them.
   const [playerHeight, setPlayerHeight] = useState(null);
   const [playerWidth, setPlayerWidth] = useState(62);
-  const [isDragging, setIsDragging] = useState(false);
+  const [drag, setDrag] = useState(null);
   const containerRef = useRef(null);
 
-  const handleDragStart = useCallback((e) => {
-    e.preventDefault();
-    setIsDragging(true);
-  }, []);
+  // Capture the pointer so the divider keeps tracking over video controls and iframes.
+  function handleDragStart(e) {
+    if (!e.isPrimary || e.button !== 0) return;
+    const handle = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ id: e.pointerId, x: e.clientX - handle.left, y: e.clientY - handle.top });
+  }
 
-  useEffect(() => {
-    if (!isDragging) return;
+  function handleDragMove(e) {
+    if (drag?.id !== e.pointerId) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    if (effectiveLayout === 'right') {
+      const newWidth = (e.clientX - rect.left - drag.x) / rect.width * 100;
+      // Keep the script panel's minimum width (and at least ~25%) on the right.
+      const maxWidth = Math.min(75, (rect.width - SIDE_PANEL_MIN_PX) / rect.width * 100);
+      setPlayerWidth(Math.min(Math.max(newWidth, 35), maxWidth));
+    } else {
+      setPlayerHeight(stackedPlayerHeight(e.clientY - rect.top - drag.y, rect, playerAspect));
+    }
+  }
 
-    const handleMove = (e) => {
-      if (!containerRef.current) return;
-      const containerRect = containerRef.current.getBoundingClientRect();
-      if (!containerRect.width || !containerRect.height) return;
-      if (effectiveLayout === 'right') {
-        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-        const mouseX = clientX - containerRect.left;
-        const newWidth = (mouseX / containerRect.width) * 100;
-        // Keep the script panel's minimum width (and at least ~25%) on the right.
-        const maxWidth = Math.min(75, ((containerRect.width - SIDE_PANEL_MIN_PX) / containerRect.width) * 100);
-        const minWidth = Math.min(35, maxWidth);
-        setPlayerWidth(Math.min(Math.max(newWidth, minWidth), maxWidth));
-      } else {
-        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-        const mouseY = clientY - containerRect.top;
-        const newHeight = (mouseY / containerRect.height) * 100;
-        // Never taller than the 16:9 video itself (taller is only black bars),
-        // and keep at least ~28% for the captions below.
-        const fitPct = ((containerRect.width * 9) / 16 / containerRect.height) * 100;
-        const maxHeight = Math.min(72, fitPct);
-        const minHeight = Math.min(30, maxHeight);
-        setPlayerHeight(Math.min(Math.max(newHeight, minHeight), maxHeight));
-      }
-    };
-
-    const handleEnd = () => setIsDragging(false);
-
-    document.addEventListener('mousemove', handleMove);
-    document.addEventListener('mouseup', handleEnd);
-    document.addEventListener('touchmove', handleMove, { passive: false });
-    document.addEventListener('touchend', handleEnd);
-
-    return () => {
-      document.removeEventListener('mousemove', handleMove);
-      document.removeEventListener('mouseup', handleEnd);
-      document.removeEventListener('touchmove', handleMove);
-      document.removeEventListener('touchend', handleEnd);
-    };
-  }, [isDragging, effectiveLayout]);
-
-  const instagram = useMemo(() => instagramSource(source), [source]);
   const isGemini = source?.captions_data?.source === 'gemini';
   const player = useYouTubePlayer(isGemini || instagram ? source?.captions_data?.segments : undefined);
   const readingBookmark = useReadingBookmark(id);
@@ -311,19 +286,21 @@ function VideoSourceViewer({ id }) {
   // Track if video was playing before pause (to resume on menu close)
   const wasPlayingRef = useRef(false);
   const [isGrammarMode, setIsGrammarMode] = useState(false);
+  const pendingDeletesRef = useRef(new Map());
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     async function loadSource() {
       try {
         setLoading(true);
         setError(null);
-        const data = await getSource(id);
-        if (cancelled) return;
+        const data = await getSource(id, VIDEO_SOURCE_COLUMNS, signal);
+        if (signal.aborted) return;
 
         // Opened through the wrong route (any non-video source): show it in the
         // viewer that handles it instead of asking the learner to.
-        if (data && data.type !== 'youtube' && !instagramSource(data)) {
+        if (data && !isVideoSource(data)) {
           navigate(`/viewer/${id}`, { replace: true });
           return;
         }
@@ -331,28 +308,43 @@ function VideoSourceViewer({ id }) {
         setSource(data);
         if (!data) return;
         touchSource(data.id); // best-effort: feeds Home's 이어서 학습하기
-        const annotationsData = await getAnnotations(id);
-        if (!cancelled) setAnnotations(annotationsData || []);
       } catch (err) {
+        if (signal.aborted) return;
         console.error('[YouTubeViewer] Load error:', err);
-        if (!cancelled) setError('영상을 불러오지 못했어요.');
+        setError('영상을 불러오지 못했어요.');
       } finally {
-        if (!cancelled) {
-          setLoading(false);
-          setAnnotationsFor(id);
-        }
+        if (!signal.aborted) setLoading(false);
       }
     }
 
-    if (id) loadSource();
-    return () => { cancelled = true; };
-  }, [id, reloadKey, navigate]);
+    // Only a ?focus link needs the saved words before seeking. Playback and
+    // captions can start even on a slow or failed annotation read.
+    async function loadAnnotations() {
+      try {
+        const rows = await getAnnotations(id, signal);
+        if (signal.aborted) return;
+        const pending = pendingDeletesRef.current;
+        setAnnotations(current => {
+          const localIds = new Set(current.map(row => row.id));
+          return [...rows.filter(row => !localIds.has(row.id) && !pending.has(row.id)), ...current];
+        });
+      } catch {
+        if (!signal.aborted) showStatus('저장한 단어를 불러오지 못했어요. 영상은 계속 볼 수 있어요.');
+      } finally {
+        if (!signal.aborted) setAnnotationsFor(id);
+      }
+    }
+
+    if (id) {
+      loadSource();
+      loadAnnotations();
+    }
+    return () => controller.abort();
+  }, [id, reloadKey, navigate, showStatus]);
 
   // One map drives both the "saved" underline and the long-press menu, so a word shown as
   // saved always opens as saved.
   const savedWordMap = useMemo(() => savedWordsOf(annotations), [annotations]);
-  // Saved words hidden while their delete waits out the undo window, by annotation id.
-  const pendingDeletesRef = useRef(new Map());
 
   const findExistingAnnotation = useCallback((word) => savedWordMap.get(word.toLowerCase()), [savedWordMap]);
 
@@ -397,13 +389,10 @@ function VideoSourceViewer({ id }) {
 
   // Transport facade: while virtual-slow is active, playback control routes to the
   // engine (which drives the muted video); otherwise straight to the player.
-  const transportIsPlaying = gap.virtualActive ? gap.virtualIsPlaying : isPlaying;
-  const transportPause = useCallback(() => {
-    if (gap.virtualActive) gap.virtualPause(); else pauseVideo();
-  }, [gap.virtualActive, gap.virtualPause, pauseVideo]);
-  const transportPlay = useCallback(() => {
-    if (gap.virtualActive) gap.virtualPlay(); else playVideo();
-  }, [gap.virtualActive, gap.virtualPlay, playVideo]);
+  const { virtualActive, virtualSeek } = gap;
+  const transportIsPlaying = virtualActive ? gap.virtualIsPlaying : isPlaying;
+  const transportPause = virtualActive ? gap.virtualPause : pauseVideo;
+  const transportPlay = virtualActive ? gap.virtualPlay : playVideo;
 
   // Play pressed in normal mode: the embed answers asynchronously (and often
   // through BUFFERING), so the button shows the request at once and keeps
@@ -430,8 +419,8 @@ function VideoSourceViewer({ id }) {
   const handleSeek = useCallback((t, opts) => {
     const isScrub = !!opts?.scrubbing;
     setScrubbing(isScrub);
-    if (gap.virtualActive) gap.virtualSeek(t); else seekTo(t, !isScrub);
-  }, [gap.virtualActive, gap.virtualSeek, seekTo]);
+    if (virtualActive) virtualSeek(t); else seekTo(t, !isScrub);
+  }, [virtualActive, virtualSeek, seekTo]);
 
   // Tapping the (shielded) video in slow mode is its play/pause. 'loading'
   // counts as playing: the learner asked for playback and is waiting for it.
@@ -534,7 +523,7 @@ function VideoSourceViewer({ id }) {
         return params;
       }, { replace: true });
     };
-    if (focus) {
+    if (focus && !learnerStarted) {
       restoredBookmarkFor.current = id;
       const row = rows.find(item => item.start <= focus.time && focus.time < item.end);
       seek(row ? row.start : focus.time);
@@ -747,17 +736,16 @@ function VideoSourceViewer({ id }) {
 
   // Auto-pause video when chat panel opens
   const chatWasPlayingRef = useRef(false);
-  useEffect(() => {
-    if (chatHook.showPanel) {
+  const onChatVisibility = useEffectEvent(open => {
+    if (open) {
       chatWasPlayingRef.current = transportIsPlaying;
       transportPause();
-    } else {
-      if (chatWasPlayingRef.current) {
-        transportPlay();
-        chatWasPlayingRef.current = false;
-      }
+    } else if (chatWasPlayingRef.current) {
+      transportPlay();
+      chatWasPlayingRef.current = false;
     }
-  }, [chatHook.showPanel]);
+  });
+  useEffect(() => { onChatVisibility(chatHook.showPanel); }, [chatHook.showPanel]);
 
   const opts = {
     height: '100%',
@@ -833,13 +821,15 @@ function VideoSourceViewer({ id }) {
 
       <div className={`youtube-content layout-${effectiveLayout}`} ref={containerRef}>
         <div
-          className={`youtube-player-container${playerHeight !== null ? ' sized' : ''}`}
+          className="youtube-player-container"
           style={{
+            '--player-aspect': playerAspect,
             ...(playerHeight !== null && { '--player-height': `${playerHeight}%` }),
             '--player-width': `${playerWidth}%`,
           }}
         >
           {instagram && <InstagramPlayer media={instagram} title={source.title} segments={segments}
+            onAspectRatioChange={setInstagramAspect}
             onReady={onReady} onStateChange={onStateChange} onEnd={onEnd}
             onPlaybackRateChange={onPlaybackRateChange} onTimeChange={player.onTimeChange}
             onUnavailable={player.onUnavailable} />}
@@ -879,9 +869,10 @@ function VideoSourceViewer({ id }) {
         {/* 영상/자막 크기 조절 핸들. 오른쪽 배치=세로 구분선(좌우 드래그),
             하단 배치=가로 구분선(위아래 드래그). */}
         <div
-          className={`resize-handle ${isDragging ? 'dragging' : ''}`}
-          onMouseDown={handleDragStart}
-          onTouchStart={handleDragStart}
+          className={`resize-handle ${drag ? 'dragging' : ''}`}
+          onPointerDown={handleDragStart}
+          onPointerMove={handleDragMove}
+          onLostPointerCapture={e => { if (drag?.id === e.pointerId) setDrag(null); }}
         >
           <div className="resize-handle-bar" />
         </div>
@@ -955,7 +946,7 @@ function VideoSourceViewer({ id }) {
         </div>
       </div>
 
-      <WordQuickMenu
+      <DeferredWordMenu
         isOpen={!!selectedWord}
         position={wordPosition}
         placement={menuPlacement}

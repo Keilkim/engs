@@ -3,7 +3,8 @@ import { safeJsonParse } from '../utils/errors';
 import { localDateString } from '../utils/dateUtils';
 import { captureSessionScope, assertSessionScope } from './sessionScope.js';
 import { createAnnotationWriter } from './annotationWriter.js';
-import { noteReviewItemsChanged } from './homeCache.js';
+import { noteReviewItemsChanged, reviewItemsWriteMark } from './homeCache.js';
+import { expressionKey, savedPatternKeys } from './savedPatterns.js';
 import { vocabularyKey, needsInference, findSameVocabulary, baseWordOf, reviewCardHeir } from './vocabularyKey.js';
 import type { Annotation, SelectionRect } from '../types';
 
@@ -74,17 +75,19 @@ function hasReviewableAnalysis(aiAnalysisJson: string | null | undefined): boole
 // (each page stays under the server's max-rows cap) until a short page arrives.
 const ANNOTATION_PAGE = 500;
 
-export async function getAnnotations(sourceId: string): Promise<Annotation[]> {
+export async function getAnnotations(sourceId: string, signal?: AbortSignal): Promise<Annotation[]> {
   const rows: Annotation[] = [];
   for (let offset = 0; ; offset += ANNOTATION_PAGE) {
-    const { data, error } = await supabase
+    signal?.throwIfAborted();
+    const query = supabase
       .from('annotations')
       .select('*')
       .eq('source_id', sourceId)
       .order('created_at', { ascending: true })
       .order('id', { ascending: true }) // stable order across page boundaries
       .range(offset, offset + ANNOTATION_PAGE - 1);
-
+    if (signal) query.abortSignal(signal);
+    const { data, error } = await query;
     if (error) throw error;
     rows.push(...((data || []) as Annotation[]));
     if (!data || data.length < ANNOTATION_PAGE) return rows;
@@ -121,14 +124,44 @@ const pendingDeletes = new Set<string>();
 
 /** Marks (`on`) or clears annotations whose undoable delete is waiting. */
 export function markAnnotationDeletesPending(ids: Array<string | number>, on: boolean) {
+  clearMenuKeys();
   for (const id of ids) {
     if (on) pendingDeletes.add(String(id));
     else pendingDeletes.delete(String(id));
   }
 }
 
-// Every vocabulary word of this learner, oldest first, and every review card's owner.
-function readVocabularyAndCards(scope: { userId: string; signal?: AbortSignal }, { activeOnly = true } = {}) {
+// One indexed read for the requested base word and any pre-lemmaKey saves.
+// Keep the final comparison on the device: a missing part of speech matches
+// either one, and legacy inflections can depend on the original sentence.
+let candidatesFunctionMissing = false;
+async function readIndexedWords(base: string, activeOnly: boolean, signal?: AbortSignal) {
+  if (candidatesFunctionMissing) return null;
+  try {
+    return await readAll(() => supabase.rpc('vocabulary_candidates', {
+      p_base: base, p_active_only: activeOnly,
+    }), signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error?.code === 'PGRST202') candidatesFunctionMissing = true;
+    return null;
+  }
+}
+
+async function readVocabularyAndCards(
+  key: string,
+  scope: { userId: string; signal?: AbortSignal },
+  { activeOnly = true } = {},
+) {
+  const words = await readIndexedWords(baseWordOf(key), activeOnly, scope.signal);
+  if (words) {
+    const cards = words.filter(row => row.card_status != null)
+      .map(row => ({ annotation_id: row.id, status: row.card_status }));
+    return [words, cards] as const;
+  }
+
+  // During a rolling deploy (or a failed RPC), repeat the full check rather
+  // than mistaking a missing or incomplete response for a new word.
   return Promise.all([
     readAll(() => supabase
       .from('annotations')
@@ -146,26 +179,143 @@ function readVocabularyAndCards(scope: { userId: string; signal?: AbortSignal },
   ]);
 }
 
+// Only the short-lived menu hint is cached. Actual writes keep their own
+// fresh check. Never keep original sentences/definitions or share across logins.
+const menuWords = new Map<string, Set<string>>();
+const menuPatterns = new Map<string, ReturnType<typeof savedPatternKeys>>();
+let menuSession: AbortSignal | undefined;
+let menuExpires = 0;
+let menuRevision = -1;
+let menuGeneration = 0;
+
+function clearMenuKeys() {
+  menuGeneration++;
+  menuWords.clear();
+  menuPatterns.clear();
+}
+
+async function menuScope(signal: AbortSignal) {
+  const scope = await captureSessionScope();
+  assertSessionScope(scope);
+  signal.throwIfAborted();
+  const revision = reviewItemsWriteMark();
+  if (menuSession !== scope.signal || revision !== menuRevision || Date.now() >= menuExpires) {
+    clearMenuKeys();
+    if (menuSession !== scope.signal) {
+      menuSession = scope.signal;
+      menuSession.addEventListener('abort', clearMenuKeys, { once: true });
+    }
+    menuRevision = revision;
+    menuExpires = Date.now() + 60_000;
+  }
+  return { userId: scope.userId, generation: menuGeneration,
+    signal: AbortSignal.any([scope.signal, signal, AbortSignal.timeout(3500)]) };
+}
+
+// The dictionary also includes completed/suspended entries without an active card.
+export async function getSavedWordKeys(base: string, signal: AbortSignal) {
+  const scope = await menuScope(signal);
+  const cached = menuWords.get(base);
+  if (cached) return cached;
+  const rows = await readIndexedWords(base, false, scope.signal) ?? await readAll(() => {
+    // Older databases have no RPC. Only interpolate a literal token in the
+    // PostgREST filter and keep unkeyed legacy forms for local comparison.
+    const token = base.match(/[a-z0-9]+/g)?.sort((a, b) => b.length - a.length)[0];
+    const query = supabase.from('annotations').select('id, selected_text, ai_analysis_json')
+      .eq('user_id', scope.userId).eq('type', 'highlight').ilike('ai_analysis_json', '%"isVocabulary":true%');
+    return token ? query.or(`ai_analysis_json.ilike.%lemmaKey%${token}%,ai_analysis_json.not.like.%lemmaKey%`) : query;
+  }, scope.signal);
+  const keys = new Set<string>();
+  for (const row of rows) {
+    if (pendingDeletes.has(String(row.id))) continue;
+    const analysis = parseAnalysis(row.ai_analysis_json);
+    if (analysis.isVocabulary !== true) continue;
+    let key = vocabularyKey(analysis, row.selected_text);
+    if (needsInference(analysis)) {
+      const id = String(row.id);
+      key = inferredKeys.get(id) ?? vocabularyKey(analysis, row.selected_text, await loadInfer());
+      scope.signal.throwIfAborted();
+      inferredKeys.set(id, key);
+    }
+    if (baseWordOf(key) === base) keys.add(key);
+  }
+  if (menuGeneration === scope.generation) {
+    if (menuWords.size >= 128) menuWords.delete(menuWords.keys().next().value);
+    menuWords.set(base, keys);
+  }
+  return keys;
+}
+
+// One round trip for all the expressions in the analysis. A single entry
+// can match in thousands of sentences; SQL returns it once.
+let expressionsFunctionMissing = false;
+export async function getSavedPatternKeys(patterns: unknown[], signal: AbortSignal) {
+  const names = [...new Set(patterns.map(expressionKey).filter(Boolean))].sort();
+  if (!names.length) return savedPatternKeys([]);
+  const scope = await menuScope(signal);
+  const requestKey = JSON.stringify(names);
+  const cached = menuPatterns.get(requestKey);
+  if (cached) return cached;
+  const keys = savedPatternKeys([]);
+  let matched = false;
+  if (!expressionsFunctionMissing) {
+    const { data, error } = await supabase.rpc('saved_expression_matches', {
+      p_keys: names, p_ignored: [...pendingDeletes],
+    }).abortSignal(scope.signal);
+    scope.signal.throwIfAborted();
+    if (error?.code === 'PGRST202') expressionsFunctionMissing = true;
+    if (!error && Array.isArray(data)) {
+      for (const row of data) (row.standalone ? keys.standalone : keys.grammar).add(row.expression_key);
+      matched = true;
+    }
+  }
+  if (!matched) {
+    // Older servers: narrow by one literal token per expression, then verify
+    // exact normalized names. Never put arbitrary source text into .or().
+    const tokens = names.map(name => name.match(/[a-z0-9]+/g)?.sort((a, b) => b.length - a.length)[0]);
+    const rows = await readAll(() => {
+      const query = supabase.from('annotations').select('id, selected_text, ai_analysis_json')
+        .eq('user_id', scope.userId).eq('type', 'highlight')
+        .or('ai_analysis_json.ilike.%grammar%,ai_analysis_json.ilike.%sentence_pattern%,and(ai_analysis_json.ilike.%isVocabulary%,selected_text.like."% %")');
+      return tokens.every(Boolean) ? query.or(tokens.flatMap(token => [
+        `ai_analysis_json.ilike.%${token}%`, `selected_text.ilike.%${token}%`,
+      ]).join(',')) : query;
+    }, scope.signal);
+    const found = savedPatternKeys(rows.filter(row => !pendingDeletes.has(String(row.id))));
+    for (const name of names) {
+      if (found.standalone.has(name)) keys.standalone.add(name);
+      else if (found.grammar.has(name)) keys.grammar.add(name);
+    }
+  }
+  if (menuGeneration === scope.generation) {
+    if (menuPatterns.size >= 64) menuPatterns.delete(menuPatterns.keys().next().value);
+    menuPatterns.set(requestKey, keys);
+  }
+  return keys;
+}
+
 // Every row of a small per-user listing, in stable pages.
 async function readAll(query: () => any, signal?: AbortSignal): Promise<any[]> {
   const rows = [];
   for (let offset = 0; ; offset += SCAN_PAGE) {
+    signal?.throwIfAborted();
     let request = query().order('id', { ascending: true }).range(offset, offset + SCAN_PAGE - 1);
     if (signal) request = request.abortSignal(signal);
     const { data, error } = await request;
+    signal?.throwIfAborted();
     if (error) throw error;
-    rows.push(...(data || []));
-    if (!data || data.length < SCAN_PAGE) return rows;
+    if (!Array.isArray(data)) throw new Error('단어 목록을 확인하지 못했어요.');
+    rows.push(...data);
+    if (data.length < SCAN_PAGE) return rows;
   }
 }
 
 /**
  * A saved word of this learner that is the same dictionary entry as `key` and still
- * has an active review card, or null. Two light reads (word text, active card ids):
- * a learner has hundreds of these, not millions.
+ * has an active review card, or null.
  */
 async function findActiveVocabulary(key: string, scope: { userId: string; signal?: AbortSignal }) {
-  const [words, reviews] = await readVocabularyAndCards(scope);
+  const [words, reviews] = await readVocabularyAndCards(key, scope);
   const active = new Set(reviews.map(review => String(review.annotation_id)));
   const candidates = words.filter(row => active.has(String(row.id)) && !pendingDeletes.has(String(row.id)));
   // Stored keys and plain spellings first; the tagger only for what is left.
@@ -213,7 +363,9 @@ export async function saveAnnotation(annotation: CreateAnnotationInput): Promise
     }
     : reviewable;
   try {
-    return { annotation: await writeAnnotation(input, needsReview), alreadySaved };
+    const saved = await writeAnnotation(input, needsReview);
+    if (!reviewable && annotation.type === 'highlight') clearMenuKeys();
+    return { annotation: saved, alreadySaved };
   } finally {
     // Even a failed save may have added (then compensated) a review card.
     if (reviewable) noteReviewItemsChanged();
@@ -250,10 +402,10 @@ async function handOverReviewCard(id: string) {
   if (rowError) throw rowError;
   const analysis = parseAnalysis(row?.ai_analysis_json);
   if (!row || row.type !== 'highlight' || analysis.isVocabulary !== true) return;
-  const [words, cards] = await readVocabularyAndCards(scope, { activeOnly: false });
-  const legacy = needsInference(analysis) || words.some(word => needsInference(parseAnalysis(word.ai_analysis_json)));
-  const infer = legacy ? await loadInfer() : undefined;
-  const key = vocabularyKey(analysis, row.selected_text, needsInference(analysis) ? infer : undefined);
+  const key = vocabularyKey(analysis, row.selected_text, needsInference(analysis) ? await loadInfer() : undefined);
+  if (!key) return;
+  const [words, cards] = await readVocabularyAndCards(key, scope, { activeOnly: false });
+  const infer = words.some(word => needsInference(parseAnalysis(word.ai_analysis_json))) ? await loadInfer() : undefined;
   const heir = reviewCardHeir(key, id, words, cards, { leaving: pendingDeletes, infer, cache: inferredKeys });
   if (!heir) return;
   assertSessionScope(scope);
@@ -323,19 +475,19 @@ async function createReviewItem(annotationId: number, userId: string): Promise<v
   if (error) throw error;
 }
 
-export async function getVocabulary(): Promise<Annotation[]> {
+export async function getVocabulary({ limit = 200, summaryOnly = false } = {}) {
   const scope = await captureSessionScope();
 
   // 서버측에서 vocabulary만 필터: 펜 스트로크(ai_analysis_json=null) 등이
   // limit 창을 잠식해 저장 단어가 사전에서 사라지는 것을 방지한다.
-  const { data, error } = await supabase
-    .from('annotations')
-    .select('*')
+  const table = supabase.from('annotations');
+  const query = summaryOnly ? table.select('selected_text, ai_analysis_json, created_at') : table.select('*');
+  const { data, error } = await query
     .eq('user_id', scope.userId)
     .eq('type', 'highlight')
     .ilike('ai_analysis_json', '%"isVocabulary":true%')
     .order('created_at', { ascending: false })
-    .limit(200);
+    .limit(limit);
 
   assertSessionScope(scope);
   if (error) throw error;
@@ -343,7 +495,7 @@ export async function getVocabulary(): Promise<Annotation[]> {
   return (data || []).filter(item => {
     const json = parseAnalysis(item.ai_analysis_json);
     return json.isVocabulary === true;
-  }) as Annotation[];
+  });
 }
 
 export async function createVocabularyItem(

@@ -189,23 +189,8 @@ export function canSpeak(): boolean {
   return nativeSpeechAvailable() || Boolean(synth());
 }
 
-/**
- * Preload voices (call early to avoid delays on first speech).
- */
-export function preloadVoices(): Promise<void> {
-  return new Promise((resolve) => {
-    const engine = synth();
-    if (!engine) {
-      resolve();
-      return;
-    }
-    const voices = engine.getVoices();
-    if (voices && voices.length > 0) {
-      resolve();
-    } else {
-      // Use an event listener (not onvoiceschanged assignment) so we never
-      // clobber a handler another part of the app may have registered.
-      engine.addEventListener('voiceschanged', () => resolve(), { once: true });
-    }
-  });
+// Start loading when voice mode opens. findBestVoice reads the list at speech
+// time, so there's no need to keep a listener if voiceschanged never fires.
+export function preloadVoices(): void {
+  if (!nativeSpeechAvailable()) synth()?.getVoices();
 }

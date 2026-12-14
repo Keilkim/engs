@@ -2,6 +2,14 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
+// A late final result or onend from a discarded recognizer must never send
+// a message or clear the next conversation's timer.
+function discardRecognition(recognition) {
+  if (!recognition) return;
+  recognition.onstart = recognition.onresult = recognition.onend = recognition.onerror = null;
+  try { recognition.abort(); } catch { /* Already stopped. */ }
+}
+
 /**
  * Conversational voice input hook.
  * - Continuous listening mode
@@ -32,7 +40,8 @@ export function useVoiceInput({ onAutoSend } = {}) {
       // onend handler doesn't fire a "ghost" auto-send after unmount.
       finalTextRef.current = '';
       clearTimeout(silenceTimerRef.current);
-      recognitionRef.current?.abort();
+      discardRecognition(recognitionRef.current);
+      recognitionRef.current = null;
     };
   }, []);
 
@@ -61,10 +70,8 @@ export function useVoiceInput({ onAutoSend } = {}) {
     if (!isSupported || unmountedRef.current) return;
 
     // Clean up existing recognition if any (allows restart without waiting for state)
-    if (recognitionRef.current) {
-      try { recognitionRef.current.abort(); } catch { /* Already stopped by the browser. */ }
-      recognitionRef.current = null;
-    }
+    clearTimeout(silenceTimerRef.current);
+    discardRecognition(recognitionRef.current);
 
     const recognition = new SpeechRecognition();
     recognition.lang = 'en-US';
@@ -99,6 +106,7 @@ export function useVoiceInput({ onAutoSend } = {}) {
     };
 
     recognition.onend = () => {
+      recognitionRef.current = null;
       setIsListening(false);
       clearTimeout(silenceTimerRef.current);
       // Auto-send remaining text when recognition ends naturally.
@@ -131,7 +139,9 @@ export function useVoiceInput({ onAutoSend } = {}) {
     finalTextRef.current = ''; // Clear so onend won't auto-send
     setTranscript('');
     setInterimText('');
-    recognitionRef.current?.stop();
+    discardRecognition(recognitionRef.current);
+    recognitionRef.current = null;
+    setIsListening(false);
   }, []);
 
   const clearTranscript = useCallback(() => {

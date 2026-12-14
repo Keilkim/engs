@@ -1,9 +1,11 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import { speakText, stopSpeaking as stopTTS } from '../../utils/tts';
 import { lookupWord } from '../../services/ai';
-import { saveAnnotation } from '../../services/annotation';
+import { getSavedWordKeys, saveAnnotation } from '../../services/annotation';
+import { baseWordOf, sameVocabulary, vocabularyKey } from '../../services/vocabularyKey';
 import { logError } from '../../utils/errors';
 import { saveFailureMessage } from './saveFailure';
+import { useSavedCheck } from './useSavedCheck';
 import { wordForm, WORD_FORMS } from '../../utils/wordForms';
 // compromise is already loaded with the lookup (services/ai → grammar.js).
 import { inferLemma } from '../../utils/lemma';
@@ -42,17 +44,11 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  // Base word of the dictionary entry this save joined ("went" saved when "go" is
-  // there): the page marks it, the review queue keeps one card.
+  const { checking, retryCheck, check, clearCheck } = useSavedCheck();
   const [alreadySaved, setAlreadySaved] = useState('');
   const [speaking, setSpeaking] = useState(false);
 
-  // In-flight lookup token: a stale lookup that resolves after the menu was
-  // closed/re-opened must not overwrite the current word's definition.
-  const lookupSeqRef = useRef(0);
-
   const reset = useCallback(() => {
-    lookupSeqRef.current += 1; // invalidate any in-flight lookup
     setDefinition('');
     setPhonetic('');
     setBaseForm({ lemma: '', form: '' });
@@ -60,9 +56,10 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
     setError('');
     setSaving(false);
     setSaveError('');
+    clearCheck();
     setAlreadySaved('');
     setSpeaking(false);
-  }, []);
+  }, [clearCheck]);
 
   // `surface` is the saved selected_text. Rows saved before lookups stored a
   // base form get one inferred from their sentence.
@@ -74,9 +71,8 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
     setBaseForm({ lemma, form });
   }, []);
 
-  const handleLookup = useCallback(async () => {
+  const handleLookup = useCallback(async (signal) => {
     if (!word) return;
-    const seq = ++lookupSeqRef.current; // supersedes any earlier in-flight lookup
     setDefinition(''); // clear stale so nothing old flashes while loading
     setPhonetic('');
     setBaseForm({ lemma: '', form: '' });
@@ -84,9 +80,16 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
     setError('');
     setSaveError('');
     setAlreadySaved('');
+    clearCheck();
     try {
-      const result = await lookupWord(word, { sentence });
-      if (seq !== lookupSeqRef.current) return; // superseded (closed/re-opened) → discard
+      const lookup = lookupWord(word, { sentence, signal });
+      // Start the dictionary read during the slow lookup. Its result still
+      // decides the sense and may correct the local base-form prediction.
+      const guess = inferLemma(word, sentence);
+      const predicted = baseWordOf(vocabularyKey(guess, word));
+      const saved = getSavedWordKeys(predicted, signal).catch(() => null);
+      const result = await lookup;
+      if (signal.aborted) return;
       // Only ever store the string definition; surface lookup errors instead of
       // persisting garbage.
       if (result?.error) {
@@ -97,19 +100,26 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
       }
       setDefinition(toDefinitionString(result?.definition));
       setPhonetic(typeof result?.phonetic === 'string' ? result.phonetic : '');
-      setBaseForm(readBaseForm(result));
+      const base = readBaseForm(result);
+      setBaseForm(base);
+      setLoading(false);
+      const key = vocabularyKey({ ...base, definition: result.definition }, word, () => guess);
+      const actual = baseWordOf(key);
+      await check(signal, () => getSavedWordKeys(actual, signal), keys => {
+        if ([...keys].some(candidate => sameVocabulary(candidate, key))) setAlreadySaved(actual);
+      }, actual === predicted ? saved : undefined);
     } catch (err) {
-      if (seq !== lookupSeqRef.current) return; // discard a stale failure too
+      if (signal.aborted) return;
       logError('useWordLookup.lookup', err);
       setError('lookupFailed');
       setDefinition('');
     } finally {
-      if (seq === lookupSeqRef.current) setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [word, sentence]);
+  }, [word, sentence, check, clearCheck]);
 
   async function handleSave() {
-    if (!word || loading || saving || alreadySaved) return;
+    if (!word || loading || checking || retryCheck || saving || alreadySaved) return;
     // Non-silent guard: if the word cannot be located/persisted, do nothing
     // (the Save button is hidden via `canSave` in this case).
     if (!canSave) return;
@@ -221,7 +231,7 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
   }
 
   return {
-    definition, phonetic, loading, error, saving, saveError, alreadySaved, speaking, canSave,
+    definition, phonetic, loading, checking, retryCheck, error, saving, saveError, alreadySaved, speaking, canSave,
     lemma: baseForm.lemma, form: baseForm.form,
     reset, loadExisting, handleLookup, handleSave,
     speak, stopSpeaking,

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import ChatLog from '../containers/chat-log/ChatLog';
-import WordQuickMenu from './modals/WordQuickMenu';
+import DeferredWordMenu from './modals/DeferredWordMenu';
 import { isSpeaking, speakText, stopSpeaking, preloadVoices } from '../utils/tts';
 import { getSetting, SETTINGS_KEYS, LEVEL_OPTIONS } from '../services/settings';
 import { useVoiceInput } from '../hooks';
@@ -140,7 +140,6 @@ export default function ChatPanel({ chat, sourceTitle }) {
     interimText,
     isSupported: voiceSupported,
     startListening,
-    stopListening,
     stopListeningQuiet,
     clearTranscript,
   } = useVoiceInput({ onAutoSend: handleAutoSend });
@@ -149,13 +148,10 @@ export default function ChatPanel({ chat, sourceTitle }) {
   useEffect(() => { stopListeningQuietRef.current = stopListeningQuiet; }, [stopListeningQuiet]);
   useEffect(() => { isListeningRef.current = isListening; }, [isListening]);
 
-  const level = getSetting(SETTINGS_KEYS.ENGLISH_LEVEL, 'intermediate');
-  const levelLabel = LEVEL_OPTIONS.find(o => o.value === level)?.label || level;
-
-  // Preload TTS voices on mount
-  useEffect(() => {
-    preloadVoices();
-  }, []);
+  const [levelLabel] = useState(() => {
+    const level = getSetting(SETTINGS_KEYS.ENGLISH_LEVEL, 'intermediate');
+    return LEVEL_OPTIONS.find(o => o.value === level)?.label || level;
+  });
 
   // Auto-resume listening after TTS finishes in conversation mode
   const resumeListeningAfterTts = useCallback(() => {
@@ -251,17 +247,22 @@ export default function ChatPanel({ chat, sourceTitle }) {
     clearAllTimers();
   }, [clearAllTimers]);
 
+  const endConversation = useCallback(() => {
+    conversationModeRef.current = false;
+    conversationPausedRef.current = false;
+    clearAllTimers();
+    stopListeningQuiet();
+    stopSpeaking();
+    setSpeaking(false);
+    setConversationMode(false);
+    setConversationPaused(false);
+    setPausedAway(false);
+  }, [clearAllTimers, stopListeningQuiet]);
+
   // Start/stop conversation mode
   const toggleConversationMode = useCallback(() => {
     if (conversationMode) {
-      // Stop everything
-      stopListening();
-      stopSpeaking();
-      setSpeaking(false);
-      setConversationMode(false);
-      setConversationPaused(false);
-      conversationPausedRef.current = false;
-      setPausedAway(false);
+      endConversation();
     } else {
       // Start conversation mode - unlock audio with silent utterance (mobile Safari)
       unlockSpeech();
@@ -269,7 +270,7 @@ export default function ChatPanel({ chat, sourceTitle }) {
       setConversationMode(true);
       startListening();
     }
-  }, [conversationMode, startListening, stopListening]);
+  }, [conversationMode, startListening, endConversation]);
 
   const handleSpeedChange = useCallback((rate) => {
     setSpeechRate(rate);
@@ -333,14 +334,8 @@ export default function ChatPanel({ chat, sourceTitle }) {
 
   const handleClose = useCallback(() => {
     setShowPanel(false);
-    stopSpeaking();
-    stopListening();
-    setConversationMode(false);
-    setSpeaking(false);
-    setConversationPaused(false);
-    conversationPausedRef.current = false;
-    setPausedAway(false);
-  }, [setShowPanel, stopListening]);
+    endConversation();
+  }, [setShowPanel, endConversation]);
 
   // Escape closes the sheet when it is the top-most surface (a word menu opened
   // inside it closes first).
@@ -769,7 +764,7 @@ export default function ChatPanel({ chat, sourceTitle }) {
             </div>
 
             {/* Word/grammar lookup modal */}
-            <WordQuickMenu
+            <DeferredWordMenu
               isOpen={!!selectedWord}
               position={wordPosition}
               placement="below"

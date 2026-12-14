@@ -15,6 +15,13 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.word-quick-menu-backdrop.lookup-pending {
+  width: 100%;
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-base) 85%, transparent);
+  border: 0;
+}
+
 .word-quick-menu {
   background-color: var(--color-base-sub);
   border: 1px solid var(--color-accent);
@@ -292,7 +299,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .word-menu-actions .save-btn:hover {
+  .word-menu-actions .save-btn:not(:disabled):hover {
     background-color: var(--color-highlight-light);
   }
 
@@ -310,12 +317,23 @@
   cursor: default;
 }
 
-/* "이미 단어장에 있는 단어예요 (go)": status, not an error. */
-.word-menu-note {
-  margin: 0 0 var(--spacing-sm);
+.word-menu-actions .save-btn.is-saved:disabled {
+  background-color: #e6e6e6;
+  color: #505050;
+  opacity: 1;
+  transition: none;
+}
+
+.pattern-checkbox.is-saved {
+  cursor: default;
+  background: transparent;
+}
+
+.pattern-saved-label {
+  margin-inline-start: 6px;
   color: var(--color-text-sub);
   font-size: var(--font-caption);
-  line-height: 1.5;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -113,6 +113,10 @@ export function instagramSource(source) {
   return media?.provider === 'instagram' ? media : null;
 }
 
+export function isVideoSource(source) {
+  return source?.type === 'youtube' || !!instagramSource(source);
+}
+
 export function sourceViewerPath(source) {
   const screen = source.type === 'youtube' ? 'youtube' : instagramSource(source) ? 'video' : 'viewer';
   return `/${screen}/${source.id}`;

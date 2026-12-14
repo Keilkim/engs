@@ -472,8 +472,7 @@
   align-items: stretch;
 }
 
-/* Video Player Container — resizable; the video always keeps 16:9 and
-   letterboxes inside this box (never crops/zooms), whatever the box shape. */
+/* Both players preserve the video's proportions inside the resizable frame. */
 .youtube-player-container {
   background: #000;
   flex-shrink: 0;
@@ -485,21 +484,14 @@
   container-type: size;
 }
 
-/* Stacked: exactly as tall as the 16:9 video (no black bars eating script
-   space), capped so the script keeps the larger share. Once the divider has been
-   dragged (.sized) the box takes the dragged height; the drag itself is capped
-   at the video's 16:9 height. */
+/* Fit the video's own aspect ratio up to the divider, including after rotation.
+   Before the first drag, keep the larger share for the script. */
 .layout-bottom .youtube-player-container {
   width: 100%;
   height: auto;
-  aspect-ratio: 16 / 9;
-  max-height: 45%;
-}
-
-.layout-bottom .youtube-player-container.sized {
-  aspect-ratio: auto;
-  height: var(--player-height);
-  max-height: none;
+  aspect-ratio: var(--player-aspect, 16 / 9);
+  /* On short landscape screens, leave room for the divider, transport and a caption. */
+  max-height: min(var(--player-height, 45%), max(30%, 100% - 170px));
 }
 
 /* Side by side: never wider than what leaves the script panel its 300px plus
