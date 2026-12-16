@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isVideoSource, sourceViewerPath, classifyMediaUrl, extractUrl, isVideoHostUrl, YOUTUBE_ID_RE } from './mediaUrl.js';
+import { isVideoSource, sourceViewerPath, classifyMediaUrl, extractUrl, isInstagramLoginUrl, isVideoHostUrl, YOUTUBE_ID_RE } from './mediaUrl.js';
 
 const ID = 'dQw4w9WgXcQ';
 
@@ -80,6 +80,47 @@ test('Instagram profile and story pages are not posts', () => {
     'https://www.instagram.com/explore/',
     'https://www.instagram.com/p/',
   ]) assert.equal(classifyMediaUrl(url), null, url);
+});
+
+const loginUrl = 'https://www.instagram.com/accounts/login/';
+const loginWithNext = next => loginUrl + '?next=' + encodeURIComponent(next);
+
+test('Instagram login wrappers yield only the canonical post and embed', () => {
+  for (const [next, post] of [
+    ['/reel/Cx_123-/?igsh=abc', 'reel/Cx_123-'],
+    ['/study.english/p/Q123', 'p/Q123'],
+    ['https://instagram.com/reels/ABc/', 'reel/ABc'],
+    ['https://www.instagram.com/tv/A123/#frag', 'p/A123'],
+    ['https://m.instagram.com/some_user/reel/ABC/?igsh=1', 'reel/ABC'],
+  ]) {
+    const link = loginWithNext(next);
+    assert.equal(isInstagramLoginUrl(link), true);
+    assert.deepEqual(classifyMediaUrl(link), classifyMediaUrl('https://www.instagram.com/' + post + '/'));
+  }
+  const pasted = extractUrl('릴스 instagram.com/accounts/login?next=%2Freel%2Fabc%2F');
+  assert.equal(isInstagramLoginUrl(pasted), true);
+  assert.equal(classifyMediaUrl(pasted)?.id, 'abc');
+  assert.equal(sourceViewerPath({ type: 'screenshot', id: 1, file_path: pasted }), '/video/1');
+});
+
+test('unresolved Instagram login links stay identifiable without following untrusted targets', () => {
+  for (const link of [
+    loginUrl, loginWithNext('/p/ABC') + '&next=/p/DEF',
+    ...['', '/someuser/', '/p/', '/p/ABC/extra', '/other/extra/reel/ABC/', '/share/reel/ABC/',
+      '/accounts/login/?next=/p/ABC', loginWithNext('/p/ABC'), '%2Freel%2FABC%2F',
+      '//www.instagram.com/p/ABC/', '/../../reel/ABC/', '/foo/../reel/ABC/', '/reel/ABC%2Fbad/',
+      'https://example.com/reel/ABC/', 'https://www.instagram.com.example.com/p/ABC/',
+      'https://www.instagram.com@example.com/p/ABC/', 'https://u:p@instagram.com/p/ABC/',
+      'https://instagram.com:8080/p/ABC/', 'http://instagram.com/p/ABC/', 'javascript:/p/ABC',
+    ].map(loginWithNext),
+  ]) {
+    assert.equal(isInstagramLoginUrl(link), true, link);
+    assert.equal(classifyMediaUrl(link), null, link);
+  }
+  for (const link of ['https://instagram.com/reel/ABC/', 'https://notinstagram.com/accounts/login/',
+    'https://instagram.com.example.com/accounts/login/', 'https://example.com/?next=/accounts/login/', null]) {
+    assert.equal(isInstagramLoginUrl(link), false, String(link));
+  }
 });
 
 test('shared id rule accepts exactly 11 base64url characters', () => {

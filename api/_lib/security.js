@@ -52,8 +52,8 @@ const userCache = new Map(); // access token -> { id, exp }
 export const WIDGET_SESSION_PREFIX = 'odw1.';
 
 /**
- * Resolves the Supabase user behind the request's Bearer token, or sends 401 and
- * returns null. Anonymous Supabase sessions are rejected.
+ * Resolves the Supabase user behind the request's Bearer token, or sends an
+ * error and returns null. Anonymous Supabase sessions are rejected.
  */
 export async function requireUser(req, res, signal) {
   const match = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
@@ -83,6 +83,10 @@ export async function requireUser(req, res, signal) {
       signal,
       headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
     });
+    if (r.status === 429 || r.status >= 500) {
+      res.status(503).json({ error: '앱 로그인 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.' });
+      return null;
+    }
     const user = r.ok ? await r.json() : null;
     if (!user?.id || user.is_anonymous) {
       res.status(401).json({ error: '로그인이 필요해요' });

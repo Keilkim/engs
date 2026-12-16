@@ -10,6 +10,7 @@ export const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const INSTAGRAM_CODE_RE = /^[A-Za-z0-9_-]+$/;
 // Instagram's post containers: the path segment right before a shortcode.
 const INSTAGRAM_POST_SEGMENTS = new Set(['p', 'reel', 'reels', 'tv']);
+const INSTAGRAM_LOGIN_PATH = /^\/accounts\/login\/?$/i;
 
 function parseUrl(raw) {
   const text = String(raw ?? '').trim();
@@ -66,8 +67,27 @@ function youtube(url, host) {
   };
 }
 
+export function isInstagramLoginUrl(raw) {
+  const url = parseUrl(raw);
+  return !!url && inFamily(url.hostname.replace(/\.$/, ''), 'instagram.com') && INSTAGRAM_LOGIN_PATH.test(url.pathname);
+}
+
+// A pasted login page may contain the original post. URLSearchParams decodes
+// once. Read only an explicit post path and never navigate to the next URL.
+function instagramLoginPost(url) {
+  const next = url.searchParams.getAll('next');
+  if (next.length !== 1) return [];
+  const path = next[0].split(/[?#]/, 1)[0]
+    .replace(/^https:\/\/(?:(?:www|m)\.)?instagram\.com(?=\/)/i, '');
+  const match = /^\/(?:([\w.]{1,30})\/)?([a-z]+)\/([\w-]{1,64})\/?$/i.exec(path);
+  if (!match) return [];
+  const [, user, container, code] = match;
+  if (user && (user.toLowerCase() === 'share' || user.startsWith('.') || user.endsWith('.'))) return [];
+  return [container, code];
+}
+
 function instagram(url) {
-  const segments = segmentsOf(url);
+  const segments = INSTAGRAM_LOGIN_PATH.test(url.pathname) ? instagramLoginPost(url) : segmentsOf(url);
   // Also covers profile-scoped post URLs (/<user>/reel/<code>/).
   const at = segments.findIndex((s, i) => INSTAGRAM_POST_SEGMENTS.has(s.toLowerCase()) && INSTAGRAM_CODE_RE.test(segments[i + 1] || ''));
   if (at < 0) return null;

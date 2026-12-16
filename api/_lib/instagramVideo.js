@@ -4,7 +4,23 @@ import { classifyMediaUrl } from '../../src/lib/mediaUrl.js';
 
 const UNAVAILABLE = '이 게시물에서 공개 영상을 가져올 수 없어요. 인스타그램에서 재생할 수 있는 공개 영상인지 확인해 주세요.';
 const unavailable = () => Object.assign(new Error(UNAVAILABLE), { status: 422 });
+// 401 is reserved for this app's session. Signing back in here cannot unlock an embed.
+const loginRequired = () => Object.assign(new Error(
+  '인스타그램에서 로그인을 요청했어요. 로그인 없이 볼 수 있는 공개 릴스나 게시물 링크를 사용해 주세요.'
+), { status: 422 });
 const MAX_VIDEO_BYTES = 25_000_000;
+
+function isInstagramLoginResponse(res, url) {
+  if (res.status === 401) return new URL(url).hostname === 'www.instagram.com';
+  const location = res.headers.get('location');
+  if (!location || ![301, 302, 303, 307, 308].includes(res.status)) return false;
+  try {
+    // Inspect the destination only. Never follow a redirect or send login credentials.
+    const target = new URL(location, url);
+    return target.protocol === 'https:' && /(?:^|\.)instagram\.com$/.test(target.hostname) &&
+      /^\/accounts\/login(?:\/|$)/i.test(target.pathname);
+  } catch { return false; }
+}
 
 function readContext(script) {
   const match = /"contextJSON"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(script);
@@ -37,6 +53,13 @@ export function publishedVideo(html, id) {
     return { url, duration: media.video_duration, ...(thumbnail && { thumbnail }),
       ...(typeof author === 'string' && { author }), ...(title && { title }) };
   }
+  // Even a public embed can contain login links. Only a login title or a
+  // login-only document is evidence of a gate when no matching post was found.
+  for (const [, text] of html.matchAll(/<(?:title|body|html)\b[^>]*>([^<]+)<\//gi)) {
+    if (/^(?:log ?in|로그인)(?:\s*(?:•|&bull;|&#8226;|[-|]|to)\s*instagram)?$/i.test(text.trim())) {
+      throw loginRequired();
+    }
+  }
   throw unavailable();
 }
 
@@ -52,6 +75,10 @@ async function boundedBody(url, signal, limit, mime, tooLarge) {
   const res = await fetch(url, { redirect: 'manual', signal });
   if (!res.ok || !mime.test(res.headers.get('content-type') || '')) {
     await res.body?.cancel();
+    if (res.status === 429 || res.status >= 500) {
+      throw Object.assign(new Error('지금은 인스타그램에서 영상을 가져올 수 없어요. 잠시 후 다시 시도해 주세요.'), { status: 503 });
+    }
+    if (isInstagramLoginResponse(res, url)) throw loginRequired();
     throw unavailable();
   }
   if (Number(res.headers.get('content-length')) > limit) {

@@ -14,9 +14,13 @@ const TAIL = 0.4;
 const FALLBACK_WINDOW = 7;
 
 // Review mounts this player only after the learner asks to hear a saved scene.
-export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd }) {
-  const { start, end } = useSceneBounds({ sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd });
+export default function ScenePlayer({ videoId, instagram, sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd, sceneVersion }) {
+  const bounds = useSceneBounds({ sourceId, segmentIndex, fallbackStart, sceneStart, sceneEnd, legacyReel: !!instagram && !sceneVersion });
+  if (!bounds) return <p role="status">장면을 불러오는 중…</p>;
+  return <SceneVideo videoId={videoId} instagram={instagram} {...bounds} />;
+}
 
+function SceneVideo({ videoId, instagram, start, end }) {
   const {
     currentTime,
     isPlaying,

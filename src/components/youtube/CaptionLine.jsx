@@ -1,5 +1,6 @@
 import { memo, useRef, useEffect, useCallback, useMemo, useState } from 'react';
 import { formatTime } from '../../services/ai/youtube';
+import { captionWordTimings, cleanCaptionWord } from '../../utils/captionRows';
 
 const LONG_PRESS_DURATION = 500;
 const TAP_MOVE_THRESHOLD = 10;
@@ -10,12 +11,6 @@ const PRESS_FEEDBACK_DELAY = 80;
 // it forward at the playback rate, but never more than this far past the last
 // real reading, so a stalled player can't run the highlight ahead.
 const MAX_PROJECTION_SEC = 0.25;
-const PUNCT_RE = /^[.,;:!?"'()[\]{}]+|[.,;:!?"'()[\]{}]+$/g;
-
-// Normalize a token for text-based matching between the caption text and the
-// Whisper word list (strips punctuation/spacing, lowercases).
-const normalizeToken = (s) => (s || '').toLowerCase().replace(/[^a-z0-9']/g, '');
-
 /**
  * Individual caption line component
  * Touch handling is completely separate from Viewer's touch system:
@@ -61,60 +56,10 @@ function CaptionLine({
   // Word timings aligned 1:1 with the rendered words (punctuation stripped).
   // This is the single source of truth for both seeking and highlighting, so
   // it MUST stay index-aligned with renderWords() below.
-  const wordTimings = useMemo(() => {
-    if (!segment?.text || (sentenceTiming && !segment.words?.length)) return [];
-
-    // Rendered words = whitespace-split tokens with surrounding punctuation
-    // removed and empty (punctuation-only) tokens dropped.
-    const tokens = segment.text
-      .split(/\s+/)
-      .map(t => t.replace(PUNCT_RE, ''))
-      .filter(t => t.length > 0);
-    if (tokens.length === 0) return [];
-
-    const segStart = segment.start;
-    const segEnd = segment.end || segment.start + 3;
-    const estimate = (i) => ({
-      word: tokens[i],
-      start: segStart + ((segEnd - segStart) * i) / tokens.length,
-      end: segStart + ((segEnd - segStart) * (i + 1)) / tokens.length,
-      index: i,
-    });
-
-    const whisper = segment.words;
-    if (!whisper || whisper.length === 0) {
-      // Fallback: estimate by uniform distribution
-      return tokens.map((_, i) => estimate(i));
-    }
-
-    // Align Whisper words to rendered tokens by text (not raw index) so a
-    // dropped/extra Whisper word or a punctuation-only token cannot shift every
-    // subsequent timestamp. A short look-ahead absorbs minor mismatches; when
-    // nothing lines up we fall back to a positional/estimated timing.
-    const timings = [];
-    let wi = 0;
-    for (let ti = 0; ti < tokens.length; ti++) {
-      const tnorm = normalizeToken(tokens[ti]);
-      let matched = null;
-      for (let scan = wi; scan < whisper.length && scan <= wi + 2; scan++) {
-        if (normalizeToken(whisper[scan].word) === tnorm) {
-          matched = whisper[scan];
-          wi = scan + 1;
-          break;
-        }
-      }
-      if (!matched && wi < whisper.length) {
-        matched = whisper[wi];
-        wi += 1;
-      }
-      timings.push(
-        matched
-          ? { word: tokens[ti], start: matched.start, end: matched.end, index: ti }
-          : estimate(ti)
-      );
-    }
-    return timings;
-  }, [segment, sentenceTiming]);
+  const wordTimings = useMemo(
+    () => segment.wordTimings ?? captionWordTimings(segment, sentenceTiming),
+    [segment, sentenceTiming]
+  );
 
   // Find which word is currently active based on currentTime
   const wordIndexAt = useCallback((t) => {
@@ -130,7 +75,8 @@ function CaptionLine({
 
   // Between clock polls, follow speech on display frames: t + elapsed * rate,
   // capped, restarted from every new sample (a seek is a new sample too).
-  const projecting = wordTimings.length > 0 && isActive && isPlaying && clockRate > 0 && currentTime !== undefined;
+  const projecting = isActive && isPlaying && clockRate > 0 && currentTime !== undefined &&
+    wordTimings.some(word => Number.isFinite(word.start));
   useEffect(() => {
     if (!projecting) return undefined;
     const base = currentTime;
@@ -249,10 +195,13 @@ function CaptionLine({
     }
 
     if (!moved && duration < LONG_PRESS_DURATION) {
-      // Short tap → pause, seek, resume if it was playing, all in this one
-      // gesture (slow mode applies a pending seek on that pause → play).
-      onPressStart?.();
-      if (wordIndex !== undefined && wordIndex >= 0 && wordTimings[wordIndex]) {
+      // Hiding the hint can move another row under the finger. Suppress the
+      // synthetic mouse click before it hits that row and seeks a second time.
+      if (e.type === 'touchend' && e.cancelable) e.preventDefault();
+      // Native video can seek directly. Slow mode applies the pending seek
+      // on pause → play, all within the same gesture.
+      onPressStart?.('tap');
+      if (wordIndex !== undefined && wordIndex >= 0 && Number.isFinite(wordTimings[wordIndex]?.start)) {
         onSeek?.(wordTimings[wordIndex].start);
       } else {
         onSeek?.(segment.start);
@@ -277,7 +226,7 @@ function CaptionLine({
     return parts.map((part, i) => {
       if (/^\s+$/.test(part)) return <span key={i}>{part}</span>;
 
-      const cleanWord = part.replace(PUNCT_RE, '');
+      const cleanWord = cleanCaptionWord(part);
       // Punctuation-only token (e.g. a leading "-"): render as plain text and
       // do NOT consume a word index, otherwise every following word's index
       // (and its timestamp) would be shifted by one.

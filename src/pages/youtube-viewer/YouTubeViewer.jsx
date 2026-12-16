@@ -27,6 +27,7 @@ import ChatPanel from '../../components/ChatPanel';
 import WhisperUpgradeBanner from '../../components/youtube/WhisperUpgradeBanner';
 import useWhisperUpgrade from '../../hooks/useWhisperUpgrade';
 import { getWordTimeline } from '../../utils/captionWords';
+import { studyCaptionRows } from '../../utils/captionRows';
 import { buildPauseChunks } from '../../utils/pauseChunker';
 import { wordForm } from '../../utils/wordForms';
 import useReadingBookmark from '../../hooks/useReadingBookmark';
@@ -152,11 +153,10 @@ function VideoSourceViewer({ id }) {
     () => getSetting(SETTINGS_KEYS.VIRTUAL_SLOW_MODE, 'false') === 'true'
   );
   const [upgradeDismissed, setUpgradeDismissed] = useState(false);
-  // Caption row granularity (only meaningful when the master feature is ON and
-  // the source has word timings): 'chunks' = pause-based breath units, 'cues' =
-  // original source segments.
+  // Pause-based rows are an option for the slow player. Reels use native
+  // playback, so default to sentences there unless chunks were requested.
   const [rowMode, setRowMode] = useState(
-    () => getSetting(SETTINGS_KEYS.CAPTION_ROW_MODE, 'chunks')
+    () => getSetting(SETTINGS_KEYS.CAPTION_ROW_MODE, 'auto')
   );
 
   const [source, setSource] = useState(null);
@@ -252,7 +252,9 @@ function VideoSourceViewer({ id }) {
   }
 
   const isGemini = source?.captions_data?.source === 'gemini';
-  const player = useYouTubePlayer(isGemini || instagram ? source?.captions_data?.segments : undefined);
+  const segments = useMemo(() => source?.captions_data?.segments || [], [source]);
+  const sentenceRows = useMemo(() => studyCaptionRows(source?.captions_data), [source?.captions_data]);
+  const player = useYouTubePlayer(isGemini || instagram ? sentenceRows : undefined);
   const readingBookmark = useReadingBookmark(id);
   // The automatically remembered playback spot; the bookmark stays an explicit mark.
   const remembered = useReadingPosition(id);
@@ -349,7 +351,6 @@ function VideoSourceViewer({ id }) {
   const findExistingAnnotation = useCallback((word) => savedWordMap.get(word.toLowerCase()), [savedWordMap]);
 
   const videoId = source?.youtube_data?.video_id;
-  const segments = useMemo(() => source?.captions_data?.segments || [], [source]);
 
   // Word-level timing (Whisper) availability — gates the pause-chunk display and
   // the virtual-slow buttons. null for plain YouTube-caption sources.
@@ -369,10 +370,8 @@ function VideoSourceViewer({ id }) {
     [featureOn, wordTimeline, segments]
   );
 
-  // Display rows: pause chunks in chunk mode (master ON + word timings), else the
-  // original stored segments (byte-identical, exactly as before).
-  const useChunks = featureOn && rowMode === 'chunks' && !!wordTimeline;
-  const rows = useChunks ? engineChunks : segments;
+  const useChunks = featureOn && hasWordTimeline && (rowMode === 'chunks' || (rowMode === 'auto' && !instagram));
+  const rows = useChunks ? engineChunks : sentenceRows;
 
   // Virtual-slow ("또박또박 느리게") playback engine. Gated on the master feature,
   // word timings, and the embed actually honoring sub-1x rates.
@@ -564,10 +563,13 @@ function VideoSourceViewer({ id }) {
   const captionHint = useFirstHint(HINT_IDS.CAPTIONS, rows.length > 0);
   const { done: finishCaptionHint } = captionHint;
   const captionHintUsed = useRef(false);
-  const handleCaptionPressStart = useCallback(() => {
+  const handleCaptionPressStart = useCallback((gesture) => {
     captionHintUsed.current = true;
+    // A native seek already preserves playing/paused state. Pausing and
+    // restarting the video on every short tap can interrupt playback on iOS.
+    if (instagram && gesture === 'tap') return;
     handlePressStart();
-  }, [handlePressStart]);
+  }, [instagram, handlePressStart]);
 
   // Short tap or drag cancel (no menu opened) → resume playback
   const handlePressEndNoMenu = useCallback(() => {
@@ -578,14 +580,13 @@ function VideoSourceViewer({ id }) {
     }
   }, [transportPlay, finishCaptionHint]);
 
-  // CaptionLine passes the DISPLAY row index. Translate it to the STORED-segment
-  // index (chunk rows carry sourceSegmentIndex; cue rows are 1:1) and capture the
-  // row's authoritative scene bounds, so saved annotations stay valid even though
-  // the visible rows are derived chunks. See useSceneBounds / annotation save path.
-  const rowScene = useCallback((rowIndex) => {
+  // Keep the original word location and the full scene the learner saw.
+  const rowScene = useCallback((rowIndex, wordIndex) => {
     const row = rows[rowIndex];
+    const word = row?.wordTimings?.[wordIndex];
     return {
-      storedIndex: row?.sourceSegmentIndex ?? rowIndex,
+      storedIndex: word?.sourceSegmentIndex ?? row?.sourceSegmentIndex ?? rowIndex,
+      wordIndex: word?.index ?? wordIndex,
       sceneStart: typeof row?.start === 'number' ? row.start : null,
       sceneEnd: typeof row?.end === 'number' ? row.end : null,
       text: row?.text,
@@ -603,7 +604,7 @@ function VideoSourceViewer({ id }) {
       const waiting = savedWordsOf([...pendingDeletesRef.current.values()]).get(word.toLowerCase());
       if (waiting && removeUndoably.undo(`annotation:${waiting.id}`)) existing = waiting;
     }
-    const scene = rowScene(rowIndex);
+    const scene = rowScene(rowIndex, wordIdx);
 
     const anchor = computeMenuAnchor(rect, 240);
     setWordAnchorEl(anchorEl || null);
@@ -615,7 +616,7 @@ function VideoSourceViewer({ id }) {
     setSelectedRowIndex(rowIndex);
     setSelectedSceneStart(scene.sceneStart);
     setSelectedSceneEnd(scene.sceneEnd);
-    setSelectedWordIndex(wordIdx);
+    setSelectedWordIndex(scene.wordIndex);
     setSelectedTimestamp(timestamp);
     setExistingAnnotationForWord(existing || null);
   }, [findExistingAnnotation, computeMenuAnchor, rowScene, removeUndoably]);
@@ -789,9 +790,9 @@ function VideoSourceViewer({ id }) {
           label: '호흡 단위로 나누기',
           meta: '말이 쉬는 곳마다 줄을 나눠요',
           kind: 'check',
-          checked: rowMode === 'chunks',
+          checked: useChunks,
           onSelect: () => {
-            const next = rowMode === 'chunks' ? 'cues' : 'chunks';
+            const next = useChunks ? 'cues' : 'chunks';
             setRowMode(next);
             setSetting(SETTINGS_KEYS.CAPTION_ROW_MODE, next);
           },
@@ -828,7 +829,7 @@ function VideoSourceViewer({ id }) {
             '--player-width': `${playerWidth}%`,
           }}
         >
-          {instagram && <InstagramPlayer media={instagram} title={source.title} segments={segments}
+          {instagram && <InstagramPlayer media={instagram} title={source.title} segments={rows}
             onAspectRatioChange={setInstagramAspect}
             onReady={onReady} onStateChange={onStateChange} onEnd={onEnd}
             onPlaybackRateChange={onPlaybackRateChange} onTimeChange={player.onTimeChange}

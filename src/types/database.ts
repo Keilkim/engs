@@ -150,6 +150,7 @@ export interface SelectionRect {
   // skips the fragile index lookup entirely. Absent on legacy annotations.
   sceneStart?: number;
   sceneEnd?: number;
+  sceneVersion?: number; // Reel v2 scenes already use the learner's sentence or pause chunk.
 }
 
 /** Grammatical category of a saved word form (src/utils/lemmaForms.js). */

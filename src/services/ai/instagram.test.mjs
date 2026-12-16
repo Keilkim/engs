@@ -27,19 +27,23 @@ test('reads only the matching, playable public post in both embed encodings', ()
   }
 });
 
-async function run(t, { token = 'valid', cap, redirected = false, allowed = true, bodyUrl = link } = {}) {
+function htmlResponse(html) {
+  return new Response(html, { headers: { 'content-type': 'text/html' } });
+}
+
+async function run(t, { token = 'valid', cap, embedResponse, mediaResponse, allowed = true, bodyUrl = link } = {}) {
   const events = [];
   t.mock.method(globalThis, 'fetch', async (target, init) => {
     if (target === 'https://ig.fixture.test/auth/v1/user') return Response.json({ id: 'test-user' });
     if (target === link + 'embed/') {
       events.push('embed');
       assert.equal(init.redirect, 'manual');
-      return new Response(embed(), { headers: { 'content-type': 'text/html' } });
+      return embedResponse || htmlResponse(embed());
     }
     if (target === url) {
       events.push('mp4');
-      return redirected ? new Response(null, { status: 302, headers: { location: 'https://elsewhere.test' } })
-        : new Response(Buffer.from('0000ftypisom'), { headers: { 'content-type': 'video/mp4', 'content-length': String(cap || 12) } });
+      assert.equal(init.redirect, 'manual');
+      return mediaResponse || new Response(Buffer.from('0000ftypisom'), { headers: { 'content-type': 'video/mp4', 'content-length': String(cap || 12) } });
     }
     if (target.endsWith('/rpc/consume_api_quota')) {
       events.push('quota');
@@ -70,7 +74,7 @@ test('Instagram subtitles use verified duration, the existing user quota and the
 for (const [name, options, code, stages] of [
   ['missing session', { token: null }, 401, []],
   ['invalid link', { bodyUrl: 'https://example.com/' }, 400, []],
-  ['redirected media', { redirected: true }, 422, ['embed', 'mp4']],
+  ['redirected media', { mediaResponse: Response.redirect('https://elsewhere.test') }, 422, ['embed', 'mp4']],
   ['oversized media', { cap: 25_000_001 }, 413, ['embed', 'mp4']],
   ['daily limit', { allowed: false }, 429, ['embed', 'mp4', 'quota']],
 ]) {
@@ -80,6 +84,50 @@ for (const [name, options, code, stages] of [
     assert.deepEqual(events, stages);
   });
 }
+
+for (const [name, response] of [
+  ['relative login redirect', new Response(null, { status: 302, headers: { location: '/accounts/login/?next=%2Freel%2F' } })],
+  ['absolute login redirect', Response.redirect('https://www.instagram.com/accounts/login/', 307)],
+  ['unauthenticated embed', new Response(null, { status: 401 })],
+  ['login page', htmlResponse('<html><head><title>Login • Instagram</title></head></html>')],
+  ['Korean login page', htmlResponse('<title>로그인 &bull; Instagram</title>')],
+  ['login-only document', htmlResponse('<html>Log in</html>')],
+]) {
+  test(name + ' identifies Instagram without consuming quota or transcribing', async t => {
+    const { res, events } = await run(t, { embedResponse: response });
+    assert.equal(res.code, 422);
+    assert.match(res.body.error, /인스타그램에서 로그인을 요청.*공개 릴스/);
+    assert.deepEqual(events, ['embed']);
+  });
+}
+
+for (const [name, options] of [
+  ['rate-limited embed', { embedResponse: new Response(null, { status: 429 }) }],
+  ['unavailable embed service', { embedResponse: new Response(null, { status: 503 }) }],
+  ['unavailable media service', { mediaResponse: new Response(null, { status: 502 }) }],
+]) {
+  test(name + ' asks for a retry without consuming quota or transcribing', async t => {
+    const { res, events } = await run(t, options);
+    assert.equal(res.code, 503);
+    assert.match(res.body.error, /인스타그램.*잠시 후 다시 시도/);
+    assert.deepEqual(events, options.mediaResponse ? ['embed', 'mp4'] : ['embed']);
+  });
+}
+
+test('a login link alone does not override a playable or a private post', () => {
+  const navigation = '<a href="/accounts/login/">Log in</a>';
+  assert.deepEqual(publishedVideo(navigation + embed(), code), { url, duration: 27.56 });
+  assert.throws(() => publishedVideo(navigation + embed({ ...video, owner: { is_private: true } }), code),
+    e => e.status === 422 && !e.message.includes('로그인'));
+  assert.throws(() => publishedVideo(navigation, code), e => e.status === 422 && !e.message.includes('로그인'));
+});
+
+test('a redirect to a lookalike login page stays unavailable', async t => {
+  const { res, events } = await run(t, { embedResponse: Response.redirect('https://instagram.com.example.test/accounts/login/') });
+  assert.equal(res.code, 422);
+  assert.doesNotMatch(res.body.error, /로그인/);
+  assert.deepEqual(events, ['embed']);
+});
 
 test('playback resolves public metadata without downloading or transcribing the media', async t => {
   const { default: playback } = await import('../../../api/instagram-video.js');

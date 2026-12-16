@@ -431,7 +431,7 @@ export default function Review() {
           </p>}
           {mode !== 'quiet' && practice.revealed && <button className="practice-text-button" disabled={locked} onClick={() => audio.playing() ? stopAudio() : playByTap(card.speech)}>{audio.speaking ? '재생 멈추기' : '발음 듣기'}</button>}
           {mode !== 'quiet' && canPlayScene && <button className="practice-text-button" disabled={locked} onClick={() => { stopAudio(); setSceneOpen(value => !value); if (!practice.revealed) practice.hint(); }}>{sceneOpen ? '장면 닫기' : '저장한 영상 장면 보기'}</button>}
-          {sceneOpen && mode !== 'quiet' && <Suspense fallback={<p role="status">장면을 불러오는 중…</p>}><ScenePlayer key={practice.currentId} videoId={source.video_id} instagram={instagram} sourceId={source.id} segmentIndex={rect.segmentIndex} fallbackStart={sceneStart} sceneStart={rect.sceneStart} sceneEnd={rect.sceneEnd} /></Suspense>}
+          {sceneOpen && mode !== 'quiet' && <Suspense fallback={<p role="status">장면을 불러오는 중…</p>}><ScenePlayer key={practice.currentId} videoId={source.video_id} instagram={instagram} sourceId={source.id} segmentIndex={rect.segmentIndex} fallbackStart={sceneStart} sceneStart={rect.sceneStart} sceneEnd={rect.sceneEnd} sceneVersion={rect.sceneVersion} /></Suspense>}
           {practice.revealed && sourcePath && <button className="practice-text-button" disabled={locked} onClick={() => { stopAudio(); navigate(sourcePath); }}>원문에서 다시 살펴보기 ↗</button>}
         </div>
 

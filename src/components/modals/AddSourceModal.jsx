@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { createSource, createYouTubeSource, getSavedYouTubeCaptions, uploadFile, deleteSource, removeUploadedFile } from '../../services/source';
 import { convertPdfToImages } from '../../utils/pdfUtils';
@@ -14,7 +14,8 @@ import TranscriptionProgress from './TranscriptionProgress';
 import { createImportTask } from './importTask';
 import { indexSource } from '../../services/search';
 import { captureSessionScope, assertSessionScope } from '../../services/sessionScope';
-import { classifyMediaUrl, extractUrl } from '../../lib/mediaUrl';
+import { classifyMediaUrl, extractUrl, isInstagramLoginUrl } from '../../lib/mediaUrl';
+import { studyCaptionRows } from '../../utils/captionRows';
 import { largePdfWarning, pdfProxyMessage, withPdfText } from './importRules';
 import { parseSrt } from '../../utils/srt';
 
@@ -90,8 +91,10 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
   // Link state (a single link input; YouTube is auto-detected from the URL)
   const [youtubePreview, setYoutubePreview] = useState(null); // { videoId, title, author, thumbnail }
   const [videoCaptions, setVideoCaptions] = useState(null);
+  const captionCount = useMemo(() => studyCaptionRows(videoCaptions).length, [videoCaptions]);
   const [captionStatus, setCaptionStatus] = useState(''); // '' | 'loading' | 'found' | 'not_found' | 'error'
   const [instagramPreview, setInstagramPreview] = useState(null);
+  const [instagramPreviewError, setInstagramPreviewError] = useState('');
   const previewAbort = useRef(null);
   const titleEdited = useRef(false);
   const [videoDuration, setVideoDuration] = useState(0); // seconds (for Whisper length guard)
@@ -148,6 +151,9 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     : (kindOverrideRef.current === 'pdf' || isPdfUrl(link)) ? 'pdf' : 'web';
   const isYoutube = linkKind === 'youtube';
   const isInstagram = media?.provider === 'instagram';
+  const loginPage = !media && isInstagramLoginUrl(link);
+  const retryPreview = isInstagram && !!instagramPreviewError && !videoCaptions;
+  const checkingInstagram = isInstagram && !instagramPreview && !instagramPreviewError && !videoCaptions;
   const preview = isYoutube ? youtubePreview : instagramPreview;
   const needsCaptions = !videoCaptions && (isInstagram || (youtubePreview && ['not_found', 'error'].includes(captionStatus)));
 
@@ -287,15 +293,16 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     });
   }
 
-  // Single link input. YouTube links load a preview + captions; every other kind
-  // (other video hosts, PDF, web) needs nothing preloaded.
+  // A preview also checks whether Instagram makes the video publicly playable.
   async function handleLinkChange(inputUrl) {
     const seq = ++linkSeqRef.current;
-
-    setUrl(inputUrl);
+    const pasted = extractUrl(inputUrl);
+    const media = classifyMediaUrl(pasted);
+    setUrl(media?.provider === 'instagram' && isInstagramLoginUrl(pasted) ? media.canonicalUrl : inputUrl);
     setError('');
     setYoutubePreview(null);
     setInstagramPreview(null);
+    setInstagramPreviewError('');
     previewAbort.current?.abort();
     setVideoCaptions(null);
     setCaptionStatus('');
@@ -304,18 +311,21 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     // A discovery-forced title (forcedTitleRef) is kept — it's the real content title.
     if (!titleEdited.current && !forcedTitleRef.current) setTitle('');
 
-    const media = classifyMediaUrl(extractUrl(inputUrl));
     if (media?.provider === 'instagram') {
       const controller = new AbortController();
       previewAbort.current = controller;
       try {
-        const info = await getInstagramPlayback(media.canonicalUrl, controller.signal);
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
+        const info = await getInstagramPlayback(media.canonicalUrl, signal);
         if (seq !== linkSeqRef.current || controller.signal.aborted) return;
         const label = info.title || (info.author ? `@${info.author}의 영상` : '인스타그램 영상');
         setInstagramPreview({ title: label, author: info.author, thumbnail: info.thumbnail });
         setVideoDuration(info.duration);
         if (!titleEdited.current && !forcedTitleRef.current) setTitle(label);
-      } catch { /* The original link can still be saved when its preview is unavailable. */ }
+      } catch (err) {
+        if (seq !== linkSeqRef.current || controller.signal.aborted) return;
+        setInstagramPreviewError(userFacingMessage(err, { fallback: '인스타그램 영상을 확인하지 못했어요. 다시 시도해 주세요.' }));
+      }
       return;
     }
     if (media?.provider !== 'youtube') return;
@@ -485,6 +495,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
   // Routes by URL type so YouTube ≠ screenshot can never be mixed up.
   async function handleLinkSubmit(e) {
     e.preventDefault();
+    if (loginPage) return;
     if (!link) {
       setError(url.trim() ? '붙여넣은 내용에서 링크를 찾지 못했어요.' : '링크를 입력해 주세요');
       return;
@@ -559,6 +570,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
     titleEdited.current = false;
     setYoutubePreview(null);
     setInstagramPreview(null);
+    setInstagramPreviewError('');
     previewAbort.current?.abort();
     setVideoCaptions(null);
     setCaptionStatus('');
@@ -720,14 +732,18 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                   }}
                   placeholder="유튜브·인스타그램·PDF·웹페이지 주소"
                   required
-                  aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? 'link-error' : undefined}
+                  aria-invalid={error || loginPage ? true : undefined}
+                  aria-describedby={error || loginPage ? 'link-error' : undefined}
                 />
                 {fieldFeedback('link-error')}
               </div>
 
               {/* 링크 종류 자동 안내 */}
-              <p className={`file-hint link-kind-hint${isYoutube || isInstagram ? ' is-recognized' : ''}`}>
+              {loginPage ? <p id="link-error" className="file-hint add-source-note text-error" role="alert">
+                인스타그램 로그인 페이지예요. 릴스나 게시물에서 ‘링크 복사’를 눌러 주소를 붙여넣어 주세요.
+              </p> : retryPreview ? (
+                !error && !loading && <p className="file-hint add-source-note" role="status">{instagramPreviewError}</p>
+              ) : <p className={`file-hint link-kind-hint${isYoutube || isInstagram ? ' is-recognized' : ''}`}>
                 {url.trim()
                   ? (linkKind === 'youtube'
                     ? (captionStatus === 'found' ? '유튜브 영상이에요. 자막과 함께 저장해요.' : '유튜브 영상이에요.')
@@ -737,7 +753,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                         ? 'PDF 문서예요. 페이지를 담아 문서로 저장해요.'
                         : '웹페이지예요. 화면을 담아 두면 단어와 문장을 눌러 익힐 수 있어요.')
                   : '유튜브·인스타그램·PDF·웹 링크를 붙여넣으면 종류에 맞게 저장돼요.'}
-              </p>
+              </p>}
 
               {/* 영상 미리보기와 자막 상태 */}
               {(isYoutube || isInstagram) && (preview || videoCaptions) && (
@@ -750,7 +766,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     <p className="youtube-preview-author">{preview?.author}</p>
                     <p className="youtube-preview-status" data-status={captionStatus} role="status">
                       {captionStatus === 'loading' && '자막 확인 중…'}
-                      {captionStatus === 'found' && `자막 ${videoCaptions?.segments?.length}줄`}
+                      {captionStatus === 'found' && `자막 ${captionCount}줄`}
                       {captionStatus === 'not_found' && '가져올 수 있는 자막 없음'}
                       {captionStatus === 'error' && (loadingKind === 'transcribe' ? '음성 인식으로 새 자막을 만드는 중이에요' : '자막을 불러오지 못했어요')}
                     </p>
@@ -759,25 +775,25 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
               )}
 
               {/* Optional, and prefilled from the video's own title, so it follows the link. */}
-              {titleField('제목 (선택)')}
+              {!loginPage && titleField('제목 (선택)')}
 
               {/* 액션 버튼 */}
-              {isYoutube || isInstagram ? (
+              {loginPage ? null : isYoutube || isInstagram ? (
                 captionStatus === 'loading' ? (
                   <button type="button" className="submit-button" disabled>자막 확인 중…</button>
                 ) : (
                   <>
-                    {isYoutube && captionStatus === 'error' && (
+                    {(retryPreview || (isYoutube && captionStatus === 'error')) && (
                       <button
                         type="button"
                         className="submit-button is-secondary"
                         onClick={() => handleLinkChange(url)}
                         disabled={loading}
                       >
-                        자막 다시 불러오기
+                        {retryPreview ? '인스타그램 영상 다시 확인' : '자막 다시 불러오기'}
                       </button>
                     )}
-                    {needsCaptions && (isInstagram || isWhisperAvailable()) && (
+                    {needsCaptions && !retryPreview && (isInstagram || isWhisperAvailable()) && (
                       <>
                         {isYoutube && videoDuration > 25 * 60 && (
                           <p className="file-hint add-source-note">
@@ -788,9 +804,9 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                           type="button"
                           className="submit-button is-ai"
                           onClick={handleWhisperTranscribe}
-                          disabled={loading}
+                          disabled={loading || checkingInstagram}
                         >
-                          {loading && loadingKind === 'transcribe' ? '자막 만드는 중…' : '음성 인식으로 자막 만들기'}
+                          {checkingInstagram ? '영상 확인 중…' : loading && loadingKind === 'transcribe' ? '자막 만드는 중…' : '음성 인식으로 자막 만들기'}
                         </button>
                       </>
                     )}
@@ -801,7 +817,7 @@ export default function AddSourceModal({ isOpen, onClose, onSuccess, initialUrl 
                     >
                       {loading && loadingKind === 'save'
                         ? '저장 중…'
-                        : (needsCaptions ? '자막 없이 저장' : '저장')}
+                        : retryPreview ? '링크만 저장' : (needsCaptions ? '자막 없이 저장' : '저장')}
                     </button>
                     {needsCaptions && (
                       <details className="file-hint">

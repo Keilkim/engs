@@ -159,6 +159,7 @@ export function useWordLookup({ word, wordBbox, sourceId, currentPage, onSaved, 
       const selectionRect = isYouTube || isInstagram
         ? JSON.stringify({
             type: isInstagram ? 'instagram_word' : 'youtube_word',
+            ...(isInstagram && { sceneVersion: 2 }),
             segmentIndex, // STORED-segment index (translated from the display row)
             wordIndex,
             timestamp,
